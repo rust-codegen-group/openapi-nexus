@@ -5,8 +5,6 @@
 
 package com.example.sdk.models
 
-data class SendTextFieldsMultipartRequestBody(
-    val enabled: Boolean,
-    val note: String,
-    val retryCount: Int,
-)
+data class SendTextFieldsMultipartRequestBody(val enabled: Boolean, val note: String,
+    val retryCount: Int) {
+}
