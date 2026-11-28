@@ -131,14 +131,15 @@ Typed decoding retains the selected member's declared payload, not arbitrary
 unknown fields. Dictionary/additional-property representation and multi-member
 `allOf` behavior are unchanged. Choose `raw` when the full JSON must be retained.
 
-## Inferred Internally Tagged Unions
+## Inferred Tagged Unions
 
-For inferred internal tags that can be absent, have multiple spellings, or
-otherwise cannot be represented by a fixed Serde tag, the Rust generators
-select a member using the shared [Union Wire Contract](union_wire_contract.md).
-They check the full JSON object before decoding the selected member once. On
-write, the selected member keeps its explicit label; an omitted label remains
-omitted, and a schema-permitted `null` remains a supplied value.
+For inferred internal or adjacent tags that can be absent, have multiple
+spellings, or otherwise cannot be represented by a fixed Serde tag, the Rust
+generators select a member using the shared [Union Wire Contract](union_wire_contract.md).
+They check the full JSON object before decoding the selected member once. For
+an adjacent tag, the payload codec sees only the value under the content key.
+On write, the selected member keeps its explicit label; an omitted label
+remains omitted, and a schema-permitted `null` remains a supplied value.
 
 `tagged_union_strategy` controls these generalized inferred unions, separately
 from `untagged_union_strategy`:
@@ -152,9 +153,10 @@ from `untagged_union_strategy`:
 For example, pass `--generator-config rust-aioduct.tagged_union_strategy=strict`
 to `generate`, or set `tagged_union_strategy = "strict"` under `[rust-aioduct]`.
 The same setting works with `rust-reqwest` and `rust-ureq`. The existing
-compatibility path still handles fixed required tags where the native codec can
-own the discriminator, without claiming full authored-shape checks. Explicit
-discriminator mappings and adjacent and external tags keep their existing codecs.
+compatibility path still handles distinct fixed required adjacent tags and
+internal tags where the native codec can own the discriminator. Those paths
+do not claim full authored-shape checks. Explicit discriminator mappings and
+external tags keep their existing codecs.
 
 Generalized unions may expose the discriminator on the enum variant and the
 remaining object as a separate payload. If the native payload already owns the

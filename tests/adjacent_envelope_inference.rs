@@ -100,3 +100,58 @@ fn a_proven_tag_only_member_can_still_share_an_adjacent_envelope() {
         );
     }
 }
+
+#[test]
+fn generalized_adjacent_tag_domains_preserve_content_projection() {
+    for version in VERSIONS {
+        let ir =
+            lower(parse_content_yaml(&FIXTURE.replacen("3.1.0", version, 1)).unwrap()).unwrap();
+        let plans = UnionWirePlans::build(&ir, Strategy::Strict);
+        for (name, wire, invalid) in [
+            (
+                "OptionalKind",
+                json!({"payload":"value"}),
+                json!({"kind":null,"payload":"value"}),
+            ),
+            (
+                "MultipleKinds",
+                json!({"kind":"text_alt","payload":"value"}),
+                json!({"payload":"value"}),
+            ),
+        ] {
+            let plan = plans.get(name).unwrap();
+            assert!(!plan.has_distinct_fixed_tags(), "{version} {name}");
+            assert_eq!(
+                plan.select(&wire),
+                Ok(Selection::Branch(0)),
+                "{version} {name}"
+            );
+            let binding = plan.binding(0).unwrap();
+            assert_eq!(
+                binding,
+                WireBinding::Adjacent {
+                    field: "kind",
+                    content: "payload"
+                },
+                "{version} {name}"
+            );
+            assert_eq!(
+                *binding.payload(&wire).unwrap(),
+                json!("value"),
+                "{version} {name}"
+            );
+            assert_eq!(binding.tag(&wire), wire.get("kind"), "{version} {name}");
+            assert_eq!(
+                plan.select(&invalid),
+                Err(SelectionError::NoMatch),
+                "{version} {name}"
+            );
+        }
+        assert!(
+            plans
+                .get("AdjacentWithUnit")
+                .unwrap()
+                .has_distinct_fixed_tags()
+        );
+    }
+}

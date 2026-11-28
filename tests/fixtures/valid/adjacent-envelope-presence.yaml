@@ -53,3 +53,47 @@ components:
           properties:
             kind: {type: string, enum: [new]}
             payload: {$ref: '#/components/schemas/Packet'}
+    OptionalKind:
+      oneOf:
+        - type: object
+          required: [payload]
+          properties:
+            kind: {type: string, enum: [text]}
+            payload: {type: string}
+        - type: object
+          required: [kind, payload]
+          properties:
+            kind: {type: string, enum: [number]}
+            payload: {type: integer}
+    MultipleKinds:
+      oneOf:
+        - type: object
+          required: [kind, payload]
+          properties:
+            kind: {type: string, enum: [text, text_alt]}
+            payload: {type: string}
+        - type: object
+          required: [kind, payload]
+          properties:
+            kind: {type: string, enum: [number]}
+            payload: {type: integer}
+        - type: object
+          required: [kind]
+          properties:
+            kind: {type: string, enum: [empty]}
+    AdjacentWithRevision:
+      type: object
+      required: [revision]
+      properties:
+        revision: {type: integer}
+      oneOf:
+        - type: object
+          required: [payload]
+          properties:
+            kind: {type: string, enum: [packet, packet_alt]}
+            payload: {$ref: '#/components/schemas/Packet'}
+        - type: object
+          required: [kind, payload]
+          properties:
+            kind: {type: string, enum: [text]}
+            payload: {type: string}
