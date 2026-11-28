@@ -18,7 +18,7 @@
 
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::generators::request_inputs::{
-    RequestInputField, RequestInputFieldKind, RequestInputModel, RequestInputPlan,
+    RequestInputFieldKind, RequestInputModel, RequestInputPlan,
 };
 use crate::generators::{ArtifactKind, GeneratorError};
 use crate::ir::types::{
@@ -83,7 +83,9 @@ pub fn generate_model_files(
         files.push(support_file("codec", wire_matching::SUPPORT));
     }
     for model in request_inputs.models() {
-        files.push(request_input_model_file(model, module_path, header));
+        let file = request_input_model_file(model, module_path, header)
+            .map_err(|source| GeneratorError::emission(ArtifactKind::Model, &model.name, source))?;
+        files.push(file);
     }
     Ok(files)
 }
@@ -108,42 +110,29 @@ fn request_input_model_file(
     model: &RequestInputModel,
     module_path: &str,
     header: &str,
-) -> FileInfo {
+) -> Result<FileInfo, sigil_stitch::error::SigilStitchError> {
     let name = model.name.to_pascal_case();
-    let stem = model.name.to_snake_case();
-    let filename = if stem.ends_with("_test") {
-        format!("{stem}_model.go")
-    } else {
-        format!("{stem}.go")
-    };
-    let needs_runtime = model.fields.iter().any(RequestInputField::is_upload);
-    let mut body = String::new();
-    body.push_str(&format!("package {MODELS_PACKAGE}\n\n"));
-    if needs_runtime {
-        body.push_str(&format!("import \"{module_path}/runtime\"\n\n"));
-    }
-    body.push_str(&format!("type {name} struct {{\n"));
+    let upload_type = TypeName::importable(&format!("{module_path}/runtime"), "UploadFile");
+    let mut declaration = TypeSpec::builder(&name, TypeKind::Struct);
     for field in &model.fields {
-        let field_name = go_field_name(&field.wire_name);
-        let mut field_type = request_input_go_type(field);
-        if !field.required && !field_type.starts_with('*') {
-            field_type = format!("*{field_type}");
-        }
-        body.push_str(&format!("\t{field_name} {field_type}\n"));
+        let ty = match field.kind {
+            RequestInputFieldKind::UploadFile { .. } => upload_type.clone(),
+            RequestInputFieldKind::SchemaValue => go_type_name(&field.type_expr),
+        };
+        let ty = if field.required || matches!(&ty, TypeName::Pointer(_)) {
+            ty
+        } else {
+            TypeName::pointer(ty)
+        };
+        declaration = declaration
+            .add_field(FieldSpec::builder(&go_field_name(&field.wire_name), ty).build()?);
     }
-    body.push_str("}\n");
-
-    let mut content = String::with_capacity(header.len() + body.len());
-    content.push_str(header);
-    content.push_str(&body);
-    FileInfo::model(filename, content)
-}
-
-fn request_input_go_type(field: &RequestInputField) -> String {
-    match field.kind {
-        RequestInputFieldKind::UploadFile { .. } => "runtime.UploadFile".to_string(),
-        RequestInputFieldKind::SchemaValue => go_type_str(&field.type_expr),
-    }
+    let body = FileSpec::builder(&format!("{name}.go"))
+        .header(package_header()?)
+        .add_type(declaration.build()?)
+        .build()?
+        .render(RENDER_WIDTH)?;
+    Ok(model_file(&model.name, header, &body))
 }
 
 /// Dispatch on schema kind. Returns the rendered file body (package + imports
