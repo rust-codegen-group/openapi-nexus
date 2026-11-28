@@ -1250,6 +1250,40 @@ pub fn is_copy_type(ty: &str) -> bool {
 // Shared body-emission helpers (used by all Rust backends)
 // ---------------------------------------------------------------------------
 
+/// Initialize the request path and substitute its parameters in declaration order.
+/// `appends_query` keeps the path writable for backends that add a query string to it.
+pub(in crate::generators::rust) fn emit_request_path(
+    wire_path: &str,
+    path_params: &[ParamBinding<'_>],
+    appends_query: bool,
+) -> CodeBlock {
+    sigil_quote!(RustLang {
+        $if(appends_query || !path_params.is_empty()) {
+            let mut path = $S(wire_path).to_string();
+        } $else {
+            let path = $S(wire_path).to_string();
+        }
+        $for(binding in path_params) {
+            $let(placeholder = format!("{{{}}}", binding.param.name));
+            $let(value = path_parameter_value(binding));
+            path = path.replace($S(placeholder), &$C(value));
+        }
+    })
+    .expect("request path initializer and replacements build")
+}
+
+fn path_parameter_value(binding: &ParamBinding<'_>) -> CodeBlock {
+    let name = binding.var_name.as_str();
+    if matches!(&binding.param.type_expr, IrTypeExpr::Array(_)) {
+        sigil_quote!(RustLang {
+            $N(name).iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
+        })
+    } else {
+        sigil_quote!(RustLang { $N(name).to_string() })
+    }
+    .expect("request path parameter value builds")
+}
+
 /// Emit `let mut result = FooResponse { status_code, field1: None, ... };`
 pub fn emit_result_init(
     b: &mut CodeBlockBuilder,
