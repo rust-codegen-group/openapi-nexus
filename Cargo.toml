@@ -82,6 +82,11 @@ path = "build_support/fixture_discovery.rs"
 name = "golden_case_registry"
 path = "build_support/golden_cases.rs"
 
+[[example]]
+name = "generate_typescript_fixtures"
+path = "tests/generated-clients/typescript/generate_fixtures.rs"
+test = true
+
 [features]
 default = []
 test-utils = ["dep:similar"]
