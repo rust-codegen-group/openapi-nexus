@@ -23,6 +23,38 @@ fn nested_fixture_paths_resolve_once_under_the_corpus() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn quoted_paths_keep_literal_backslashes_distinct_from_separators() {
+    struct Corpus(std::path::PathBuf);
+    impl Drop for Corpus {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).expect("remove temporary fixture corpus");
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!(
+        "openapi-nexus-fixture-discovery-{}",
+        std::process::id()
+    ));
+    fs::create_dir(&root).expect("create temporary fixture corpus");
+    let root = Corpus(root);
+    let oas30 = root.0.join("tests/openapi-generator-fixtures/oas30");
+    fs::create_dir_all(oas30.join("family")).unwrap();
+    fs::write(oas30.join(r#"family/double"quoted.yaml"#), "").unwrap();
+    fs::write(oas30.join(r#"family\double"quoted.yaml"#), "").unwrap();
+
+    let registrations = fixture_tests::generate_fixture_tests(&root.0);
+    let nested = registrations
+        .find(r#"super::run_fixture_test("oas30/family/double\"quoted.yaml")"#)
+        .expect("register the nested fixture with escaped quotes");
+    let literal = registrations
+        .find(r#"super::run_fixture_test("oas30/family\\double\"quoted.yaml")"#)
+        .expect("register the distinct Unix filename with escaped backslash and quote");
+    assert!(nested < literal);
+    assert!(registrations.contains("fn test_oag_fixture_oas30_family_double_quoted_yaml_1()"));
+}
+
 #[test]
 fn empty_discovery_registers_a_failure_instead_of_a_passing_placeholder() {
     // This checked-in directory has no upstream corpus or expectation manifests.
@@ -31,10 +63,12 @@ fn empty_discovery_registers_a_failure_instead_of_a_passing_placeholder() {
     assert_eq!(
         fixture_tests::generate_fixture_tests(&root),
         r#"// No fixtures found (run scripts/sync-openapi-generator-fixtures.sh).
+
 #[test]
 fn test_oag_fixture_requires_nonempty_selection() {
     panic!("no OpenAPI fixtures discovered; run scripts/sync-openapi-generator-fixtures.sh");
-}"#
+}
+"#
     );
 }
 

@@ -4,6 +4,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
+use sigil_stitch::prelude::sigil_quote;
+use sigil_stitch::spec::{annotation_spec::AnnotationSpec, file_spec::FileSpec, fun_spec::FunSpec};
+
 const FIXTURES_SUBDIR: &str = "tests/openapi-generator-fixtures";
 const OAS30_PREFIX: &str = "oas30/";
 const OAS31_PREFIX: &str = "oas31/";
@@ -51,7 +54,12 @@ fn collect_fixture_paths(
             collect_fixture_paths(&path, base, prefix, skip_paths, out);
         } else if path.is_file() {
             let rel = path.strip_prefix(base).unwrap_or(&path);
-            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            // Join actual path components; a backslash in a Unix filename is literal.
+            let rel_str = rel
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
             let full_path = format!("{}{}", prefix, rel_str);
             let ext_ok = rel
                 .extension()
@@ -120,34 +128,48 @@ pub fn generate_fixture_tests(manifest_dir: &Path) -> String {
         );
     }
 
+    let mut file = FileSpec::builder("generated_fixture_tests.rs");
     let mut test_names = HashSet::new();
-    let lines: Vec<String> = rel_paths
-        .iter()
-        .map(|rel| {
-            let base_name = format!("{}{}", TEST_FN_PREFIX, path_to_test_name(rel));
-            let unique_name = unique_test_name(&base_name, &mut test_names);
-            let rel_escaped = rel.replace('\\', "/").replace('"', r#"\""#);
-            let expectation = if rejections.contains(rel) {
-                "#[should_panic(expected = \"parse oas\")]\n"
-            } else {
-                ""
-            };
-            format!(
-                r#"#[test]
-{}fn {}() {{ super::run_fixture_test("{}"); }}"#,
-                expectation, unique_name, rel_escaped
-            )
+    for rel in &rel_paths {
+        let base_name = format!("{TEST_FN_PREFIX}{}", path_to_test_name(rel));
+        let name = unique_test_name(&base_name, &mut test_names);
+        let body = sigil_quote!(RustLang {
+            super::run_fixture_test($S(rel));
         })
-        .collect();
-
-    if lines.is_empty() {
-        r#"// No fixtures found (run scripts/sync-openapi-generator-fixtures.sh).
-#[test]
-fn test_oag_fixture_requires_nonempty_selection() {
-    panic!("no OpenAPI fixtures discovered; run scripts/sync-openapi-generator-fixtures.sh");
-}"#
-        .to_string()
-    } else {
-        lines.join("\n\n")
+        .unwrap_or_else(|error| panic!("build parser fixture test body for {rel}: {error}"));
+        let mut test = FunSpec::builder(&name)
+            .annotate(AnnotationSpec::new("test"))
+            .body(body);
+        if rejections.contains(rel) {
+            // AnnotationSpec accepts only text arguments, so stringify the static Rust tokens.
+            let expected = stringify!(expected = "parse oas");
+            test = test.annotate(AnnotationSpec::new("should_panic").arg(expected));
+        }
+        file = file.add_function(
+            test.build()
+                .unwrap_or_else(|error| panic!("build parser fixture test for {rel}: {error}")),
+        );
     }
+
+    if rel_paths.is_empty() {
+        let comment = sigil_quote!(RustLang {
+            $comment("No fixtures found (run scripts/sync-openapi-generator-fixtures.sh).");
+        })
+        .expect("build empty parser fixture corpus comment");
+        let body = sigil_quote!(RustLang {
+            panic!("no OpenAPI fixtures discovered; run scripts/sync-openapi-generator-fixtures.sh");
+        })
+        .expect("build empty parser fixture corpus failure body");
+        let failure = FunSpec::builder("test_oag_fixture_requires_nonempty_selection")
+            .annotate(AnnotationSpec::new("test"))
+            .body(body)
+            .build()
+            .expect("build empty parser fixture corpus failure test");
+        file = file.header(comment).add_function(failure);
+    }
+
+    file.build()
+        .expect("build parser fixture registration file")
+        .render(100)
+        .expect("render parser fixture registration file")
 }
