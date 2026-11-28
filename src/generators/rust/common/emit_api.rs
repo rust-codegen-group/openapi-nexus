@@ -1056,20 +1056,6 @@ pub fn response_field_name(status: &str) -> String {
     }
 }
 
-/// Convert an OpenAPI status code string to a Rust match pattern.
-pub fn status_match_pattern(status: &str) -> String {
-    match status {
-        "default" => "_".to_string(),
-        s if s.ends_with("XX") => {
-            let prefix: u16 = s[..s.len() - 2].parse().unwrap_or(0);
-            let lo = prefix * 100;
-            let hi = lo + 99;
-            format!("{lo}..={hi}")
-        }
-        s => s.to_string(),
-    }
-}
-
 pub fn pick_body_type(b: &IrRequestBody) -> Option<IrTypeExpr> {
     pick_body_content(b).map(|(_, t)| t)
 }
@@ -1262,47 +1248,6 @@ pub fn optional_binary_filename_expr(value: &str, part: &MultipartPart) -> Strin
     )
 }
 
-pub fn response_value_expr(tr: &TypedResponse, bytes_var: &str) -> String {
-    let owned_bytes_expr = bytes_var.strip_prefix('&').unwrap_or(bytes_var);
-    match tr.decoding {
-        ResponseDecoding::Json => {
-            format!("serde_json::from_slice({bytes_var}).map_err(Error::Deserialize)")
-        }
-        ResponseDecoding::Xml => {
-            format!(
-                "serde_xml_rs::from_reader(std::io::Cursor::new({bytes_var})).map_err(Error::Xml)"
-            )
-        }
-        ResponseDecoding::TextPlain => {
-            format!("Ok::<String, Error>(String::from_utf8_lossy({bytes_var}).into_owned())")
-        }
-        ResponseDecoding::OctetStream => {
-            format!("Ok::<Vec<u8>, Error>({owned_bytes_expr}.to_vec())")
-        }
-        ResponseDecoding::Other(_) => {
-            format!("serde_json::from_slice({bytes_var}).map_err(Error::Deserialize)")
-        }
-    }
-}
-
-pub fn response_value_expr_from_str(tr: &TypedResponse, body_var: &str) -> String {
-    match tr.decoding {
-        ResponseDecoding::Json => {
-            format!("serde_json::from_str({body_var}).map_err(Error::Deserialize)")
-        }
-        ResponseDecoding::Xml => {
-            format!("serde_xml_rs::from_str({body_var}).map_err(Error::Xml)")
-        }
-        ResponseDecoding::TextPlain => format!("Ok::<String, Error>({body_var})"),
-        ResponseDecoding::OctetStream => {
-            format!("Ok::<Vec<u8>, Error>({body_var}.into_bytes())")
-        }
-        ResponseDecoding::Other(_) => {
-            format!("serde_json::from_str({body_var}).map_err(Error::Deserialize)")
-        }
-    }
-}
-
 pub fn response_needs_bytes(typed_responses: &[TypedResponse]) -> bool {
     typed_responses
         .iter()
@@ -1407,131 +1352,162 @@ pub fn response_headers_init() -> CodeBlock {
     .expect("response headers init builds")
 }
 
-/// Emit `match status_code { ... }` dispatching deserialized bodies into result fields.
-pub fn emit_response_match(
-    b: &mut CodeBlockBuilder,
-    typed_responses: &[TypedResponse],
-    value_expr: &dyn Fn(&TypedResponse) -> String,
-) {
-    b.begin_control_flow("match status_code", ());
-    let mut seen: HashSet<String> = HashSet::new();
-    for tr in typed_responses {
-        if !seen.insert(format!("{}-{}", tr.status, tr.field_name)) {
-            continue;
-        }
-        let status_pattern = status_match_pattern(&tr.status);
-        let value_expr = value_expr(tr);
-        b.begin_control_flow(&format!("{status_pattern} =>"), ());
-        b.add(
-            &format!("result.{} = Some({value_expr}?);\n", tr.field_name),
-            (),
-        );
-        b.end_control_flow();
-    }
-    if !typed_responses.iter().any(|tr| tr.status == "default") {
-        b.add("_ => {}\n", ());
-    }
-    b.end_control_flow();
+/// Each adapter chooses how to borrow its already buffered response body.
+#[derive(Clone, Copy)]
+pub(in crate::generators::rust) enum ResponseBodyBytes {
+    Borrowed,
+    Slice,
 }
 
-pub fn emit_error_response_match(
-    b: &mut CodeBlockBuilder,
+impl ResponseBodyBytes {
+    fn decode(self, decoding: Option<&ResponseDecoding>) -> CodeBlock {
+        let borrowed = match self {
+            Self::Borrowed => sigil_quote!(RustLang { &body_bytes }),
+            Self::Slice => sigil_quote!(RustLang { body_bytes.as_slice() }),
+        }
+        .expect("response byte slice expression builds");
+        let for_vec = match self {
+            Self::Borrowed => sigil_quote!(RustLang { body_bytes }).expect("response bytes build"),
+            Self::Slice => borrowed.clone(),
+        };
+        decode_response_value(decoding, borrowed, for_vec)
+    }
+
+    pub(in crate::generators::rust) fn success_match(
+        self,
+        responses: &[TypedResponse],
+    ) -> CodeBlock {
+        let mut seen = HashSet::new();
+        let responses = responses
+            .iter()
+            .filter(|tr| seen.insert((tr.status.as_str(), tr.field_name.as_str())));
+        // An interpolated block followed by `?` gains a space, and quoted empty
+        // braces expand to two lines. Keep only those static tokens inline.
+        sigil_quote!(RustLang {
+            match status_code {
+                $for(tr in responses) {
+                    $let(pattern = success_status_pattern(&tr.status));
+                    $let(value = self.decode(Some(&tr.decoding)));
+                    $C(pattern) => {
+                        result.$N(tr.field_name.as_str()) = Some($C(value)$L("?"));
+                    }
+                }
+                _ => $L("{}")
+            }
+        })
+        .expect("success response status dispatch builds")
+    }
+
+    pub(in crate::generators::rust) fn error_match(
+        self,
+        error_type: &str,
+        responses: &[ErrorResponse],
+    ) -> CodeBlock {
+        let mut seen = HashSet::new();
+        let mut exact = Vec::new();
+        let mut ranges = Vec::new();
+        let mut default = None;
+        for er in responses {
+            let status = er.status.as_str();
+            if status.eq_ignore_ascii_case("default") {
+                default.get_or_insert(er);
+            } else if seen.insert((status, er.variant_name.as_str())) {
+                if let Ok(code) = status.parse::<u16>() {
+                    exact.push((exact_status_pattern(code), er));
+                } else if let Some(prefix) = status.strip_suffix("XX") {
+                    ranges.push((range_status_pattern(prefix), er));
+                }
+            }
+        }
+        let fallback = || {
+            let (variant, value) = match default {
+                Some(er) => (er.variant_name.as_str(), self.decode(er.decoding.as_ref())),
+                None => (
+                    "Unexpected",
+                    sigil_quote!(RustLang { Ok::<Vec<u8>, Error>(body_bytes.to_vec()) })
+                        .expect("unexpected response bytes build"),
+                ),
+            };
+            error_match_arm(wildcard_status_pattern(), error_type, variant, value)
+        };
+        // Quoting `if !(` as a single fragment joins `if` and `!` like a macro call.
+        let non_success = sigil_quote!(RustLang { !(200..300).contains(&status_code) })
+            .expect("non-success status predicate builds");
+        sigil_quote!(RustLang {
+            if $C(non_success) {
+                match status_code {
+                    $for((pattern, er) in exact.into_iter().chain(ranges)) {
+                        $let(value = self.decode(er.decoding.as_ref()));
+                        $C(error_match_arm(pattern, error_type, &er.variant_name, value))
+                    }
+                    $C(fallback())
+                }
+            }
+        })
+        .expect("error response status dispatch builds")
+    }
+}
+
+fn error_match_arm(
+    pattern: CodeBlock,
     error_type: &str,
-    error_responses: &[ErrorResponse],
-    value_expr: &dyn Fn(&ErrorResponse) -> String,
-) {
-    b.begin_control_flow("if !(200..300).contains(&status_code)", ());
-    b.begin_control_flow("match status_code", ());
-
-    let mut seen: HashSet<String> = HashSet::new();
-    for er in error_responses
-        .iter()
-        .filter(|er| er.status.parse::<u16>().is_ok())
-    {
-        let key = format!("{}-{}", er.status, er.variant_name);
-        if !seen.insert(key) {
-            continue;
+    variant: &str,
+    value: CodeBlock,
+) -> CodeBlock {
+    sigil_quote!(RustLang {
+        $C(pattern) => {
+            let body = $C(value);
+            return Err($N(error_type)::$N(variant)(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
         }
-        let pattern = status_match_pattern(&er.status);
-        let body_expr = value_expr(er);
-        b.begin_control_flow(&format!("{pattern} =>"), ());
-        b.add(&format!("let body = {body_expr};\n"), ());
-        b.add(&format!(
-            "return Err({error_type}::{}(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));\n",
-            er.variant_name
-        ), ());
-        b.end_control_flow();
-    }
-
-    for er in error_responses
-        .iter()
-        .filter(|er| er.status.ends_with("XX") && er.status.parse::<u16>().is_err())
-    {
-        let key = format!("{}-{}", er.status, er.variant_name);
-        if !seen.insert(key) {
-            continue;
-        }
-        let pattern = status_match_pattern(&er.status);
-        let body_expr = value_expr(er);
-        b.begin_control_flow(&format!("{pattern} =>"), ());
-        b.add(&format!("let body = {body_expr};\n"), ());
-        b.add(&format!(
-            "return Err({error_type}::{}(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));\n",
-            er.variant_name
-        ), ());
-        b.end_control_flow();
-    }
-
-    if let Some(er) = error_responses
-        .iter()
-        .find(|er| er.status.eq_ignore_ascii_case("default"))
-    {
-        let body_expr = value_expr(er);
-        b.begin_control_flow("_ =>", ());
-        b.add(&format!("let body = {body_expr};\n"), ());
-        b.add(&format!(
-            "return Err({error_type}::{}(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));\n",
-            er.variant_name
-        ), ());
-        b.end_control_flow();
-    } else {
-        b.begin_control_flow("_ =>", ());
-        b.add(
-            "let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());\n",
-            (),
-        );
-        b.add(&format!(
-            "return Err({error_type}::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));\n"
-        ), ());
-        b.end_control_flow();
-    }
-
-    b.end_control_flow();
-    b.end_control_flow();
+    })
+    .expect("error response status arm builds")
 }
 
-pub fn error_response_value_expr(er: &ErrorResponse, bytes_var: &str) -> String {
-    let owned_bytes_expr = bytes_var.strip_prefix('&').unwrap_or(bytes_var);
-    match er.decoding {
-        Some(ResponseDecoding::Json) => {
-            format!("serde_json::from_slice({bytes_var}).map_err(Error::Deserialize)")
-        }
-        Some(ResponseDecoding::Xml) => {
-            format!(
-                "serde_xml_rs::from_reader(std::io::Cursor::new({bytes_var})).map_err(Error::Xml)"
-            )
-        }
-        Some(ResponseDecoding::TextPlain) => {
-            format!("Ok::<String, Error>(String::from_utf8_lossy({bytes_var}).into_owned())")
-        }
-        Some(ResponseDecoding::OctetStream) => {
-            format!("Ok::<Vec<u8>, Error>({owned_bytes_expr}.to_vec())")
-        }
-        Some(ResponseDecoding::Other(_)) => {
-            format!("serde_json::from_slice({bytes_var}).map_err(Error::Deserialize)")
-        }
-        None => "Ok::<(), Error>(())".to_string(),
+fn success_status_pattern(status: &str) -> CodeBlock {
+    // The operation planner only admits exact 2xx statuses and the 2XX range.
+    if status.eq_ignore_ascii_case("2XX") {
+        range_status_pattern("2")
+    } else {
+        exact_status_pattern(status.parse().expect("planned success status is numeric"))
     }
+}
+
+fn exact_status_pattern(code: u16) -> CodeBlock {
+    sigil_quote!(RustLang { $L(code.to_string()) }).expect("exact response status pattern builds")
+}
+
+fn range_status_pattern(prefix: &str) -> CodeBlock {
+    let low = prefix.parse::<u16>().unwrap_or(0) * 100;
+    let high = low + 99;
+    sigil_quote!(RustLang { $L(low.to_string())..=$L(high.to_string()) })
+        .expect("range response status pattern builds")
+}
+
+fn wildcard_status_pattern() -> CodeBlock {
+    sigil_quote!(RustLang { _ }).expect("wildcard response status pattern builds")
+}
+
+fn decode_response_value(
+    decoding: Option<&ResponseDecoding>,
+    bytes: CodeBlock,
+    for_vec: CodeBlock,
+) -> CodeBlock {
+    match decoding {
+        Some(ResponseDecoding::Json | ResponseDecoding::Other(_)) => sigil_quote!(RustLang {
+            serde_json::from_slice($C(bytes)).map_err(Error::Deserialize)
+        }),
+        Some(ResponseDecoding::Xml) => sigil_quote!(RustLang {
+            serde_xml_rs::from_reader(std::io::Cursor::new($C(bytes))).map_err(Error::Xml)
+        }),
+        Some(ResponseDecoding::TextPlain) => sigil_quote!(RustLang {
+            Ok::<String, Error>(String::from_utf8_lossy($C(bytes)).into_owned())
+        }),
+        Some(ResponseDecoding::OctetStream) => sigil_quote!(RustLang {
+            Ok::<Vec<u8>, Error>($C(for_vec).to_vec())
+        }),
+        None => sigil_quote!(RustLang { Ok::<(), Error>(()) }),
+    }
+    .expect("response body decoding expression builds")
 }
 
 #[cfg(test)]

@@ -4,11 +4,10 @@ use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::prelude::sigil_quote;
 
 use crate::generators::rust::common::emit_api::{
-    BodyEncoding, MultipartPart, MultipartValueEncoding, OpPlan, RustBackendConfig,
-    binary_field_expr, binary_filename_expr, emit_empty_result_init, emit_error_response_match,
-    emit_request_path, emit_response_match, emit_result_init, error_response_value_expr,
-    optional_binary_field_expr, optional_binary_filename_expr, optional_text_field_expr,
-    render_to_string, response_headers_init, response_value_expr, rust_field_name,
+    BodyEncoding, MultipartPart, MultipartValueEncoding, OpPlan, ResponseBodyBytes,
+    RustBackendConfig, binary_field_expr, binary_filename_expr, emit_empty_result_init,
+    emit_request_path, emit_result_init, optional_binary_field_expr, optional_binary_filename_expr,
+    optional_text_field_expr, render_to_string, response_headers_init, rust_field_name,
     rust_string_literal, text_field_expr,
 };
 
@@ -132,25 +131,20 @@ pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
     b.add_code(status_code_init());
     b.add_code(response_headers_init());
 
+    let response_bytes = ResponseBodyBytes::Borrowed;
     if typed_responses.is_empty() {
         emit_empty_result_init(&mut b, response_type);
         b.begin_control_flow("if !(200..300).contains(&status_code)", ());
         b.add_code(aioduct_body_bytes_init());
-        emit_error_response_match(&mut b, error_type, error_responses, &|er| {
-            error_response_value_expr(er, "&body_bytes")
-        });
+        b.add_code(response_bytes.error_match(error_type, error_responses));
         b.end_control_flow();
         b.add_code(ok_result());
     } else {
         // Parse response
         b.add_code(aioduct_body_bytes_init());
         emit_result_init(&mut b, response_type, typed_responses);
-        emit_response_match(&mut b, typed_responses, &|tr| {
-            response_value_expr(tr, "&body_bytes")
-        });
-        emit_error_response_match(&mut b, error_type, error_responses, &|er| {
-            error_response_value_expr(er, "&body_bytes")
-        });
+        b.add_code(response_bytes.success_match(typed_responses));
+        b.add_code(response_bytes.error_match(error_type, error_responses));
         b.add_code(ok_result());
     }
 
