@@ -1,0 +1,69 @@
+openapi: 3.1.0
+info:
+  title: Operation Signatures
+  version: 1.0.0
+paths:
+  /records/{recordId}/{slug}/{parts}:
+    post:
+      tags: [records]
+      operationId: saveRecord
+      summary: Save a record.
+      description: |
+        A request with all parameter locations.
+
+        The JSON body is optional.
+      parameters:
+        - name: recordId
+          in: path
+          required: true
+          schema: {type: integer}
+        - name: slug
+          in: path
+          required: true
+          schema: {type: string}
+        - name: parts
+          in: path
+          required: true
+          schema:
+            type: array
+            items: {type: integer}
+        - name: x-mode
+          in: header
+          required: true
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: [integer, 'null']}
+        - name: label
+          in: query
+          schema: {type: [string, 'null']}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Record'
+      responses:
+        '204':
+          description: No content
+  /records:
+    put:
+      tags: [records]
+      operationId: replaceRecords
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties:
+                $ref: '#/components/schemas/Record'
+      responses:
+        '204':
+          description: No content
+components:
+  schemas:
+    Record:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
