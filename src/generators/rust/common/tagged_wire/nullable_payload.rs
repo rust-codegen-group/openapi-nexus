@@ -120,13 +120,13 @@ impl<'ir, 'plans> Restoration<'ir, 'plans> {
     pub(super) fn root(
         &mut self,
         expr: &'ir IrTypeExpr,
-        tag: &str,
+        excluded_tag: Option<&str>,
     ) -> Result<Option<CodeBlock>, SigilStitchError> {
-        self.statement(
-            expr,
-            sigil_quote!(RustLang { &mut value })?,
-            sigil_quote!(RustLang { Some($S(tag)) })?,
-        )
+        let excluded = match excluded_tag {
+            Some(tag) => sigil_quote!(RustLang { Some($S(tag)) })?,
+            None => sigil_quote!(RustLang { None })?,
+        };
+        self.statement(expr, sigil_quote!(RustLang { &mut value })?, excluded)
     }
 
     fn statement(

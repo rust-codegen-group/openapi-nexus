@@ -1,4 +1,4 @@
-//! Native Serde codecs for inferred internally tagged union wire plans.
+//! Native Serde codecs for inferred internally and adjacently tagged unions.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -44,8 +44,11 @@ fn needs_common_projection(plan: &UnionWirePlan<'_>) -> bool {
 }
 
 fn adopts(union: &IrTaggedUnion, plan: &UnionWirePlan<'_>, ir: &IrSpec) -> bool {
-    if !matches!(union.tagging, TaggingStyle::Internal) {
-        return false;
+    match union.tagging {
+        // A native adjacent enum cannot retain an omitted or noncanonical tag.
+        TaggingStyle::Adjacent { .. } => return !plan.has_distinct_fixed_tags(),
+        TaggingStyle::External => return false,
+        TaggingStyle::Internal => {}
     }
     if needs_common_projection(plan) {
         return true;
@@ -143,9 +146,16 @@ struct Variant<'a> {
     name: String,
     payload: TypeName,
     tag: Option<CaseTag<'a>>,
+    adjacent: Option<AdjacentContent<'a>>,
     projected_decoder: Option<(TypeName, TagRead)>,
     restore_nulls: Option<&'a IrTypeExpr>,
     required_nullable_keys: BTreeSet<&'a str>,
+}
+
+struct AdjacentContent<'a> {
+    key: &'a str,
+    // The envelope can carry constraints in addition to its tag and content.
+    keep_envelope: bool,
 }
 
 struct CaseTag<'a> {
@@ -208,12 +218,81 @@ pub(super) fn emit(
     let needs_common_projection = needs_common_projection(plan);
     for (index, variant) in union.variants.iter().enumerate() {
         let case_name = tagged_variant_identifier(&variant.discriminator_value, index, &mut used);
-        let Some(WireBinding::Internal { field, owner, read }) = plan.binding(index) else {
-            unreachable!("inferred internal wire binding");
-        };
+        let binding = plan.binding(index).expect("inferred wire binding");
         let domain = plan
             .tag_domain(index)
-            .expect("internal inferred discriminator domain");
+            .expect("inferred discriminator domain");
+        let deep_nulls = nullable_payload::plan(&variant.content_type, ir, wire_plans);
+        if let WireBinding::Adjacent { field, content } = binding {
+            let branch = &plan.branches()[index];
+            // A reference in an inferred envelope still lowers to a whole
+            // model. A tag-only branch likewise has no projected content.
+            let whole_model = matches!(branch, IrWireShape::Reference(_));
+            let adjacent =
+                (!whole_model && plan.branch_requires_property(index, content)).then(|| {
+                    AdjacentContent {
+                        key: content,
+                        keep_envelope: needs_common_projection
+                            || !matches!(branch, IrWireShape::Object(object)
+                            if object.properties.len() == 2
+                                && object.properties.contains_key(field)
+                                && object.properties.contains_key(content)),
+                    }
+                });
+            let raw_payload = adjacent
+                .as_ref()
+                .is_none_or(|content| content.keep_envelope)
+                || deep_nulls == DeepNulls::Project;
+            let payload_type = rust_model_type(&variant.content_type);
+            let projected_decoder = (whole_model || adjacent.is_some() && raw_payload)
+                .then(|| (payload_type.clone(), TagRead::Keep));
+            let tag = if whole_model {
+                None
+            } else {
+                let (ty, declaration) = tag_type(
+                    &name,
+                    index,
+                    domain.values.as_deref(),
+                    &mut reserved_tag_types,
+                )?;
+                if let Some(declaration) = declaration {
+                    file = file.add_closed_sum(declaration);
+                }
+                Some(CaseTag {
+                    wire_name: field,
+                    ty,
+                    optional: domain.allows_absent,
+                    allows_whole_value: false,
+                })
+            };
+            let mut required_nullable_keys = BTreeSet::new();
+            if !raw_payload {
+                collect_required_nullable_keys(
+                    &variant.content_type,
+                    ir,
+                    &mut HashSet::new(),
+                    &mut required_nullable_keys,
+                );
+            }
+            variants.push(Variant {
+                name: case_name,
+                payload: if raw_payload {
+                    value_type()
+                } else {
+                    payload_type
+                },
+                tag,
+                adjacent,
+                projected_decoder,
+                restore_nulls: (!raw_payload && deep_nulls == DeepNulls::Restore)
+                    .then_some(&variant.content_type),
+                required_nullable_keys,
+            });
+            continue;
+        }
+        let WireBinding::Internal { field, owner, read } = binding else {
+            unreachable!("adopted inferred unions are internal or adjacent");
+        };
         let root = plan.possible_root_kinds(index);
         let finite_nonnull = domain
             .values
@@ -284,6 +363,7 @@ pub(super) fn emit(
             name: case_name,
             payload,
             tag,
+            adjacent: None,
             projected_decoder,
             restore_nulls: (!raw_payload && deep_nulls == DeepNulls::Restore)
                 .then_some(&variant.content_type),
@@ -350,8 +430,28 @@ pub(super) fn emit(
             let wire = tag.wire_name;
             let tag_type = &tag.ty;
             let optional = tag.optional;
-            let validate_before = variant.projected_decoder.as_ref().and_then(|(ty, read)| (*read == TagRead::Keep).then_some(ty));
+            let adjacent = variant.adjacent.as_ref();
+            let validate_before = variant.projected_decoder.as_ref().and_then(|(ty, read)| (adjacent.is_none() && *read == TagRead::Keep).then_some(ty));
             let validate_after = variant.projected_decoder.as_ref().and_then(|(ty, read)| (*read == TagRead::Strip).then_some(ty));
+            let extract = adjacent.map(|content| {
+                let key = content.key;
+                let keep_envelope = content.keep_envelope;
+                let decoder = variant.projected_decoder.as_ref().map(|(ty, _)| ty);
+                sigil_quote!(RustLang {
+                    $if(keep_envelope) {
+                        let content = candidate.get($S(key))
+                            .ok_or_else(|| serde::de::Error::missing_field($S(key)))?;
+                    } $else {
+                        let candidate = candidate.as_object_mut().and_then(|object| object.remove($S(key)))
+                            .ok_or_else(|| serde::de::Error::missing_field($S(key)))?;
+                    }
+                    $if(decoder.is_some()) {
+                        let _: $T(decoder.unwrap().clone()) = serde::Deserialize::deserialize(
+                            $if(keep_envelope) { content } $else { &candidate }
+                        ).map_err(serde::de::Error::custom)?;
+                    }
+                })
+            }).transpose()?;
             sigil_quote!(RustLang {
                 Some($L(index)) => {
                     $if(validate_before.is_some()) {
@@ -370,6 +470,7 @@ pub(super) fn emit(
                         let discriminator = serde_json::from_value::<$T(tag_type.clone())>(discriminator)
                             .map_err(serde::de::Error::custom)?;
                     }
+                    $if(extract.is_some()) { $C(extract.unwrap()) }
                     let payload = serde_json::from_value::<$T(payload.clone())>(candidate).map_err(serde::de::Error::custom)?;
                     Ok(Self::$N(name) { discriminator, payload })
                 }
@@ -425,25 +526,33 @@ pub(super) fn emit(
         let use_memo = std::iter::once(&plan.branches()[index]).chain(plan.common_shape())
             .any(WireMatching::needs_memo);
         let nullable_keys = &variant.required_nullable_keys;
-        let restore_nulls = variant.restore_nulls.map(|expr| nulls.root(expr, &union.discriminator_field)).transpose()?.flatten();
+        let adjacent = variant.adjacent.as_ref();
+        let wrap_content = adjacent.filter(|content| !content.keep_envelope).map(|content| content.key);
+        let excluded_tag = adjacent.is_none().then_some(union.discriminator_field.as_str());
+        let restore_nulls = variant.restore_nulls.map(|expr| nulls.root(expr, excluded_tag)).transpose()?.flatten();
         // Projection changes storage, not nested selection policy. Check the
         // assembled value before returning it, without reserializing it.
         let projected_check = variant.projected_decoder.as_ref().map(|(ty, read)| {
             let field = variant.tag.as_ref().and_then(|tag| (*read == TagRead::Strip).then_some(tag.wire_name));
+            let content = adjacent.map(|content| content.key);
             sigil_quote!(RustLang {
                 $if(field.is_some()) {
                     let mut projected = value.clone();
                     if let Some(object) = projected.as_object_mut() { object.remove($S(field.unwrap())); }
+                } $else_if(content.is_some()) {
+                    let projected = value.get($S(content.unwrap()))
+                        .ok_or_else(|| serde::ser::Error::custom($S(&invalid)))?;
                 }
-                let _: $T(ty.clone()) = serde::Deserialize::deserialize($if(field.is_some()) { &projected } $else { &value })
-                    .map_err(serde::ser::Error::custom)?;
+                let _: $T(ty.clone()) = serde::Deserialize::deserialize(
+                    $if(field.is_some()) { &projected } $else_if(content.is_some()) { projected } $else { &value }
+                ).map_err(serde::ser::Error::custom)?;
             })
         }).transpose()?;
         let check = sigil_quote!(RustLang {
-            $if(restore_nulls.is_some()) {
+            $if(wrap_content.is_none() && restore_nulls.is_some()) {
                 let mut value = value;
-                $C(restore_nulls.unwrap())
-            } $else_if(!nullable_keys.is_empty()) {
+                $C(restore_nulls.as_ref().unwrap().clone())
+            } $else_if(wrap_content.is_none() && !nullable_keys.is_empty()) {
                 let mut value = value;
                 if let Some(object) = value.as_object_mut() {
                     $for(key in nullable_keys) {
@@ -472,9 +581,31 @@ pub(super) fn emit(
                     object.insert($S(wire).to_owned(), tag);
                 }
             })?;
+            let make_payload = if let Some(content) = wrap_content {
+                let restore = restore_nulls.is_some() || !nullable_keys.is_empty();
+                sigil_quote!(RustLang {
+                    let $if(restore) { mut } value = serde_json::to_value(payload).map_err(serde::ser::Error::custom)?;
+                    $if(restore_nulls.is_some()) {
+                        $C(restore_nulls.unwrap())
+                    } $else_if(!nullable_keys.is_empty()) {
+                        if let Some(object) = value.as_object_mut() {
+                            $for(key in nullable_keys) {
+                                object.entry($S(*key)).or_insert(serde_json::Value::Null);
+                            }
+                        }
+                    }
+                    let mut envelope = serde_json::Map::new();
+                    envelope.insert($S(content).to_owned(), value);
+                    let mut value = serde_json::Value::Object(envelope);
+                })?
+            } else {
+                sigil_quote!(RustLang {
+                    let mut value = serde_json::to_value(payload).map_err(serde::ser::Error::custom)?;
+                })?
+            };
             sigil_quote!(RustLang {
                 Self::$N(name) { discriminator, payload } => {
-                    let mut value = serde_json::to_value(payload).map_err(serde::ser::Error::custom)?;
+                    $C(make_payload)
                     $if(!allows_whole_value) {
                         let object = value.as_object_mut().ok_or_else(|| serde::ser::Error::custom("inferred tagged payload must be an object"))?;
                     }

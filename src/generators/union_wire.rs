@@ -204,6 +204,14 @@ impl<'ir> UnionWirePlan<'ir> {
         })
     }
 
+    /// Check the branch declaration alone, without a union-level requirement.
+    pub(crate) fn branch_requires_property(&self, branch: usize, field: &str) -> bool {
+        self.branches.get(branch).is_some_and(|shape| {
+            !field_projection(shape, field, &self.ir.wire_schemas, &mut HashSet::new())
+                .allows_absent
+        })
+    }
+
     /// Prove a required singleton string property from one authored branch.
     /// This is a necessary condition for that branch, not an eligibility check
     /// for the whole object or an inference of a discriminator.
