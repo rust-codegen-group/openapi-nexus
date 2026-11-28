@@ -20,8 +20,9 @@ options once, and marks it `pack` or `source`. All cases use the explicit
 [repository test configuration](../config.toml). Consumer imports still select
 which declarations, bundles, and source graphs the contracts exercise.
 
-- `prepare` refreshes the stable `generated/` directory for IDE use. It only
-  generates SDKs; it does not install dependencies or produce bundles.
+- `prepare` refreshes the stable `generated/` directory for IDE use. It validates
+  the full plan and generates all SDKs in one Rust process. It needs neither
+  Node.js nor Vite+ and does not install dependencies or produce bundles.
 - `build` generates into a fresh temporary tree outside the checkout. Each
   `pack` case runs `vp install`, `vp --version`, `vp check`, `vp pack`, then
   `vp check` again. The strict declaration contracts use an installed package's
