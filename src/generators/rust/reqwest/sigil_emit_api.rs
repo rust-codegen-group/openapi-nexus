@@ -6,10 +6,10 @@ use sigil_stitch::prelude::sigil_quote;
 use crate::generators::rust::common::emit_api::{
     BodyEncoding, MultipartPart, MultipartValueEncoding, OpPlan, RustBackendConfig,
     binary_field_expr, binary_filename_expr, emit_empty_result_init, emit_error_response_match,
-    emit_response_match, emit_result_init, error_response_value_expr, optional_binary_field_expr,
-    optional_binary_filename_expr, optional_text_field_expr, render_to_string,
-    response_headers_init, response_value_expr, rust_field_name, rust_string_literal,
-    text_field_expr,
+    emit_request_path, emit_response_match, emit_result_init, error_response_value_expr,
+    optional_binary_field_expr, optional_binary_filename_expr, optional_text_field_expr,
+    render_to_string, response_headers_init, response_value_expr, rust_field_name,
+    rust_string_literal, text_field_expr,
 };
 
 /// Backend configuration for reqwest (async, no extra generics).
@@ -53,24 +53,12 @@ pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
         b.end_control_flow();
     }
 
-    // Build path
-    let needs_mut_path = !path_params.is_empty() || !query_params.is_empty();
-    if needs_mut_path {
-        b.add(
-            &format!("let mut path = \"{}\".to_string();\n", op.path),
-            (),
-        );
-    } else {
-        b.add(&format!("let path = \"{}\".to_string();\n", op.path), ());
-    }
-    for p in path_params {
-        let placeholder = format!("{{{}}}", p.param.name);
-        let value_expr = render_to_string(&p.var_name, &p.param.type_expr, p.is_optional);
-        b.add(
-            &format!("path = path.replace(\"{placeholder}\", &{value_expr});\n"),
-            (),
-        );
-    }
+    // The query string is appended to path below.
+    b.add_code(emit_request_path(
+        &op.path,
+        path_params,
+        !query_params.is_empty(),
+    ));
 
     // Build query string
     if !query_params.is_empty() {
