@@ -14,7 +14,8 @@ public final class SendOptionalPartsMultipartRequestBody {
     private final Integer retryCount;
     private final String title;
 
-    public SendOptionalPartsMultipartRequestBody(Attributes attributes, Boolean enabled, UploadFile file, Integer retryCount, String title) {
+    public SendOptionalPartsMultipartRequestBody(Attributes attributes, Boolean enabled,
+        UploadFile file, Integer retryCount, String title) {
         this.attributes = attributes;
         this.enabled = enabled;
         this.file = file;

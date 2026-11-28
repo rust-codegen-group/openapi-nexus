@@ -13,7 +13,8 @@ public final class UploadEncodedAssetMultipartRequestBody {
     private final UploadAttributes metadata;
     private final String purpose;
 
-    public UploadEncodedAssetMultipartRequestBody(AuditAttributes audit, UploadFile file, UploadAttributes metadata, String purpose) {
+    public UploadEncodedAssetMultipartRequestBody(AuditAttributes audit, UploadFile file,
+        UploadAttributes metadata, String purpose) {
         this.audit = audit;
         this.file = file;
         this.metadata = metadata;
