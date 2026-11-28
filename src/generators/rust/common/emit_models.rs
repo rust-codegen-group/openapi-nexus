@@ -25,10 +25,13 @@ use heck::{ToPascalCase, ToSnakeCase};
 use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::lang::rust::Rust;
 use sigil_stitch::prelude::{CodeBlock, sigil_quote};
+use sigil_stitch::spec::annotation_spec::AnnotationSpec;
+use sigil_stitch::spec::field_spec::FieldSpec;
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::import_spec::ImportSpec;
-use sigil_stitch::spec::modifiers::DeclarationContext;
+use sigil_stitch::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
+use sigil_stitch::spec::type_spec::TypeSpec;
 use sigil_stitch::spec::where_spec::TypeArgument;
 use sigil_stitch::type_name::TypeName;
 
@@ -120,8 +123,10 @@ pub fn generate_model_files(
 
     for model in request_inputs.models() {
         let stem = model.name.to_snake_case();
-        mod_entries.push(stem.clone());
-        files.push(request_input_model_file(model, header, &stem));
+        let file = request_input_model_file(model, header, &stem)
+            .map_err(|source| GeneratorError::emission(ArtifactKind::Model, &model.name, source))?;
+        mod_entries.push(stem);
+        files.push(file);
     }
 
     // mod.rs that re-exports all model modules
@@ -134,35 +139,45 @@ pub fn generate_model_files(
     Ok(files)
 }
 
-fn request_input_model_file(model: &RequestInputModel, header: &str, stem: &str) -> FileInfo {
-    let name = model.name.to_pascal_case();
-    let needs_upload = model.fields.iter().any(RequestInputField::is_upload);
-    let mut body = String::new();
-    if needs_upload {
-        body.push_str("use crate::runtime::UploadFile;\n\n");
-    }
-    body.push_str("#[derive(Debug, Clone)]\n");
-    body.push_str(&format!("pub struct {name} {{\n"));
+fn request_input_model_file(
+    model: &RequestInputModel,
+    header: &str,
+    stem: &str,
+) -> Result<FileInfo, SigilStitchError> {
+    let mut declaration = TypeSpec::builder(&model.name.to_pascal_case(), TypeKind::Struct)
+        .visibility(Visibility::Public)
+        .annotate(AnnotationSpec::new("derive").args(["Debug", "Clone"]));
     for field in &model.fields {
-        let field_name = escape_rust_keyword(&field.wire_name.to_snake_case());
-        let mut field_type = request_input_rust_type(field);
-        if !field.required && !field_type.starts_with("Option<") {
-            field_type = format!("Option<{field_type}>");
-        }
-        body.push_str(&format!("    pub {field_name}: {field_type},\n"));
+        let field_name = field.wire_name.to_snake_case();
+        declaration = declaration.add_field(
+            FieldSpec::builder(&field_name, request_input_rust_type(field))
+                .visibility(Visibility::Public)
+                .build()?,
+        );
     }
-    body.push_str("}\n");
 
-    let mut content = String::with_capacity(header.len() + body.len());
+    let filename = format!("{stem}.rs");
+    let rendered = FileSpec::builder(&filename)
+        .add_type(declaration.build()?)
+        .build()?
+        .render(100)?;
+    let mut content = String::with_capacity(header.len() + rendered.len());
     content.push_str(header);
-    content.push_str(&body);
-    FileInfo::model(format!("{stem}.rs"), content)
+    content.push_str(&rendered);
+    Ok(FileInfo::model(filename, content))
 }
 
-fn request_input_rust_type(field: &RequestInputField) -> String {
-    match field.kind {
-        RequestInputFieldKind::UploadFile { .. } => "UploadFile".to_string(),
-        RequestInputFieldKind::SchemaValue => rust_type_str_model(&field.type_expr),
+fn request_input_rust_type(field: &RequestInputField) -> TypeName {
+    let ty = match field.kind {
+        RequestInputFieldKind::UploadFile { .. } => {
+            TypeName::importable("crate::runtime", "UploadFile")
+        }
+        RequestInputFieldKind::SchemaValue => rust_model_type(&field.type_expr),
+    };
+    if field.required || matches!(&ty, TypeName::Optional(_)) {
+        ty
+    } else {
+        TypeName::optional(ty)
     }
 }
 
@@ -1074,5 +1089,67 @@ fn collect_named_from_expr<'a>(expr: &'a IrTypeExpr, refs: &mut Vec<&'a str>) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generators::multipart::MultipartValueEncoding;
+
+    #[test]
+    fn multipart_input_preserves_nullable_and_qualified_field_types() {
+        let field = |wire_name: &str, type_expr, required, kind| RequestInputField {
+            wire_name: wire_name.into(),
+            type_expr,
+            required,
+            content_type: "application/octet-stream".into(),
+            value_encoding: MultipartValueEncoding::Text,
+            kind,
+        };
+        let nullable = |ty| IrTypeExpr::Nullable(Box::new(ty));
+        let upload = RequestInputFieldKind::UploadFile {
+            default_filename: "file".into(),
+        };
+        let binary = IrTypeExpr::Primitive(IrPrimitive::Binary);
+        let model = RequestInputModel {
+            name: "MultipartInput".into(),
+            operation_id: "upload".into(),
+            media_type: "multipart/form-data".into(),
+            body_required: true,
+            fields: vec![
+                field("file", binary.clone(), true, upload.clone()),
+                field("extraFile", binary, false, upload),
+                field(
+                    "type",
+                    nullable(IrTypeExpr::Map(Box::new(IrTypeExpr::Named("Item".into())))),
+                    false,
+                    RequestInputFieldKind::SchemaValue,
+                ),
+                field(
+                    "requiredNote",
+                    nullable(IrTypeExpr::Primitive(IrPrimitive::String)),
+                    true,
+                    RequestInputFieldKind::SchemaValue,
+                ),
+            ],
+        };
+        let file = request_input_model_file(&model, "// Tests\n\n", "multipart_input").unwrap();
+        assert_eq!(file.filename, "multipart_input.rs");
+        assert_eq!(
+            file.content,
+            r#"// Tests
+
+use crate::runtime::UploadFile;
+
+#[derive(Debug, Clone)]
+pub struct MultipartInput {
+    pub file: UploadFile,
+    pub extra_file: Option<UploadFile>,
+    pub r#type: Option<std::collections::HashMap<String, super::Item>>,
+    pub required_note: Option<String>,
+}
+"#
+        );
     }
 }
