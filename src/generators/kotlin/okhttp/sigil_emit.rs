@@ -20,7 +20,7 @@ use sigil_stitch::spec::where_spec::TypeArgument;
 use super::config::{AllOfStrategy, UntaggedUnionStrategy};
 use super::opaque;
 use super::symbols::KotlinSymbols;
-use super::util::{escape_kt_string, kt_decl_name, kt_primitive, kt_ref, kt_type_str};
+use super::util::{escape_kt_string, kt_decl_name, kt_primitive, kt_type_str};
 
 use crate::generators::jvm::{
     NativeTagLookup, NativeTagged, TaggedCase, TaggedUnionStrategy, TaggedWire, TaggedWirePlans,
@@ -71,7 +71,9 @@ pub(crate) fn generate_model_files(
         files.push(FileInfo::model(filename, content));
     }
     for model in request_inputs.models() {
-        files.push(request_input_model_file(model, package_name, header));
+        let file = request_input_model_file(model, package_name, header)
+            .map_err(|error| GeneratorError::emission(ArtifactKind::Model, &model.name, error))?;
+        files.push(file);
     }
     Ok(files)
 }
@@ -80,38 +82,47 @@ fn request_input_model_file(
     model: &RequestInputModel,
     package_name: &str,
     header: &str,
-) -> FileInfo {
+) -> Result<FileInfo, SigilStitchError> {
     let class_name = model.name.to_pascal_case();
-    let needs_upload = model.fields.iter().any(RequestInputField::is_upload);
-    let mut content = String::new();
-    content.push_str(header);
-    content.push_str(&format!("package {package_name}.models\n\n"));
-    if needs_upload {
-        content.push_str(&format!("import {package_name}.runtime.UploadFile\n\n"));
-    }
-    content.push_str(&format!("data class {class_name}(\n"));
+    let runtime_package = format!("{package_name}.runtime");
+    let mut declaration =
+        TypeSpec::builder(&class_name, TypeKind::Struct).visibility(Visibility::Public);
     for field in &model.fields {
-        let field_name = kt_ref(&kt_decl_name(&field.wire_name));
-        let mut field_type = request_input_kt_type(field);
-        let default = if field.required {
-            ""
+        let ty = request_input_kt_type(field, &runtime_package);
+        let ty = if field.required || matches!(ty, TypeName::Optional(_)) {
+            ty
         } else {
-            if !field_type.ends_with('?') {
-                field_type.push('?');
-            }
-            " = null"
+            TypeName::optional(ty)
         };
-        content.push_str(&format!("    val {field_name}: {field_type}{default},\n"));
+        let mut parameter =
+            ParameterSpec::builder(&kt_decl_name(&field.wire_name), ty).is_property();
+        if !field.required {
+            parameter = parameter.default_value(sigil_quote!(Kotlin { null })?);
+        }
+        declaration = declaration.add_primary_constructor_param(parameter.build()?);
     }
-    content.push_str(")\n");
 
-    FileInfo::model(format!("{class_name}.kt"), content)
+    let filename = format!("{class_name}.kt");
+    let body = FileSpec::builder_with(&filename, Kotlin::new())
+        .header(package_header(package_name)?)
+        .add_type(declaration.build()?)
+        .build()?
+        .render(RENDER_WIDTH)?;
+    let mut content = String::with_capacity(header.len() + body.len());
+    content.push_str(header);
+    content.push_str(&body);
+    Ok(FileInfo::model(filename, content))
 }
 
-fn request_input_kt_type(field: &RequestInputField) -> String {
+fn request_input_kt_type(field: &RequestInputField, runtime_package: &str) -> TypeName {
     match field.kind {
-        RequestInputFieldKind::UploadFile { .. } => "UploadFile".to_string(),
-        RequestInputFieldKind::SchemaValue => kt_type_str(&field.type_expr),
+        RequestInputFieldKind::UploadFile { .. } => {
+            TypeName::importable(runtime_package, "UploadFile")
+        }
+        // Multipart inputs expose Any, not the Gson tree types used by adapters.
+        RequestInputFieldKind::SchemaValue => {
+            kotlin_value_type(&field.type_expr, None, || TypeName::primitive("Any"))
+        }
     }
 }
 
@@ -470,14 +481,23 @@ pub(super) fn kotlin_type_name(expr: &IrTypeExpr) -> TypeName {
 
 /// Authored model identities must remain distinct from an adapter's imports.
 pub(super) fn kotlin_type_name_in(expr: &IrTypeExpr, models_package: Option<&str>) -> TypeName {
+    kotlin_value_type(expr, models_package, || {
+        TypeName::importable("com.google.gson", "JsonElement")
+    })
+}
+
+fn kotlin_value_type(
+    expr: &IrTypeExpr,
+    models_package: Option<&str>,
+    dynamic_value: fn() -> TypeName,
+) -> TypeName {
     let builtin = |module: &str, name: &str| match models_package {
         Some(_) => TypeName::qualified(module, name),
         None => TypeName::primitive(name),
     };
+    let child = |expr| kotlin_value_type(expr, models_package, dynamic_value);
     match expr {
-        IrTypeExpr::ScalarEnum { representation, .. } => {
-            kotlin_type_name_in(representation, models_package)
-        }
+        IrTypeExpr::ScalarEnum { representation, .. } => child(representation),
         IrTypeExpr::Named(name) => match models_package {
             Some(package) => TypeName::qualified(package, &name.to_pascal_case()),
             None => TypeName::primitive(&name.to_pascal_case()),
@@ -485,25 +505,18 @@ pub(super) fn kotlin_type_name_in(expr: &IrTypeExpr, models_package: Option<&str
         IrTypeExpr::Primitive(primitive) => builtin("kotlin", kt_primitive(primitive)),
         IrTypeExpr::Array(inner) => TypeName::application(
             builtin("kotlin.collections", "List"),
-            vec![TypeArgument::Single(kotlin_type_name_in(
-                inner,
-                models_package,
-            ))],
+            vec![TypeArgument::Single(child(inner))],
         ),
         IrTypeExpr::Map(inner) => TypeName::application(
             builtin("kotlin.collections", "Map"),
             vec![
                 TypeArgument::Single(builtin("kotlin", "String")),
-                TypeArgument::Single(kotlin_type_name_in(inner, models_package)),
+                TypeArgument::Single(child(inner)),
             ],
         ),
-        IrTypeExpr::Nullable(inner) => {
-            TypeName::optional(kotlin_type_name_in(inner, models_package))
-        }
+        IrTypeExpr::Nullable(inner) => TypeName::optional(child(inner)),
         IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => builtin("kotlin", "String"),
-        IrTypeExpr::Union(_) | IrTypeExpr::Any => {
-            TypeName::importable("com.google.gson", "JsonElement")
-        }
+        IrTypeExpr::Union(_) | IrTypeExpr::Any => dynamic_value(),
     }
 }
 
@@ -837,6 +850,81 @@ fn emit_typealias(
 mod tests {
     use super::*;
     use sigil_stitch::assert_rendered;
+
+    #[test]
+    fn multipart_input_constructor_preserves_its_public_types_and_defaults() {
+        use crate::generators::multipart::MultipartValueEncoding;
+
+        let field = |wire_name: &str, type_expr, required, kind| RequestInputField {
+            wire_name: wire_name.into(),
+            type_expr,
+            required,
+            content_type: "application/json".into(),
+            value_encoding: MultipartValueEncoding::Json,
+            kind,
+        };
+        let nullable = |ty| IrTypeExpr::Nullable(Box::new(ty));
+        let string = IrTypeExpr::Primitive(IrPrimitive::String);
+        let upload = RequestInputFieldKind::UploadFile {
+            default_filename: "upload.bin".into(),
+        };
+        let binary = IrTypeExpr::Primitive(IrPrimitive::Binary);
+        let model = RequestInputModel {
+            name: "UploadMultipartRequestBody".into(),
+            operation_id: "upload".into(),
+            media_type: "multipart/form-data".into(),
+            body_required: true,
+            fields: vec![
+                field("file", binary.clone(), true, upload.clone()),
+                field("optional_file", binary, false, upload),
+                field(
+                    "when",
+                    nullable(string.clone()),
+                    true,
+                    RequestInputFieldKind::SchemaValue,
+                ),
+                field(
+                    "note",
+                    nullable(string.clone()),
+                    false,
+                    RequestInputFieldKind::SchemaValue,
+                ),
+                field(
+                    "details",
+                    IrTypeExpr::Map(Box::new(IrTypeExpr::Array(Box::new(nullable(
+                        IrTypeExpr::Union(vec![
+                            string,
+                            IrTypeExpr::Primitive(IrPrimitive::Boolean),
+                        ]),
+                    ))))),
+                    true,
+                    RequestInputFieldKind::SchemaValue,
+                ),
+                field(
+                    "extra",
+                    IrTypeExpr::Any,
+                    false,
+                    RequestInputFieldKind::SchemaValue,
+                ),
+            ],
+        };
+        let file = request_input_model_file(&model, "sdk", "// Test header\n\n").unwrap();
+        assert_eq!(file.filename, "UploadMultipartRequestBody.kt");
+        assert_eq!(
+            file.content,
+            r#"// Test header
+
+package sdk.models
+
+import sdk.runtime.UploadFile
+
+data class UploadMultipartRequestBody(val `file`: UploadFile, val optionalFile: UploadFile? = null,
+    val `when`: String?, val note: String? = null, val details: Map<String, List<Any?>>,
+    val extra: Any? = null) {
+}
+"#
+        );
+    }
 
     #[test]
     fn dictionary_value_types_keep_qualified_model_identities() {
