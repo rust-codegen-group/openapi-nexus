@@ -224,7 +224,13 @@ fn emit_api_file(
     // Methods
     for plan in &plans {
         body.add_line();
-        body.add_code(emit_operation(plan, config, body_emitter));
+        body.add_code(emit_operation(
+            plan,
+            config,
+            ir,
+            request_inputs,
+            body_emitter,
+        )?);
     }
 
     body.end_control_flow(); // close impl
@@ -559,8 +565,12 @@ pub fn unique_name(desired: &str, used: &mut HashSet<String>) -> String {
 fn emit_operation(
     plan: &OpPlan<'_>,
     config: &RustBackendConfig,
+    ir: &IrSpec,
+    request_inputs: &RequestInputPlan,
     body_emitter: &dyn Fn(&OpPlan<'_>) -> CodeBlock,
-) -> CodeBlock {
+) -> Result<CodeBlock, SigilStitchError> {
+    use crate::generators::type_application;
+
     let OpPlan {
         op,
         method_name,
@@ -597,54 +607,129 @@ fn emit_operation(
         }
     }
 
-    // Method signature
     let mut params = Vec::new();
-    params.push("&self".to_string());
-    for p in plan
+    for binding in plan
         .path_params
         .iter()
         .chain(&plan.query_params)
         .chain(&plan.header_params)
     {
-        let ty = if is_copy_type(&p.rust_type) {
-            p.rust_type.clone()
-        } else if p.rust_type == "String" {
-            "&str".to_string()
-        } else if let Some(inner) = p
-            .rust_type
-            .strip_prefix("Vec<")
-            .and_then(|s| s.strip_suffix('>'))
-        {
-            format!("&[{inner}]")
-        } else {
-            format!("&{}", p.rust_type)
-        };
-        params.push(format!("{}: {ty}", p.var_name));
+        params.push(ParameterSpec::of(
+            &binding.var_name,
+            operation_parameter_type(binding, ir),
+        ));
     }
     if let Some(body) = &plan.body {
+        let ty = TypeName::reference(operation_body_type(op, body, ir, request_inputs));
         let ty = if body.required {
-            format!("&{}", body.rust_type)
+            ty
         } else {
-            format!("Option<&{}>", body.rust_type)
+            TypeName::optional(ty)
         };
-        params.push(format!("{}: {ty}", body.var_name));
+        params.push(ParameterSpec::of(&body.var_name, ty));
     }
-
-    let async_kw = if config.is_async { "async " } else { "" };
-    b.add(
-        &format!(
-            "pub {async_kw}fn {method_name}(\n    {},\n) -> Result<{response_type}, {error_type}>",
-            params.join(",\n    "),
-        ),
-        (),
+    let returns = type_application(
+        TypeName::primitive("Result"),
+        vec![
+            TypeName::primitive(response_type),
+            TypeName::primitive(error_type),
+        ],
     );
-    b.begin_control_flow("", ());
+    let method_body = body_emitter(plan);
 
-    // Method body from backend
-    b.add_code(body_emitter(plan));
+    // Rust FunSpec lays out a tupled parameter list and cannot force one parameter
+    // per line with a trailing comma. Quote the method with explicit delimiter
+    // tokens so sigil_quote leaves the existing parameter line layout intact.
+    b.add_code(
+        sigil_quote!(RustLang {
+            pub $if(config.is_async) { async fn } $else { fn } $N(method_name.as_str())$L("(")
+            $>
+            &self,
+            $for(param in params) { $N(param.name()): $T(param.param_type().clone()), }
+            $<
+            $L(")") -> $T(returns) {
+                $C(method_body)
+            }
+        })
+        .map_err(|error| {
+            with_rust_emission_context(format!("Rust operation {method_name}"), error)
+        })?,
+    );
+    b.build()
+}
 
-    b.end_control_flow();
-    b.build().unwrap()
+fn operation_parameter_type(binding: &ParamBinding<'_>, ir: &IrSpec) -> TypeName {
+    let mut ty = operation_input_type(&binding.param.type_expr, ir);
+    if binding.is_optional && !matches!(ty, TypeName::Optional(_)) {
+        ty = TypeName::optional(ty);
+    }
+    if is_copy_type(&binding.rust_type) {
+        // This includes optional scalar values such as Option<i64>.
+        return ty;
+    }
+    match ty {
+        TypeName::Primitive(ref name) if name == "String" => {
+            TypeName::reference(TypeName::primitive("str"))
+        }
+        TypeName::Array(inner) => TypeName::slice(*inner),
+        ty => TypeName::reference(ty),
+    }
+}
+
+fn operation_body_type(
+    op: &IrOperation,
+    body: &BodyBinding,
+    ir: &IrSpec,
+    request_inputs: &RequestInputPlan,
+) -> TypeName {
+    match body.encoding {
+        BodyEncoding::OctetStream => TypeName::array(TypeName::primitive("u8")),
+        BodyEncoding::TextPlain => TypeName::primitive("String"),
+        _ => {
+            if body.encoding == BodyEncoding::Multipart
+                && let Some(input) =
+                    request_input_for_operation(request_inputs, op, &body.media_type)
+            {
+                return TypeName::qualified("crate::models", &input.name.to_pascal_case());
+            }
+            let expr = &op
+                .request_body
+                .as_ref()
+                .expect("planned request body")
+                .content[&body.media_type];
+            operation_input_type(expr, ir)
+        }
+    }
+}
+
+fn operation_input_type(expr: &IrTypeExpr, ir: &IrSpec) -> TypeName {
+    use crate::generators::type_application;
+    use crate::ir::types::IrPrimitive;
+
+    match expr.representation() {
+        IrTypeExpr::Named(name) => {
+            // Keep aliases named like their primitive representation (e.g. String)
+            // referring to the primitive, since the model module omits those aliases.
+            let name_pascal = name.to_pascal_case();
+            if rust_type_str_qualified(expr, ir) == name_pascal {
+                TypeName::primitive(&name_pascal)
+            } else {
+                TypeName::qualified("crate::models", &name_pascal)
+            }
+        }
+        IrTypeExpr::Array(inner) => TypeName::array(operation_input_type(inner, ir)),
+        IrTypeExpr::Map(inner) => type_application(
+            TypeName::qualified("std::collections", "HashMap"),
+            vec![
+                TypeName::primitive("String"),
+                operation_input_type(inner, ir),
+            ],
+        ),
+        IrTypeExpr::Nullable(inner) => TypeName::optional(operation_input_type(inner, ir)),
+        IrTypeExpr::Primitive(IrPrimitive::Binary) => TypeName::array(TypeName::primitive("u8")),
+        IrTypeExpr::Any | IrTypeExpr::Union(_) => TypeName::qualified("serde_json", "Value"),
+        other => TypeName::primitive(&rust_type_str(other)),
+    }
 }
 
 pub fn emit_response_struct(
