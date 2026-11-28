@@ -79,7 +79,6 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
-    needs: [basics]
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -91,7 +90,6 @@ jobs:
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
-    needs: [basics]
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -114,7 +112,6 @@ jobs:
   msrv:
     name: MSRV
     runs-on: ubuntu-latest
-    needs: [basics]
     env:
       RUSTUP_TOOLCHAIN: "1.90.0"
     steps:
@@ -129,7 +126,6 @@ jobs:
   golden-build:
     name: Golden Build (${{ matrix.generator }})
     runs-on: ubuntu-latest
-    needs: [basics]
     strategy:
       fail-fast: false
       matrix:
@@ -204,7 +200,6 @@ jobs:
   script-checks:
     name: Validation Scripts
     runs-on: ubuntu-latest
-    needs: [basics]
     steps:
       - uses: actions/checkout@v6
       - uses: taiki-e/install-action@just
@@ -213,7 +208,6 @@ jobs:
   jvm-client-tests:
     name: JVM Client Tests (${{ matrix.backend }})
     runs-on: ubuntu-latest
-    needs: [basics]
     strategy:
       fail-fast: false
       matrix:
@@ -235,7 +229,6 @@ jobs:
   rust-client-tests:
     name: Rust Client Tests (${{ matrix.backend }})
     runs-on: ubuntu-latest
-    needs: [basics]
     strategy:
       fail-fast: false
       matrix:
