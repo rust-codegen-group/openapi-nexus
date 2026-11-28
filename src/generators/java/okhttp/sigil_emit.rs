@@ -3,7 +3,7 @@ use crate::generators::closed_sum::{
     ClosedSumCasePlan, ClosedSumEncoding, ClosedSumPlan, plan_tagged_union, plan_union,
 };
 use crate::generators::request_inputs::{
-    RequestInputField, RequestInputFieldKind, RequestInputModel, RequestInputPlan,
+    RequestInputFieldKind, RequestInputModel, RequestInputPlan,
 };
 use crate::generators::{ArtifactKind, GeneratorError};
 use crate::ir::types::{
@@ -15,6 +15,7 @@ use sigil_stitch::lang::java::Java;
 use sigil_stitch::prelude::*;
 use sigil_stitch::spec::closed_sum_case_spec::ClosedSumCaseSpec;
 use sigil_stitch::spec::closed_sum_spec::ClosedSumSpec;
+use sigil_stitch::spec::modifiers::DeclarationContext;
 use sigil_stitch::spec::where_spec::TypeArgument;
 
 use super::config::UntaggedUnionStrategy;
@@ -61,7 +62,9 @@ pub(crate) fn generate_model_files(
         files.push(FileInfo::model(filename, content));
     }
     for model in request_inputs.models() {
-        files.push(request_input_model_file(model, package_name, header));
+        let file = request_input_model_file(model, package_name, header)
+            .map_err(|error| GeneratorError::emission(ArtifactKind::Model, &model.name, error))?;
+        files.push(file);
     }
     Ok(files)
 }
@@ -70,80 +73,90 @@ fn request_input_model_file(
     model: &RequestInputModel,
     package_name: &str,
     header: &str,
-) -> FileInfo {
+) -> Result<FileInfo, SigilStitchError> {
     let class_name = model.name.to_pascal_case();
-    let needs_upload = model.fields.iter().any(RequestInputField::is_upload);
-    let mut content = String::new();
-    content.push_str(header);
-    content.push_str(&format!("package {package_name}.models;\n\n"));
-    if needs_upload {
-        content.push_str(&format!("import {package_name}.runtime.UploadFile;\n\n"));
-    }
-    let needs_list = model
-        .fields
-        .iter()
-        .any(|field| type_uses_list(&field.type_expr));
-    if needs_list {
-        content.push_str("import java.util.List;\n");
-    }
-    let needs_map = model
-        .fields
-        .iter()
-        .any(|field| type_uses_map(&field.type_expr));
-    if needs_map {
-        content.push_str("import java.util.Map;\n");
-    }
-    if needs_list || needs_map {
-        content.push('\n');
-    }
-    content.push_str(&format!("public final class {class_name} {{\n"));
-    for field in &model.fields {
-        content.push_str(&format!(
-            "    private final {} {};\n",
-            request_input_java_type(field),
-            java_field_name(&field.wire_name)
-        ));
-    }
-    content.push('\n');
-    content.push_str(&format!("    public {class_name}("));
-    let params = model
-        .fields
-        .iter()
-        .map(|field| {
-            format!(
-                "{} {}",
-                request_input_java_type(field),
-                java_field_name(&field.wire_name)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    content.push_str(&params);
-    content.push_str(") {\n");
+    let filename = format!("{class_name}.java");
+    let lang = Java::new();
+    let context = DeclarationContext::Member;
+    let runtime_package = format!("{package_name}.runtime");
+    let mut members = CodeBlock::builder();
+    let mut constructor = FunSpec::builder(&class_name)
+        .visibility(Visibility::Public)
+        .is_constructor();
+    let mut assignments = CodeBlock::builder();
+    let mut getters = Vec::with_capacity(model.fields.len());
+
     for field in &model.fields {
         let name = java_field_name(&field.wire_name);
-        content.push_str(&format!("        this.{name} = {name};\n"));
+        let ty = match field.kind {
+            RequestInputFieldKind::UploadFile { .. } => {
+                TypeName::importable(&runtime_package, "UploadFile")
+            }
+            RequestInputFieldKind::SchemaValue => multipart_value_type(&field.type_expr),
+        };
+        members.add_code(
+            FieldSpec::builder(&name, ty.clone())
+                .visibility(Visibility::Private)
+                .is_readonly()
+                .build()?
+                .emit(&lang, context)?,
+        );
+        constructor = constructor.add_param(ParameterSpec::new(&name, ty.clone())?);
+        assignments.add_code(sigil_quote!(Java { this.$N(name) = $N(name); })?);
+        getters.push(
+            FunSpec::builder(&java_getter_name(&field.wire_name))
+                .visibility(Visibility::Public)
+                .returns(vec![ty])
+                .body(sigil_quote!(Java { return $N(name); })?)
+                .build()?,
+        );
     }
-    content.push_str("    }\n\n");
-    for field in &model.fields {
-        let field_name = java_field_name(&field.wire_name);
-        let getter = java_getter_name(&field.wire_name);
-        content.push_str(&format!(
-            "    public {} {}() {{\n        return {};\n    }}\n\n",
-            request_input_java_type(field),
-            getter,
-            field_name
-        ));
-    }
-    content.push_str("}\n");
 
-    FileInfo::model(format!("{class_name}.java"), content)
+    members.add_line();
+    members.add_code(
+        constructor
+            .body(assignments.build()?)
+            .build()?
+            .emit(&lang, context)?,
+    );
+    for getter in getters {
+        members.add_line();
+        members.add_code(getter.emit(&lang, context)?);
+    }
+    members.add_line();
+    let members = members.build()?;
+    // Java TypeSpec cannot express a final class in sigil-stitch 0.7.7. Only
+    // quote the class shell; fields and functions are lowered in member context.
+    let declaration = sigil_quote!(Java {
+        public final class $N(class_name) {
+            $C(members)
+        }
+    })?;
+    let body = FileSpec::builder_with(&filename, lang)
+        .header(package_header(package_name)?)
+        .add_code(declaration)
+        .build()?
+        .render(RENDER_WIDTH)?;
+    let mut content = String::with_capacity(header.len() + body.len());
+    content.push_str(header);
+    content.push_str(&body);
+    Ok(FileInfo::model(filename, content))
 }
 
-fn request_input_java_type(field: &RequestInputField) -> String {
-    match field.kind {
-        RequestInputFieldKind::UploadFile { .. } => "UploadFile".to_string(),
-        RequestInputFieldKind::SchemaValue => java_boxed_type_str(&field.type_expr),
+fn multipart_value_type(expr: &IrTypeExpr) -> TypeName {
+    match expr.representation() {
+        IrTypeExpr::Named(name) => TypeName::primitive(&name.to_pascal_case()),
+        // Java lowers TypeName::array to List, not a JVM primitive array.
+        IrTypeExpr::Primitive(IrPrimitive::Binary) => TypeName::raw("byte[]"),
+        IrTypeExpr::Primitive(primitive) => TypeName::primitive(java_primitive_boxed(primitive)),
+        IrTypeExpr::Array(inner) => TypeName::array(multipart_value_type(inner)),
+        IrTypeExpr::Map(inner) => {
+            TypeName::map(TypeName::primitive("String"), multipart_value_type(inner))
+        }
+        IrTypeExpr::Nullable(inner) => multipart_value_type(inner),
+        IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => TypeName::primitive("String"),
+        IrTypeExpr::Union(_) | IrTypeExpr::Any => TypeName::primitive("Object"),
+        IrTypeExpr::ScalarEnum { .. } => unreachable!("representation unwraps scalar enums"),
     }
 }
 
@@ -1007,6 +1020,96 @@ fn enum_variant_name(s: &str) -> String {
 mod tests {
     use super::*;
     use sigil_stitch::assert_rendered;
+
+    #[test]
+    fn multipart_input_is_final_with_legacy_boxed_and_open_types() {
+        use crate::generators::multipart::MultipartValueEncoding;
+        use crate::generators::request_inputs::RequestInputField;
+
+        let field = |name: &str, ty, kind| RequestInputField {
+            wire_name: name.into(),
+            type_expr: ty,
+            required: true,
+            content_type: "application/json".into(),
+            value_encoding: MultipartValueEncoding::Json,
+            kind,
+        };
+        let value = RequestInputFieldKind::SchemaValue;
+        let model = RequestInputModel {
+            name: "UploadInput".into(),
+            operation_id: "upload".into(),
+            media_type: "multipart/form-data".into(),
+            body_required: true,
+            fields: vec![
+                field(
+                    "class",
+                    IrTypeExpr::Primitive(IrPrimitive::Boolean),
+                    value.clone(),
+                ),
+                field("extra", IrTypeExpr::Any, value.clone()),
+                field(
+                    "file",
+                    IrTypeExpr::Primitive(IrPrimitive::Binary),
+                    RequestInputFieldKind::UploadFile {
+                        default_filename: "file".into(),
+                    },
+                ),
+                field(
+                    "rows",
+                    IrTypeExpr::Map(Box::new(IrTypeExpr::Array(Box::new(
+                        IrTypeExpr::Primitive(IrPrimitive::Binary),
+                    )))),
+                    value,
+                ),
+            ],
+        };
+        let file = request_input_model_file(&model, "sdk", "// Generated\n\n").unwrap();
+        assert_eq!(file.filename, "UploadInput.java");
+        assert_eq!(
+            file.content,
+            r#"// Generated
+
+package sdk.models;
+
+import java.util.List;
+import java.util.Map;
+
+import sdk.runtime.UploadFile;
+
+public final class UploadInput {
+    private final Boolean class_;
+    private final Object extra;
+    private final UploadFile file;
+    private final Map<String, List<byte[]>> rows;
+
+    public UploadInput(Boolean class_, Object extra, UploadFile file, Map<String,
+        List<byte[]>> rows) {
+        this.class_ = class_;
+        this.extra = extra;
+        this.file = file;
+        this.rows = rows;
+    }
+
+    public Boolean getClass_() {
+        return class_;
+    }
+
+    public Object getExtra() {
+        return extra;
+    }
+
+    public UploadFile getFile() {
+        return file;
+    }
+
+    public Map<String, List<byte[]>> getRows() {
+        return rows;
+    }
+
+}
+"#
+        );
+    }
 
     fn decode_case(payload: IrTypeExpr) -> CodeBlock {
         let case = ClosedSumCasePlan {

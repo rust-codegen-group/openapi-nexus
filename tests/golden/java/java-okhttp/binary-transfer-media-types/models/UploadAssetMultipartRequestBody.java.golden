@@ -12,7 +12,8 @@ public final class UploadAssetMultipartRequestBody {
     private final UploadAttributes metadata;
     private final String purpose;
 
-    public UploadAssetMultipartRequestBody(UploadFile file, UploadAttributes metadata, String purpose) {
+    public UploadAssetMultipartRequestBody(UploadFile file, UploadAttributes metadata,
+        String purpose) {
         this.file = file;
         this.metadata = metadata;
         this.purpose = purpose;
