@@ -142,7 +142,7 @@ check-ts OUTPUT_DIR:
 
 # Compare generated output against registered golden snapshots (no native builds)
 golden-check:
-    cargo test --test 'golden_tests_*' --test python_authored_tagged
+    cargo test --test snapshots
 
 # Update .golden files for all generators
 golden-update: golden-typescript::update golden-go::update golden-rust::update golden-python::update golden-java::update golden-kotlin::update

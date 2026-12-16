@@ -82,23 +82,28 @@ Both paths are always exercised in CI. Both `vp` and `tsc` must be available.
 
 ## Running Golden Tests
 
+The root integration tests group related modules into `lowering`, `generation`,
+`rendering`, `rust_generation`, and `snapshots` so Cargo links one executable per
+suite rather than one per source file. Add new modules to the relevant suite's
+`main.rs`. Use `cargo test --test <suite> <module>::` for a focused run.
+
 ```bash
 # Run all snapshot suites, including the selected-file comparisons
 just golden-check
 
 # Run specific generator's golden tests
-cargo test --test golden_tests_typescript_fetch
-cargo test --test golden_tests_go_http
-cargo test --test golden_tests_rust_reqwest
-cargo test --test golden_tests_rust_ureq
-cargo test --test golden_tests_rust_aioduct
-cargo test --test golden_tests_python_httpx
-cargo test --test golden_tests_python_requests
-cargo test --test golden_tests_java_okhttp
-cargo test --test golden_tests_kotlin_okhttp
+cargo test --test snapshots typescript_fetch::
+cargo test --test snapshots go_http::
+cargo test --test snapshots rust_reqwest::
+cargo test --test snapshots rust_ureq::
+cargo test --test snapshots rust_aioduct::
+cargo test --test snapshots python_httpx::
+cargo test --test snapshots python_requests::
+cargo test --test snapshots java_okhttp::
+cargo test --test snapshots kotlin_okhttp::
 
 # Run a single test by name
-cargo test --test golden_tests_go_http -- minimal
+cargo test --test snapshots go_http::test_minimal_golden -- --exact
 ```
 
 ## Registering Golden Cases
@@ -133,11 +138,11 @@ When you intentionally change generator output:
 
 ```bash
 # Update all
-UPDATE_GOLDEN=1 cargo test
+just golden-update
 
 # Update one generator
-UPDATE_GOLDEN=1 cargo test --test golden_tests_typescript_fetch
-UPDATE_GOLDEN=1 cargo test --test golden_tests_rust_reqwest
+UPDATE_GOLDEN=1 cargo test --test snapshots typescript_fetch::
+UPDATE_GOLDEN=1 cargo test --test snapshots rust_reqwest::
 ```
 
 Only the exact value `UPDATE_GOLDEN=1` enables writes. An unset variable, an
@@ -235,8 +240,9 @@ Preparation runs the public generator CLI using the
 project has its own checked-in manifest, lockfile, and ordinary Rust test files;
 generated clients are unmodified path dependencies in an ignored directory. An
 in-process registration check compares the planned directories with those Cargo
-path dependencies. One Cargo invocation runs all cases for a backend, with a
-persistent dependency cache.
+path dependencies. One Cargo invocation runs all cases for a backend. The
+consumer tests and Rust golden checks share `target/rust-clients/` so Cargo can
+reuse compatible dependencies across backends without merging the workspaces.
 
 These projects are intentionally outside the generator workspace. `just test-all`
 and generator coverage do not recursively build client crates. CI has a separate
@@ -293,8 +299,9 @@ not a claim that the native tests execute on the minimum runtime. See the
   files or read errors cannot satisfy those rejection expectations.
 - Every golden directory must have its build manifest. Native validators reject
   empty selections and missing manifests instead of reporting `0/0 passed`.
-- Rust golden builds retain their cache under `target/golden-build/rust-<backend>`
-  or the explicitly configured `CARGO_TARGET_DIR`. CI caches the same directory.
+- Rust golden builds and consumer test recipes honor `CARGO_TARGET_DIR` when set.
+  Otherwise they share `target/rust-clients/` locally. CI caches that path with
+  separate keys for its independent backend jobs.
 - Python prepares dependencies and resolves pyright once per backend, sharing
   that environment across goldens, declaration checks and runtime consumers.
   [The native fixture plan](../../tests/generated-clients/python/fixtures.txt)

@@ -10,7 +10,7 @@ golden="$root/tests/golden/rust/rust-$backend"
 source "$root/scripts/golden-build-common.sh"
 projects=$(golden_select_projects "$root" "rust-$backend" "$golden" Cargo.toml.golden)
 
-shared_target="${CARGO_TARGET_DIR:-$root/target/golden-build/rust-$backend}"
+shared_target="${CARGO_TARGET_DIR:-$root/target/rust-clients}"
 case "$shared_target" in
   /*) ;;
   *) shared_target="$PWD/$shared_target" ;;

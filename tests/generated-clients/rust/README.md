@@ -17,21 +17,26 @@ just golden-rust::test-reqwest  # one backend
 The recipe uses the public CLI to generate fixture crates into the backend's
 ignored `generated/` directory, then runs `cargo test --locked` once for that
 consumer project. It inherits the active toolchain, `RUSTFLAGS`, Cargo settings,
-and test concurrency settings. Generated client files are never edited. Each
-backend retains its target directory, so dependencies are not rebuilt per case.
+and test concurrency settings. Generated client files are never edited.
+
+The recipes share `target/rust-clients/` with Rust golden builds across all
+three backends, unless `CARGO_TARGET_DIR` is set. The generator itself still
+uses the root workspace's normal target directory. Each consumer keeps its own
+manifest and lockfile. To rerun tests after preparation without regenerating
+clients, use `just golden-rust::test-prepared reqwest`.
 
 After generation, the project can be used directly from Cargo or an IDE:
 
 ```bash
 just golden-rust::prepare reqwest
-cargo test --locked --manifest-path tests/generated-clients/rust/reqwest/Cargo.toml
-cargo test --locked --manifest-path tests/generated-clients/rust/reqwest/Cargo.toml --test nested_nullable
+CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/rust-clients}" \
+  cargo test --locked --manifest-path tests/generated-clients/rust/reqwest/Cargo.toml --test nested_nullable
 ```
 
 Add or change generation cases in the [Rust fixture plan](fixtures.txt). The
 plan selects each output's backends, input, config profile, and overrides. The
-in-process registration check (`cargo test --test rust_client_fixture_plan` from
-the repository root) requires the planned paths to match the generated path
+in-process registration check (`cargo test --test rust_generation rust_client_fixture_plan::`
+from the repository root) requires the planned paths to match the generated path
 dependencies in each checked-in Cargo manifest. Cargo itself validates dependency
 package names and the lockfiles when running the native consumers.
 

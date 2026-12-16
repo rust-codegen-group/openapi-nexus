@@ -4,7 +4,7 @@ set working-directory := '..'
 
 # Update Go .golden files
 @update:
-    UPDATE_GOLDEN=1 cargo test --test golden_tests_go_http -- --nocapture
+    UPDATE_GOLDEN=1 cargo test --test snapshots go_http:: -- --nocapture
 
 # Compile-check all registered Go golden projects.
 @compile:

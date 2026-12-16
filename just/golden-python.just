@@ -7,11 +7,11 @@ update: update-httpx update-requests
 
 # Update Python httpx .golden files
 @update-httpx:
-    UPDATE_GOLDEN=1 cargo test --test golden_tests_python_httpx -- --nocapture
+    UPDATE_GOLDEN=1 cargo test --test snapshots python_httpx:: -- --nocapture
 
 # Update Python requests .golden files
 @update-requests:
-    UPDATE_GOLDEN=1 cargo test --test golden_tests_python_requests -- --nocapture
+    UPDATE_GOLDEN=1 cargo test --test snapshots python_requests:: -- --nocapture
 
 # Check Python formatting without modifying generated files or fixtures.
 @ruff-check:
