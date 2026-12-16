@@ -2,7 +2,7 @@
 //!
 //! These tests compare generated Python code against known-good golden files.
 //! To update golden files after intentional changes, run:
-//!   UPDATE_GOLDEN=1 cargo test --test snapshots python_httpx::
+//!   just golden-python::update-httpx
 
 use openapi_nexus::generators::python::httpx::PythonHttpxCodeGenerator;
 

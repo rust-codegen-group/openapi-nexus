@@ -2,7 +2,7 @@
 //!
 //! These tests compare generated TypeScript code against known-good golden files.
 //! To update golden files after intentional changes, run:
-//!   UPDATE_GOLDEN=1 cargo test --test snapshots typescript_fetch::
+//!   just golden-typescript::update
 
 use openapi_nexus::generators::request_inputs::RequestInputPlan;
 use openapi_nexus::generators::typescript::fetch::TypeScriptFetchCodeGenerator;

@@ -7,15 +7,15 @@ update: update-reqwest update-ureq update-aioduct
 
 # Update Rust reqwest .golden files
 @update-reqwest:
-    UPDATE_GOLDEN=1 cargo test --test snapshots rust_reqwest:: -- --nocapture
+    UPDATE_GOLDEN=1 cargo test --workspace --test snapshots rust_reqwest:: -- --nocapture
 
 # Update Rust ureq .golden files
 @update-ureq:
-    UPDATE_GOLDEN=1 cargo test --test snapshots rust_ureq:: -- --nocapture
+    UPDATE_GOLDEN=1 cargo test --workspace --test snapshots rust_ureq:: -- --nocapture
 
 # Update Rust aioduct .golden files
 @update-aioduct:
-    UPDATE_GOLDEN=1 cargo test --test snapshots rust_aioduct:: -- --nocapture
+    UPDATE_GOLDEN=1 cargo test --workspace --test snapshots rust_aioduct:: -- --nocapture
 
 # Compile-check all Rust goldens
 build: build-reqwest build-ureq build-aioduct

@@ -2,7 +2,7 @@
 //!
 //! These tests compare generated Kotlin code against known-good golden files.
 //! To update golden files after intentional changes, run:
-//!   UPDATE_GOLDEN=1 cargo test --test snapshots kotlin_okhttp::
+//!   just golden-kotlin::update
 
 use openapi_nexus::generators::kotlin::okhttp::KotlinOkhttpCodeGenerator;
 use openapi_nexus::test_utils::{generate_files, read_fixture};
