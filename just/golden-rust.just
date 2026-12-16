@@ -7,15 +7,15 @@ update: update-reqwest update-ureq update-aioduct
 
 # Update Rust reqwest .golden files
 @update-reqwest:
-    UPDATE_GOLDEN=1 cargo test --test golden_tests_rust_reqwest -- --nocapture
+    UPDATE_GOLDEN=1 cargo test --test snapshots rust_reqwest:: -- --nocapture
 
 # Update Rust ureq .golden files
 @update-ureq:
-    UPDATE_GOLDEN=1 cargo test --test golden_tests_rust_ureq -- --nocapture
+    UPDATE_GOLDEN=1 cargo test --test snapshots rust_ureq:: -- --nocapture
 
 # Update Rust aioduct .golden files
 @update-aioduct:
-    UPDATE_GOLDEN=1 cargo test --test golden_tests_rust_aioduct -- --nocapture
+    UPDATE_GOLDEN=1 cargo test --test snapshots rust_aioduct:: -- --nocapture
 
 # Compile-check all Rust goldens
 build: build-reqwest build-ureq build-aioduct
@@ -37,13 +37,14 @@ test: test-reqwest test-ureq test-aioduct
 
 # Prepare generated dependencies for direct Cargo/IDE use
 @prepare BACKEND:
-    bash ./scripts/generate-rust-client-fixtures.sh {{ BACKEND }}
+    bash ./scripts/generate-rust-client-fixtures.sh {{ quote(BACKEND) }}
 
-@test-reqwest: (prepare "reqwest")
-    cargo test --locked --manifest-path tests/generated-clients/rust/reqwest/Cargo.toml
+@test-reqwest: (prepare "reqwest") (test-prepared "reqwest")
 
-@test-ureq: (prepare "ureq")
-    cargo test --locked --manifest-path tests/generated-clients/rust/ureq/Cargo.toml
+@test-ureq: (prepare "ureq") (test-prepared "ureq")
 
-@test-aioduct: (prepare "aioduct")
-    cargo test --locked --manifest-path tests/generated-clients/rust/aioduct/Cargo.toml
+@test-aioduct: (prepare "aioduct") (test-prepared "aioduct")
+
+# CI restores the consumer cache between preparation and testing.
+@test-prepared BACKEND:
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/rust-clients}" cargo test --locked --manifest-path {{ quote("tests/generated-clients/rust/" + BACKEND + "/Cargo.toml") }}

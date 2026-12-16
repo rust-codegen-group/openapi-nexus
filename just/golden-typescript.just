@@ -4,7 +4,7 @@ set working-directory := '..'
 
 # Update TypeScript .golden files
 @update:
-    UPDATE_GOLDEN=1 cargo test --test golden_tests_typescript_fetch -- --nocapture
+    UPDATE_GOLDEN=1 cargo test --test snapshots typescript_fetch:: -- --nocapture
 
 # Compile-check all TypeScript goldens (both toolchains)
 @build: build-tsc build-vp
