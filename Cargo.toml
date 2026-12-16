@@ -122,6 +122,12 @@ tracing-test.workspace = true
 openapi-nexus = { path = ".", features = ["test-utils"] }
 sigil-stitch.workspace = true
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = 0
+
 [profile.dist]
 inherits = "release"
 lto = "thin"
