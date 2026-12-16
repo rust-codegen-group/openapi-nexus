@@ -35,7 +35,7 @@ CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/rust-clients}" \
 
 Add or change generation cases in the [Rust fixture plan](fixtures.txt). The
 plan selects each output's backends, input, config profile, and overrides. The
-in-process registration check (`cargo test --test rust_generation rust_client_fixture_plan::`
+in-process registration check (`cargo test --workspace --test rust_generation rust_client_fixture_plan::`
 from the repository root) requires the planned paths to match the generated path
 dependencies in each checked-in Cargo manifest. Cargo itself validates dependency
 package names and the lockfiles when running the native consumers.

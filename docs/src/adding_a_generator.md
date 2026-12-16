@@ -81,7 +81,7 @@ GeneratorType::MyLang => {
 3. Register fixture rows in [the golden case registry](../../tests/golden_cases.tsv).
    Rows scoped to `all` also apply to the new generator; narrow those selectors
    where the fixture is not yet supported.
-4. Generate initial snapshots with `UPDATE_GOLDEN=1 cargo test --test snapshots my_lang::`,
+4. Generate initial snapshots with `UPDATE_GOLDEN=1 cargo test --workspace --test snapshots my_lang::`,
    using the new backend's module name.
 
 See the [Golden Testing](golden_testing.md) chapter for details.

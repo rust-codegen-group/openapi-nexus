@@ -123,13 +123,13 @@ Examples live under [`examples/`](examples/), including multipart file upload an
 
 ```bash
 # Run all tests
-cargo test
+cargo test --workspace
 
 # Clippy (required before commit)
-cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 # Update golden files after intentional output changes
-UPDATE_GOLDEN=1 cargo test
+just golden-update
 
 # Compile-check generated output for all languages
 just golden-build-all

@@ -3,7 +3,7 @@
 //! adopting for enum emission.
 //!
 //! Run with:
-//!   cargo test --test rendering sigil_enum_prototype:: -- --nocapture
+//!   cargo test --workspace --test rendering sigil_enum_prototype:: -- --nocapture
 
 use std::fs;
 use std::path::Path;

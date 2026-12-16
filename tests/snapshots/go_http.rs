@@ -2,7 +2,7 @@
 //!
 //! These tests compare generated Go code against known-good golden files.
 //! To update golden files after intentional changes, run:
-//!   UPDATE_GOLDEN=1 cargo test --test snapshots go_http::
+//!   just golden-go::update
 
 use openapi_nexus::generators::go::http::GoHttpCodeGenerator;
 use openapi_nexus::test_utils::{generate_files, read_fixture, run_golden_file_test};

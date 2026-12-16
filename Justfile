@@ -70,9 +70,9 @@ test-all: test test-doc
 script-check:
     shellcheck scripts/golden-build-*.sh scripts/generate-*-client-fixtures.sh
 
-# Run a specific test by name
+# Filter workspace tests by name
 test-specific TEST_NAME:
-    cargo test {{ TEST_NAME }}
+    cargo test --workspace {{ TEST_NAME }}
 
 # ---------- Coverage ----------
 
@@ -142,7 +142,7 @@ check-ts OUTPUT_DIR:
 
 # Compare generated output against registered golden snapshots (no native builds)
 golden-check:
-    cargo test --test snapshots
+    cargo test --workspace --test snapshots
 
 # Update .golden files for all generators
 golden-update: golden-typescript::update golden-go::update golden-rust::update golden-python::update golden-java::update golden-kotlin::update

@@ -2,7 +2,7 @@
 //!
 //! These tests compare generated Rust code against known-good golden files.
 //! To update golden files after intentional changes, run:
-//!   UPDATE_GOLDEN=1 cargo test --test snapshots rust_reqwest::
+//!   just golden-rust::update-reqwest
 
 use openapi_nexus::generators::rust::reqwest::RustReqwestCodeGenerator;
 

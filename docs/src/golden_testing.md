@@ -85,25 +85,31 @@ Both paths are always exercised in CI. Both `vp` and `tsc` must be available.
 The root integration tests group related modules into `lowering`, `generation`,
 `rendering`, `rust_generation`, and `snapshots` so Cargo links one executable per
 suite rather than one per source file. Add new modules to the relevant suite's
-`main.rs`. Use `cargo test --test <suite> <module>::` for a focused run.
+`main.rs`.
+
+For a focused run, use `cargo test --workspace --test <suite> <module>::`.
+Keep `--workspace` so Cargo resolves the same dependency features as `just test-all`
+and can reuse its builds. `--test <suite>` still selects only that integration
+test target. Omitting `--workspace` can cause Cargo to rebuild shared dependencies
+and link a second copy of the suite.
 
 ```bash
 # Run all snapshot suites, including the selected-file comparisons
 just golden-check
 
-# Run specific generator's golden tests
-cargo test --test snapshots typescript_fetch::
-cargo test --test snapshots go_http::
-cargo test --test snapshots rust_reqwest::
-cargo test --test snapshots rust_ureq::
-cargo test --test snapshots rust_aioduct::
-cargo test --test snapshots python_httpx::
-cargo test --test snapshots python_requests::
-cargo test --test snapshots java_okhttp::
-cargo test --test snapshots kotlin_okhttp::
+# Run one generator's golden tests
+cargo test --workspace --test snapshots typescript_fetch::
+cargo test --workspace --test snapshots go_http::
+cargo test --workspace --test snapshots rust_reqwest::
+cargo test --workspace --test snapshots rust_ureq::
+cargo test --workspace --test snapshots rust_aioduct::
+cargo test --workspace --test snapshots python_httpx::
+cargo test --workspace --test snapshots python_requests::
+cargo test --workspace --test snapshots java_okhttp::
+cargo test --workspace --test snapshots kotlin_okhttp::
 
 # Run a single test by name
-cargo test --test snapshots go_http::test_minimal_golden -- --exact
+cargo test --workspace --test snapshots go_http::test_minimal_golden -- --exact
 ```
 
 ## Registering Golden Cases
@@ -141,8 +147,8 @@ When you intentionally change generator output:
 just golden-update
 
 # Update one generator
-UPDATE_GOLDEN=1 cargo test --test snapshots typescript_fetch::
-UPDATE_GOLDEN=1 cargo test --test snapshots rust_reqwest::
+just golden-typescript::update
+just golden-rust::update-reqwest
 ```
 
 Only the exact value `UPDATE_GOLDEN=1` enables writes. An unset variable, an

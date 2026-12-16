@@ -17,7 +17,7 @@ pub fn run<G: CodeGenerator + FileWriter>(
         .expect("registered backend has a language");
     let golden_dir = Path::new("tests/golden").join(language).join(backend);
     let update_hint = format!(
-        "UPDATE_GOLDEN=1 cargo test --test snapshots {}::",
+        "UPDATE_GOLDEN=1 cargo test --workspace --test snapshots {}::",
         backend.replace('-', "_")
     );
     for &(name, fixture, use_vp, settings) in cases {
