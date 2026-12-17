@@ -121,8 +121,11 @@ Examples live under [`examples/`](examples/), including multipart file upload an
 
 ## Development
 
+See [Contributing](CONTRIBUTING.md) for coding standards, a focused regression
+test, and the native build and consumer checks for each generator.
+
 ```bash
-# Run all tests
+# Run the Rust workspace tests (generated clients have separate suites)
 cargo test --workspace
 
 # Clippy (required before commit)
