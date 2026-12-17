@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3]
+
+### Breaking Changes
+
+- Regenerated Rust clients reject payloads that omit a required nullable key.
+  Send `null` explicitly when the value is unknown. Optional keys can still
+  be omitted.
+- When compatible `allOf` object members share a key that one member declares
+  required and nullable, the generated Rust struct now exposes the fields
+  directly. Access them on the composed struct rather than through a member.
+  The standalone base model keeps its original optionality.
+
+### Added
+
+- Custom Rust transports can pass the complete part list to `emit_multipart_parts`
+  to use the same field names as the generated request model.
+
+### Changed
+
+- Use utoipa 6 in fixture generators, Rust client tests and configuration
+  examples. Generated clients still use the dependency requirement you supply.
+- Reduce local build and test artifacts and reuse coverage data when producing
+  multiple report formats in one `just` invocation.
+
+### Fixed
+
+- In reqwest, ureq and aioduct clients, serialize `None` as an explicit `null`
+  for required nullable fields in structs and inline tagged enum variants,
+  including through nullable aliases. Generated utoipa schemas also mark these
+  fields as required. ([#232](https://github.com/rust-codegen-group/openapi-nexus/issues/232))
+- Escape Rust keywords such as `box` and `try` as `r#box` and `r#try`. Assign
+  distinct identifiers when field names collide after conversion to snake case.
+  JSON keys and multipart part names keep their original spelling.
+  ([#233](https://github.com/rust-codegen-group/openapi-nexus/issues/233))
+- Preserve a payload field that shares its name with the outer discriminator
+  of an adjacently tagged Rust enum.
+
 ## [0.3.2]
 
 ### Breaking Changes
