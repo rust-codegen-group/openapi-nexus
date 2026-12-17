@@ -76,13 +76,18 @@ test-specific TEST_NAME:
 
 # ---------- Coverage ----------
 
+# Pool four profiles per binary instead of writing one per nextest process.
+coverage_profile := env('LLVM_PROFILE_FILE_NAME', 'openapi-nexus-%4m.profraw')
+
 # Show coverage summary table
+[env('LLVM_PROFILE_FILE_NAME', coverage_profile)]
 coverage:
     cargo llvm-cov clean --workspace
     cargo llvm-cov nextest --no-report
     cargo llvm-cov report --summary-only
 
 # Generate HTML coverage report and open in browser
+[env('LLVM_PROFILE_FILE_NAME', coverage_profile)]
 coverage-html:
     mkdir -p coverage/html
     cargo llvm-cov clean --workspace
@@ -90,6 +95,7 @@ coverage-html:
     open coverage/html/index.html 2>/dev/null || xdg-open coverage/html/index.html 2>/dev/null || true
 
 # Generate LCOV output for CI/editors
+[env('LLVM_PROFILE_FILE_NAME', coverage_profile)]
 coverage-lcov:
     mkdir -p coverage
     cargo llvm-cov nextest --workspace --lcov --output-path coverage/lcov.info

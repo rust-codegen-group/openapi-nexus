@@ -102,6 +102,8 @@ jobs:
       - uses: taiki-e/install-action@nextest
       - uses: taiki-e/install-action@just
       - run: just coverage-lcov
+      - name: Remove LLVM profiles before saving the Rust cache
+        run: rm -f target/llvm-cov-target/*.profraw target/llvm-cov-target/*.profdata
       - uses: codecov/codecov-action@v6
         with:
           files: coverage/lcov.info
