@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
 pub struct IncludedNull {
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[schema(required = true)]
+    #[serde(deserialize_with = "Option::deserialize")]
     pub revision: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub second_value: Option<String>,

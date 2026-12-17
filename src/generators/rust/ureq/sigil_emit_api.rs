@@ -4,11 +4,9 @@ use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::prelude::sigil_quote;
 
 use crate::generators::rust::common::emit_api::{
-    BodyEncoding, MultipartPart, MultipartValueEncoding, OpPlan, ResponseBodyBytes,
-    RustBackendConfig, binary_field_expr, binary_filename_expr, emit_empty_result_init,
-    emit_request_path, emit_result_init, optional_binary_field_expr, optional_binary_filename_expr,
-    optional_text_field_expr, render_to_string, response_headers_init, rust_field_name,
-    rust_string_literal, text_field_expr,
+    BodyEncoding, MultipartPart, MultipartValue, OpPlan, ResponseBodyBytes, RustBackendConfig,
+    emit_empty_result_init, emit_multipart_parts, emit_request_path, emit_result_init,
+    render_to_string, response_headers_init, rust_string_literal,
 };
 use crate::ir::types::IrTypeExpr;
 
@@ -302,9 +300,7 @@ fn emit_multipart_body(
 ) {
     b.add_code(multipart_boundary_init());
     b.add_code(multipart_body_init());
-    for part in parts {
-        emit_multipart_part(b, body_var, part);
-    }
+    emit_multipart_parts(b, body_var, parts, ureq_multipart_part);
     b.add_code(multipart_epilogue());
 }
 
@@ -415,150 +411,23 @@ fn form_pairs_init(body_var: &str) -> CodeBlock {
     .expect("form pairs init builds")
 }
 
-fn emit_multipart_part(
-    b: &mut sigil_stitch::code_block::CodeBlockBuilder,
-    body_var: &str,
-    part: &MultipartPart,
-) {
-    let wire_name = rust_string_literal(&part.wire_name);
-    let content_type = rust_string_literal(&part.content_type);
-    if part.value_encoding == MultipartValueEncoding::Unsupported {
-        if part.required {
-            b.add_code(unsupported_multipart_part());
-        } else {
-            let field_name = rust_field_name(&part.wire_name);
-            b.begin_control_flow(&format!("if {body_var}.{field_name}.is_some()"), ());
-            b.add_code(unsupported_multipart_part());
-            b.end_control_flow();
-        }
-        return;
-    }
-    if part.required {
-        let filename_expr = part.is_binary.then(|| binary_filename_expr(body_var, part));
-        emit_part_prefix(
-            b,
-            &wire_name,
-            part.is_binary,
-            &content_type,
-            filename_expr.as_deref(),
-        );
-        let binary_value_expr = if part.is_binary {
-            binary_field_expr(body_var, part)
-        } else {
-            String::new()
-        };
-        let text_value_expr = if part.is_binary {
-            String::new()
-        } else {
-            text_field_expr(body_var, part)
-        };
-        b.add_code(multipart_part_value(
-            part.is_binary,
-            &binary_value_expr,
-            &text_value_expr,
-        ));
-        b.add_code(multipart_part_crlf());
-    } else {
-        let field_name = rust_field_name(&part.wire_name);
-        b.begin_control_flow(
-            &format!("if let Some(value) = &{body_var}.{field_name}"),
-            (),
-        );
-        let filename_expr = part
-            .is_binary
-            .then(|| optional_binary_filename_expr("value", part));
-        emit_part_prefix(
-            b,
-            &wire_name,
-            part.is_binary,
-            &content_type,
-            filename_expr.as_deref(),
-        );
-        let binary_value_expr = if part.is_binary {
-            optional_binary_field_expr("value")
-        } else {
-            String::new()
-        };
-        let text_value_expr = if part.is_binary {
-            String::new()
-        } else {
-            optional_text_field_expr("value", part)
-        };
-        b.add_code(multipart_part_value(
-            part.is_binary,
-            &binary_value_expr,
-            &text_value_expr,
-        ));
-        b.add_code(multipart_part_crlf());
-        b.end_control_flow();
-    }
-}
-
-fn unsupported_multipart_part() -> CodeBlock {
-    sigil_quote!(RustLang {
-        return Err(Error::Unsupported($S("unsupported multipart part content type")).into());
-    })
-    .expect("unsupported multipart part builds")
-}
-
-fn multipart_part_value(
-    is_binary: bool,
-    binary_value_expr: &str,
-    text_value_expr: &str,
-) -> CodeBlock {
-    sigil_quote!(RustLang {
-        $if(is_binary) {
-            multipart_body.extend_from_slice(&$L(binary_value_expr));
-        } $else {
-            multipart_body.extend_from_slice($L(text_value_expr).as_bytes());
-        }
-    })
-    .expect("multipart part value builds")
-}
-
-fn multipart_part_crlf() -> CodeBlock {
-    sigil_quote!(RustLang {
-        multipart_body.extend_from_slice(b"\r\n");
-    })
-    .expect("multipart part CRLF builds")
-}
-
-fn emit_part_prefix(
-    b: &mut sigil_stitch::code_block::CodeBlockBuilder,
-    wire_name: &str,
-    is_binary: bool,
-    content_type: &str,
-    filename_expr: Option<&str>,
-) {
-    b.add_code(multipart_part_boundary());
-    let filename_expr = filename_expr.unwrap_or_default();
-    b.add_code(multipart_part_headers(
-        is_binary,
-        wire_name,
-        filename_expr,
-        content_type,
-    ));
-}
-
-fn multipart_part_boundary() -> CodeBlock {
+fn ureq_multipart_part(part: &MultipartPart, value: MultipartValue) -> CodeBlock {
+    let wire = &part.wire_name;
+    let mime = &part.content_type;
+    let content = match value {
+        MultipartValue::File { filename, data } => sigil_quote!(RustLang {
+            multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value($S(wire)), crate::runtime::multipart_header_value(&$C(filename)), $S(mime)).as_bytes());
+            multipart_body.extend_from_slice(&$C(data));
+        }),
+        MultipartValue::Text(text) => sigil_quote!(RustLang {
+            multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value($S(wire)), $S(mime)).as_bytes());
+            multipart_body.extend_from_slice($C(text).as_bytes());
+        }),
+    }.expect("ureq multipart content builds");
     sigil_quote!(RustLang {
         multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+        $C(content)
+        multipart_body.extend_from_slice(b"\r\n");
     })
-    .expect("multipart part boundary builds")
-}
-
-fn multipart_part_headers(
-    is_binary: bool,
-    wire_name: &str,
-    filename_expr: &str,
-    content_type: &str,
-) -> CodeBlock {
-    sigil_quote!(RustLang {
-        $if(is_binary) {
-            multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value($L(wire_name)), crate::runtime::multipart_header_value(&$L(filename_expr)), $L(content_type)).as_bytes());
-        } $else {
-            multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value($L(wire_name)), $L(content_type)).as_bytes());
-        }
-    })
-    .expect("multipart part headers build")
+    .expect("ureq multipart part builds")
 }

@@ -28,7 +28,7 @@ use heck::{ToPascalCase, ToSnakeCase};
 use sigil_stitch::code_block::{CodeBlock, CodeBlockBuilder};
 use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::lang::rust::Rust;
-use sigil_stitch::prelude::sigil_quote;
+use sigil_stitch::prelude::{CodeLang, sigil_quote};
 use sigil_stitch::spec::annotation_spec::AnnotationSpec;
 use sigil_stitch::spec::field_spec::FieldSpec;
 use sigil_stitch::spec::file_spec::FileSpec;
@@ -41,6 +41,7 @@ use sigil_stitch::type_name::TypeName;
 
 use super::config::ExtraDeriveConfig;
 use super::emit_models::{rust_type_str, rust_type_str_qualified};
+use super::field_names::FieldNames;
 
 // ---------------------------------------------------------------------------
 // Backend configuration
@@ -1178,28 +1179,18 @@ fn is_xml_media_type(media_type: &str) -> bool {
     base == "application/xml" || base == "text/xml" || base.ends_with("+xml")
 }
 
+/// Render an isolated field for callers of the single-part helpers. For records
+/// with name collisions, use [`emit_multipart_parts`] with the complete part list.
 pub fn rust_field_name(wire_name: &str) -> String {
-    escape_rust_keyword(&wire_name.to_snake_case())
-}
-
-fn escape_rust_keyword(name: &str) -> String {
-    const KEYWORDS: &[&str] = &[
-        "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
-        "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move",
-        "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait",
-        "true", "type", "union", "unsafe", "use", "where", "while", "yield",
-    ];
-    if KEYWORDS.contains(&name) {
-        format!("r#{name}")
-    } else {
-        name.to_string()
-    }
+    Rust::new().escape_field_name(&FieldNames::default().allocate(wire_name))
 }
 
 pub fn rust_string_literal(value: &str) -> String {
     format!("{value:?}")
 }
 
+// Keep the existing string helpers available to third-party backends. Built-in
+// transports use emit_multipart_parts so field names are scoped to the record.
 pub fn text_field_expr(base: &str, part: &MultipartPart) -> String {
     let field_name = rust_field_name(&part.wire_name);
     match part.value_encoding {
@@ -1246,6 +1237,86 @@ pub fn optional_binary_filename_expr(value: &str, part: &MultipartPart) -> Strin
         "{value}.filename_or_default({}).to_string()",
         rust_string_literal(&part.default_filename)
     )
+}
+
+/// Encoded expressions passed to a Rust backend's multipart renderer.
+pub enum MultipartValue {
+    Text(CodeBlock),
+    File {
+        data: CodeBlock,
+        filename: CodeBlock,
+    },
+}
+
+/// Emit the complete list in request-input declaration order. `body` is the
+/// Rust binding name. The callback adds an already encoded part to the request;
+/// optional guards and unsupported parts are handled here.
+pub fn emit_multipart_parts(
+    b: &mut CodeBlockBuilder,
+    body: &str,
+    parts: &[MultipartPart],
+    render: impl Fn(&MultipartPart, MultipartValue) -> CodeBlock,
+) {
+    let mut names = FieldNames::default();
+    for part in parts {
+        let field = names.allocate(&part.wire_name);
+        if part.value_encoding == MultipartValueEncoding::Unsupported {
+            let error = sigil_quote!(RustLang {
+                return Err(Error::Unsupported("unsupported multipart part content type").into());
+            })
+            .expect("unsupported multipart error builds");
+            b.add_code(if part.required {
+                error
+            } else {
+                sigil_quote!(RustLang {
+                    if $N(body).$N(field).is_some() {
+                        $C(error)
+                    }
+                })
+                .expect("optional unsupported multipart guard builds")
+            });
+            continue;
+        }
+        let input = if part.required {
+            sigil_quote!(RustLang { $N(body).$N(&field) })
+        } else {
+            sigil_quote!(RustLang { value })
+        }
+        .expect("multipart field reference builds");
+        let value = if part.is_binary {
+            MultipartValue::File {
+                data: sigil_quote!(RustLang { $C(input.clone()).data.clone() }).expect("multipart file data builds"),
+                filename: sigil_quote!(RustLang { $C(input).filename_or_default($S(&part.default_filename)).to_string() }).expect("multipart filename builds"),
+            }
+        } else if part.value_encoding == MultipartValueEncoding::Json {
+            let reference = if part.required {
+                sigil_quote!(RustLang { &$C(input) }).expect("multipart JSON reference builds")
+            } else {
+                input
+            };
+            MultipartValue::Text(
+                sigil_quote!(RustLang {
+                    serde_json::to_string($C(reference)).map_err(Error::Deserialize)?
+                })
+                .expect("multipart JSON encoding builds"),
+            )
+        } else {
+            MultipartValue::Text(
+                sigil_quote!(RustLang { $C(input).to_string() }).expect("multipart text builds"),
+            )
+        };
+        let push = render(part, value);
+        b.add_code(if part.required {
+            push
+        } else {
+            sigil_quote!(RustLang {
+                if let Some(value) = &$N(body).$N(field) {
+                    $C(push)
+                }
+            })
+            .expect("optional multipart field builds")
+        });
+    }
 }
 
 pub fn response_needs_bytes(typed_responses: &[TypedResponse]) -> bool {
@@ -1639,6 +1710,53 @@ impl std::error::Error for GetWidgetError {
             _ => None,
         }
     }
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn standalone_field_names_are_escaped_for_custom_backends() {
+        assert_eq!(rust_field_name("box"), "r#box");
+        assert_eq!(rust_field_name("self"), "self_");
+        assert_eq!(rust_field_name("fileName"), "file_name");
+    }
+
+    #[test]
+    fn multipart_uses_allocated_names_even_in_optional_guards() {
+        let part = |wire: &str, required, value_encoding| MultipartPart {
+            wire_name: wire.into(),
+            default_filename: wire.into(),
+            type_expr: IrTypeExpr::Any,
+            is_binary: false,
+            required,
+            content_type: "application/json".into(),
+            value_encoding,
+        };
+        let parts = [
+            part("box", true, MultipartValueEncoding::Json),
+            part("self", true, MultipartValueEncoding::Text),
+            part("self_", false, MultipartValueEncoding::Unsupported),
+            part("try", false, MultipartValueEncoding::Json),
+        ];
+        let mut b = CodeBlock::builder();
+        emit_multipart_parts(&mut b, "body", &parts, |part, value| {
+            let MultipartValue::Text(text) = value else {
+                panic!("expected a text part");
+            };
+            sigil_quote!(RustLang { push($S(&part.wire_name), $C(text)); }).unwrap()
+        });
+        assert_rendered!(
+            Rust::new(),
+            width = 100,
+            b.build().unwrap(),
+            r#"push("box", serde_json::to_string(&body.r#box).map_err(Error::Deserialize)?);
+push("self", body.self_.to_string());
+if body.self_2.is_some() {
+    return Err(Error::Unsupported("unsupported multipart part content type").into());
+}
+if let Some(value) = &body.r#try {
+    push("try", serde_json::to_string(value).map_err(Error::Deserialize)?);
 }
 "#,
         );

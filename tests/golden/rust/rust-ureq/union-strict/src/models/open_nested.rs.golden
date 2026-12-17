@@ -79,9 +79,7 @@ impl utoipa::PartialSchema for OpenNested {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         utoipa::openapi::schema::Schema::OneOf(
         utoipa::openapi::schema::OneOfBuilder::new()
-            .item(<super::AmbiguousAlias as utoipa::PartialSchema >::schema()).item(<serde_json::Value as utoipa::PartialSchema >::schema())
-
-        .build()).into()
+            .item(<super::AmbiguousAlias as utoipa::PartialSchema >::schema()).item(<serde_json::Value as utoipa::PartialSchema >::schema()).build()).into()
     }
 }
 impl utoipa::ToSchema for OpenNested {

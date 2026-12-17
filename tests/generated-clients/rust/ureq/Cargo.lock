@@ -432,6 +432,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-model-fields"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde-xml-rs",
+ "serde_json",
+ "serde_repr",
+ "ureq",
+]
+
+[[package]]
 name = "rust-tagged-first-match"
 version = "0.1.0"
 dependencies = [
@@ -809,6 +820,7 @@ dependencies = [
  "nested-nullable-api",
  "rust-adjacent-envelopes",
  "rust-error-payload-shapes-api",
+ "rust-model-fields",
  "rust-tagged-first-match",
  "rust-tagged-raw",
  "rust-tagged-strict",

@@ -65,8 +65,7 @@ fn __nexus_matches_2(candidate: &serde_json::Value) -> bool {
     if!candidate.is_f64() {
         return candidate.as_i64() == Some(1_i64);
     }
-    candidate.as_f64().is_some_and(| number | {number.fract() == 0.0 && number >= i64::MIN as f64 && number < -(i64::MIN as f64)
-    &&number as i64 == 1_i64})
+    candidate.as_f64().is_some_and(| number | {number.fract() == 0.0 && number >= i64::MIN as f64 && number < -(i64::MIN as f64) &&number as i64 == 1_i64})
 }
 
 fn __nexus_matches_3(candidate: &serde_json::Value) -> bool {
@@ -158,9 +157,7 @@ impl utoipa::PartialSchema for ScalarChoice {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         utoipa::openapi::schema::Schema::OneOf(
         utoipa::openapi::schema::OneOfBuilder::new()
-            .item(<i64 as utoipa::PartialSchema >::schema()).item(<f64 as utoipa::PartialSchema >::schema()).item(<bool as utoipa::PartialSchema >::schema())
-
-        .build()).into()
+            .item(<i64 as utoipa::PartialSchema >::schema()).item(<f64 as utoipa::PartialSchema >::schema()).item(<bool as utoipa::PartialSchema >::schema()).build()).into()
     }
 }
 impl utoipa::ToSchema for ScalarChoice {

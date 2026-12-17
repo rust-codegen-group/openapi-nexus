@@ -101,9 +101,7 @@ impl utoipa::PartialSchema for Event {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         utoipa::openapi::schema::Schema::OneOf(
         utoipa::openapi::schema::OneOfBuilder::new()
-            .item(<super::ClickEvent as utoipa::PartialSchema >::schema()).item(<super::PurchaseEvent as utoipa::PartialSchema >::schema()).item(<super::PageViewEvent as utoipa::PartialSchema >::schema())
-
-        .build()).into()
+            .item(<super::ClickEvent as utoipa::PartialSchema >::schema()).item(<super::PurchaseEvent as utoipa::PartialSchema >::schema()).item(<super::PageViewEvent as utoipa::PartialSchema >::schema()).build()).into()
     }
 }
 impl utoipa::ToSchema for Event {

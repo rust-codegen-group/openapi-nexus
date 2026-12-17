@@ -1,10 +1,4 @@
-#[path = "../../support/incomplete_body_server.rs"]
-mod incomplete_server;
-#[path = "../../support/one_response_server.rs"]
-mod server;
-
-use incomplete_server::spawn_incomplete_success_body_server;
-use server::spawn_one_response_server;
+use test_server::{spawn_incomplete_success_body_server, spawn_one_response_server};
 
 use typed_error_responses_api::apis::{
     CreateResourceError, CreateResourceWithWildcardSuccessError, ResourcesApi,

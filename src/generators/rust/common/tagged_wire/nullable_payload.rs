@@ -1,4 +1,4 @@
-//! Restore nulls elided by ordinary Rust payload codecs at one union use site.
+//! Plan projection and required-null preservation for inferred tagged payloads.
 
 use std::collections::{HashMap, HashSet};
 

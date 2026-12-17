@@ -15,9 +15,7 @@ impl utoipa::PartialSchema for ContainerChoice {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         utoipa::openapi::schema::Schema::OneOf(
         utoipa::openapi::schema::OneOfBuilder::new()
-            .item(<serde_json::Value as utoipa::PartialSchema >::schema())
-
-        .build()).into()
+            .item(<serde_json::Value as utoipa::PartialSchema >::schema()).build()).into()
     }
 }
 impl utoipa::ToSchema for ContainerChoice {
