@@ -15,17 +15,8 @@ name = "fixture-generator-additional-properties-spec-generator"
 path = "src/bin/fixture-generator-additional-properties-spec-generator.rs"
 
 [dependencies]
-axum-extra.workspace = true
 axum.workspace = true
-chrono.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_norway.workspace = true
-tokio.workspace = true
-tower-http.workspace = true
-tower.workspace = true
-tracing-subscriber.workspace = true
-tracing.workspace = true
 utoipa.workspace = true
-uuid.workspace = true

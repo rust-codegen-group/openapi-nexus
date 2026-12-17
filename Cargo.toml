@@ -41,15 +41,13 @@ unicode-ident = "1"
 unicode-normalization = "0.1"
 url = { version = "2.5.7", features = ["serde"] }
 
-# Fixture-generator dependencies
-axum = { version = "0.8.8", features = ["macros"] }
-axum-extra = { version = "0.12.5", features = ["typed-header"] }
-chrono = { version = "0.4.42", features = ["serde"] }
-tokio = { version = "1.49.0", features = ["full"] }
+# The spec generators use JSON handlers. Only Petstore serves HTTP.
+axum = { version = "0.8.8", default-features = false, features = ["json"] }
+chrono = { version = "0.4.42", default-features = false, features = ["now", "serde"] }
+tokio = { version = "1.49.0", features = ["macros", "net", "rt-multi-thread"] }
 tower = "0.5.2"
 tower-http = { version = "0.6.8", features = ["cors", "trace"] }
-utoipa = { version = "5.4.0", features = ["axum_extras", "chrono", "config", "debug", "non_strict_integers", "openapi_extensions", "time", "ulid", "url", "uuid", "yaml"] }
-uuid = { version = "1.19.0", features = ["v4", "v7", "serde"] }
+utoipa = { version = "5.4.0", features = ["axum_extras", "non_strict_integers", "yaml"] }
 
 [package]
 name = "openapi-nexus"
