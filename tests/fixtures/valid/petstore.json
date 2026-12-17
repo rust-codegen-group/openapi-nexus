@@ -765,11 +765,11 @@
           "status": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/OrderStatus",
                 "description": "Order status"
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -795,11 +795,11 @@
           "category": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/Category",
                 "description": "Pet category"
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -825,11 +825,11 @@
           "status": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/PetStatus",
                 "description": "Pet status in the store"
+              },
+              {
+                "type": "null"
               }
             ]
           },

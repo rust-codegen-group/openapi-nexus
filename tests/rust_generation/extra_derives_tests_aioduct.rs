@@ -156,7 +156,7 @@ fn extra_derives_cargo_toml_deps() {
         [extra_derives.structs]
         derives = ["utoipa::ToSchema"]
         [extra_derives.structs.dependencies]
-        utoipa = '{ version = "5", features = ["openapi_extensions"] }'
+        utoipa = '{ version = "6", features = ["openapi_extensions"] }'
         "#,
     ));
 
@@ -166,7 +166,7 @@ fn extra_derives_cargo_toml_deps() {
         "Cargo.toml should still have aioduct dep"
     );
     assert!(
-        cargo.contains(r#"utoipa = { version = "5", features = ["openapi_extensions"] }"#),
+        cargo.contains(r#"utoipa = { version = "6", features = ["openapi_extensions"] }"#),
         "Cargo.toml should contain extra dependency, got:\n{cargo}"
     );
 }

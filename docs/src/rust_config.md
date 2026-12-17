@@ -217,7 +217,7 @@ derives = ["Default"]
 
 [rust-reqwest.utoipa]
 enabled = true
-dependency = '{ version = "5" }'
+dependency = '{ version = "6" }'
 ```
 
 ## Options Reference
@@ -289,7 +289,7 @@ Native [utoipa](https://github.com/juhaku/utoipa) integration for OpenAPI schema
 ```toml
 [rust-reqwest.utoipa]
 enabled = true
-dependency = '{ version = "5" }'
+dependency = '{ version = "6" }'
 ```
 
 When enabled:
