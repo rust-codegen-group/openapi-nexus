@@ -135,6 +135,22 @@ just golden-update
 just golden-build-all
 ```
 
+### Workspace coverage
+
+Run `just coverage` for a fresh summary, `just coverage-html` to generate and open
+HTML, or `just coverage-lcov` for the same LCOV export as CI. Request multiple
+formats in one invocation to run the workspace tests only once.
+
+```bash
+just coverage coverage-lcov    # Collect once, show the summary and write coverage/lcov.info
+just coverage-report-html      # Write coverage/html/index.html without opening a browser
+just coverage-report           # Show the summary again
+just coverage-report-lcov      # Regenerate coverage/lcov.info
+```
+
+The `coverage-report*` commands reuse local profiles. They do not rebuild or run
+tests. Run `just coverage` again after changing code or cleaning the profiles.
+
 ## License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.
