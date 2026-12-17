@@ -305,14 +305,14 @@ mod tests {
             [extra_derives.structs]
             derives = ["utoipa::ToSchema"]
             [extra_derives.structs.dependencies]
-            utoipa = '{ version = "5", features = ["openapi_extensions"] }'
+            utoipa = '{ version = "6", features = ["openapi_extensions"] }'
             "#,
         ));
         let structs = config.extra_derives.unwrap().structs.unwrap();
         assert_eq!(structs.derives, vec!["utoipa::ToSchema"]);
         assert_eq!(
             structs.dependencies.get("utoipa").unwrap(),
-            r#"{ version = "5", features = ["openapi_extensions"] }"#
+            r#"{ version = "6", features = ["openapi_extensions"] }"#
         );
     }
 
@@ -322,7 +322,7 @@ mod tests {
             structs: Some(ExtraDeriveConfig {
                 derives: vec!["utoipa::ToSchema".into()],
                 dependencies: BTreeMap::from([
-                    ("utoipa".into(), r#"{ version = "5" }"#.into()),
+                    ("utoipa".into(), r#"{ version = "6" }"#.into()),
                     ("shared".into(), "\"1.0\"".into()),
                 ]),
             }),
@@ -415,7 +415,7 @@ mod tests {
         let extra = ExtraDerivesConfig {
             structs: Some(ExtraDeriveConfig {
                 derives: vec!["utoipa::ToSchema".into()],
-                dependencies: BTreeMap::from([("utoipa".into(), r#"{ version = "5" }"#.into())]),
+                dependencies: BTreeMap::from([("utoipa".into(), r#"{ version = "6" }"#.into())]),
             }),
             enums: None,
             unions: None,
@@ -458,7 +458,7 @@ mod tests {
         let extra = ExtraDerivesConfig {
             structs: Some(ExtraDeriveConfig {
                 derives: vec!["utoipa::ToSchema".into()],
-                dependencies: BTreeMap::from([("utoipa".into(), r#"{ version = "5" }"#.into())]),
+                dependencies: BTreeMap::from([("utoipa".into(), r#"{ version = "6" }"#.into())]),
             }),
             enums: Some(ExtraDeriveConfig {
                 derives: vec!["strum::Display".into()],

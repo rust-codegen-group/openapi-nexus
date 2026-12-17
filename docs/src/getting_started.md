@@ -99,7 +99,7 @@ derives = ["Hash"]
 
 [generators.rust-reqwest.utoipa]
 enabled = true
-dependency = '{ version = "5" }'
+dependency = '{ version = "6" }'
 
 [generators.typescript-fetch]
 emit_enum_constants = true

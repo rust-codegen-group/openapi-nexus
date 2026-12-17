@@ -47,7 +47,7 @@ chrono = { version = "0.4.42", default-features = false, features = ["now", "ser
 tokio = { version = "1.49.0", features = ["macros", "net", "rt-multi-thread"] }
 tower = "0.5.2"
 tower-http = { version = "0.6.8", features = ["cors", "trace"] }
-utoipa = { version = "5.4.0", features = ["axum_extras", "non_strict_integers", "yaml"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "non_strict_integers", "yaml"] }
 
 [package]
 name = "openapi-nexus"

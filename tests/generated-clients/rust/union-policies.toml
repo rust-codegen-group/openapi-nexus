@@ -2,7 +2,7 @@
 # every transport. The generation entrypoint overrides only name and policy.
 [rust-reqwest.utoipa]
 enabled = true
-dependency = '"5"'
+dependency = '"6"'
 [rust-reqwest.extra_derives.structs]
 derives = ["PartialEq"]
 [rust-reqwest.extra_derives.unions]
@@ -12,7 +12,7 @@ derives = ["PartialEq", "Deserialize", "serde::Deserialize", "serde::Serialize",
 
 [rust-ureq.utoipa]
 enabled = true
-dependency = '"5"'
+dependency = '"6"'
 [rust-ureq.extra_derives.structs]
 derives = ["PartialEq"]
 [rust-ureq.extra_derives.unions]
@@ -22,7 +22,7 @@ derives = ["PartialEq", "Deserialize", "serde::Deserialize", "serde::Serialize",
 
 [rust-aioduct.utoipa]
 enabled = true
-dependency = '"5"'
+dependency = '"6"'
 [rust-aioduct.extra_derives.structs]
 derives = ["PartialEq"]
 [rust-aioduct.extra_derives.unions]

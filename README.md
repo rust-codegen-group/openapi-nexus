@@ -93,7 +93,7 @@ derives = ["Hash"]
 
 [generators.rust-reqwest.utoipa]
 enabled = true
-dependency = '{ version = "5" }'
+dependency = '{ version = "6" }'
 
 [generators.rust-aioduct.aioduct]
 compression = ["gzip", "zstd"]
