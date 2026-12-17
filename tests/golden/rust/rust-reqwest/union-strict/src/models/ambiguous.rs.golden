@@ -72,9 +72,7 @@ impl utoipa::PartialSchema for Ambiguous {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         utoipa::openapi::schema::Schema::OneOf(
         utoipa::openapi::schema::OneOfBuilder::new()
-            .item(<super::Alpha as utoipa::PartialSchema >::schema()).item(<super::Beta as utoipa::PartialSchema >::schema())
-
-        .build()).into()
+            .item(<super::Alpha as utoipa::PartialSchema >::schema()).item(<super::Beta as utoipa::PartialSchema >::schema()).build()).into()
     }
 }
 impl utoipa::ToSchema for Ambiguous {

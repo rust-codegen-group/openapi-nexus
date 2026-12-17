@@ -2,6 +2,7 @@
 all         typed-error-responses          typed-error-responses.yaml            standard
 all         rust-error-payload-shapes       rust-error-payload-shapes.yaml         standard
 all         nested-nullable                 nested-nullable.yaml                   standard
+all         rust-model-fields               rust-model-fields.yaml                 standard  crate_name=rust-model-fields
 all         union-selection                 union-selection.yaml                   standard
 ureq        adjacent-envelope-presence      adjacent-envelope-presence.yaml        standard  crate_name=rust-adjacent-envelopes
 all         union-first-match               rust-union-policies.yaml                policies  crate_name=rust-union-first-match untagged_union_strategy=firstMatch

@@ -661,9 +661,8 @@ pub(super) fn emit(
     file.build()
 }
 
-// The reusable codec writes `Option::None` as omission. At this use site,
-// selection rejects a missing required key, so `None` can only mean JSON null.
-// Inspect only the same-object model fields, including flattened intersections.
+// Selection rejects missing required keys. Check only the same-object keys,
+// including flattened intersections; ordinary model fields already emit null.
 fn collect_required_nullable_keys<'ir>(
     expr: &'ir IrTypeExpr,
     ir: &'ir IrSpec,

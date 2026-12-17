@@ -7,10 +7,41 @@ publish = false
 [workspace]
 resolver = "3"
 
+[lib]
+name = "test_server"
+path = "../support/server.rs"
+test = false
+doctest = false
+
+[[test]]
+name = "model_fields"
+path = "../support/model_fields.rs"
+
+[[test]]
+name = "nested_nullable"
+path = "../support/nested_nullable/reqwest.rs"
+
+[[test]]
+name = "tagged_union_policies"
+path = "../support/tagged_union_policies.rs"
+
+[[test]]
+name = "union_http"
+path = "../support/union_http/reqwest.rs"
+
+[[test]]
+name = "union_policies"
+path = "../support/union_policies.rs"
+
+[[test]]
+name = "union_selection"
+path = "../support/union_selection.rs"
+
 [dev-dependencies]
 typed-error-responses-api = { path = "generated/typed-error-responses" }
 rust-error-payload-shapes-api = { path = "generated/rust-error-payload-shapes" }
 nested-nullable-api = { path = "generated/nested-nullable" }
+rust-model-fields = { path = "generated/rust-model-fields" }
 union-selection-contract = { path = "generated/union-selection" }
 rust-union-first-match = { path = "generated/union-first-match" }
 rust-union-strict = { path = "generated/union-strict" }

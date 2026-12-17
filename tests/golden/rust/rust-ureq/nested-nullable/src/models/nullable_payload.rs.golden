@@ -14,7 +14,7 @@ pub struct NullablePayload {
     #[serde(rename = "mapValues")]
     pub map_values: std::collections::HashMap<String, Option<Vec<String>>>,
     #[serde(rename = "nullableArray")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(deserialize_with = "Option::deserialize")]
     pub nullable_array: Option<Vec<String>>,
     #[serde(rename = "strictValues")]
     pub strict_values: std::collections::HashMap<String, Vec<String>>,

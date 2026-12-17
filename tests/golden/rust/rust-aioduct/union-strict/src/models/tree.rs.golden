@@ -115,8 +115,7 @@ fn __nexus_matches_7(candidate: &serde_json::Value) -> bool {
     if!candidate.is_f64() {
         return candidate.as_i64() == Some(2_i64);
     }
-    candidate.as_f64().is_some_and(| number | {number.fract() == 0.0 && number >= i64::MIN as f64 && number < -(i64::MIN as f64)
-    &&number as i64 == 2_i64})
+    candidate.as_f64().is_some_and(| number | {number.fract() == 0.0 && number >= i64::MIN as f64 && number < -(i64::MIN as f64) &&number as i64 == 2_i64})
 }
 
 fn __nexus_matches_8(candidate: &serde_json::Value) -> bool {
@@ -137,17 +136,14 @@ fn __nexus_matches_10(candidate: &serde_json::Value) -> bool {
     if!candidate.is_f64() {
         return candidate.as_i64() == Some(1_i64);
     }
-    candidate.as_f64().is_some_and(| number | {number.fract() == 0.0 && number >= i64::MIN as f64 && number < -(i64::MIN as f64)
-    &&number as i64 == 1_i64})
+    candidate.as_f64().is_some_and(| number | {number.fract() == 0.0 && number >= i64::MIN as f64 && number < -(i64::MIN as f64) &&number as i64 == 1_i64})
 }
 
 impl utoipa::PartialSchema for Tree {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         utoipa::openapi::schema::Schema::OneOf(
         utoipa::openapi::schema::OneOfBuilder::new()
-            .item(<super::BranchOne as utoipa::PartialSchema >::schema()).item(<super::BranchTwo as utoipa::PartialSchema >::schema())
-
-        .build()).into()
+            .item(<super::BranchOne as utoipa::PartialSchema >::schema()).item(<super::BranchTwo as utoipa::PartialSchema >::schema()).build()).into()
     }
 }
 impl utoipa::ToSchema for Tree {

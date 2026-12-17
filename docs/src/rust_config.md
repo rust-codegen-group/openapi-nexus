@@ -82,6 +82,29 @@ struct AppError {
 }
 ```
 
+## Model fields
+
+In structs and inline tagged enum variants, a required nullable property uses
+`Option<T>` but its JSON key must be present. For example, `{"value": null}`
+decodes to `value: None` and serializes back with the key intact. Decoding `{}`
+reports a missing `value` field. This also applies through nullable type
+aliases. With `utoipa` enabled the generated schema lists these keys as required.
+Optional properties can still be omitted. In an adjacently tagged enum, the outer
+tag and a payload property of the same name are independent.
+
+When compatible `allOf` object members share a key that one member declares
+required and nullable, the composed Rust record exposes its fields directly
+instead of flattening competing members. This includes aliases and nested
+`allOf` objects. The key must be present, but it accepts `null` only if every
+declaration permits it. The base model keeps its original optionality.
+
+Field names use Rust snake case. Keywords such as `box` and `try` become
+`r#box` and `r#try`. Names that Rust cannot escape, such as `self`, get a
+usable alternative. For example, `self` and `self_` become `self_` and
+`self_2` in the same record. JSON keys and multipart names retain their
+original spelling. Custom Rust transports can use `emit_multipart_parts` with
+the complete part list to match the request model's collision handling.
+
 ## Untagged Union Deserialization
 
 Untagged unions keep their existing typed variants and untagged serialization.
@@ -162,10 +185,9 @@ Generalized unions may expose the discriminator on the enum variant and the
 remaining object as a separate payload. If the native payload already owns the
 tag and retains its full state, it remains the owner. A composed payload that
 cannot carry the tag faithfully without duplication or loss keeps its
-projected object as `serde_json::Value`. The codec restores explicit `null` for
-required nullable fields on the selected payload object before checking the
-assembled output. This does not change the reusable payload model or its
-standalone JSON behavior. Additional-property restrictions are checked
+projected object as `serde_json::Value`. Both the assembled union and the
+standalone payload preserve explicit `null` for required nullable fields.
+Additional-property restrictions are checked
 independently in each authored object, before projection. These checks are
 structural selection rules, not full JSON Schema validation.
 

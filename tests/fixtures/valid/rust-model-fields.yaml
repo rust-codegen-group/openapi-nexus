@@ -1,0 +1,123 @@
+openapi: 3.1.0
+info: {title: Rust Model Fields, version: '1.0.0'}
+paths:
+  /items:
+    post:
+      operationId: submitItem
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [box, self]
+              properties:
+                box: {type: string, format: binary}
+                try: {type: string}
+                self: {type: string}
+                self_: {type: string, format: binary}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Envelope'}
+components:
+  schemas:
+    Envelope:
+      type: object
+      required: [item, payload]
+      properties:
+        item: {$ref: '#/components/schemas/VariantA'}
+        payload: {$ref: '#/components/schemas/Payload'}
+    Payload:
+      oneOf:
+        - {$ref: '#/components/schemas/VariantA'}
+        - {$ref: '#/components/schemas/VariantB'}
+      discriminator:
+        propertyName: kind
+        mapping:
+          a: '#/components/schemas/VariantA'
+          b: '#/components/schemas/VariantB'
+    MaybeItems:
+      type: [array, 'null']
+      items: {type: string}
+    ItemsAlias:
+      $ref: '#/components/schemas/MaybeItems'
+    Base:
+      type: object
+      properties:
+        value: {type: [string, 'null']}
+        note: {type: string}
+    Derived:
+      allOf:
+        - $ref: '#/components/schemas/BaseAlias'
+      required: [value]
+    BaseAlias:
+      $ref: '#/components/schemas/Base'
+    Extended:
+      allOf:
+        - $ref: '#/components/schemas/BaseAlias'
+        - type: object
+          properties:
+            try: {type: integer}
+    RequiredExtended:
+      allOf:
+        - $ref: '#/components/schemas/Extended'
+      required: [value]
+    Restricted:
+      allOf:
+        - type: object
+          properties:
+            value: {type: string}
+        - type: object
+          required: [value]
+          properties:
+            value: {type: [string, 'null']}
+    SharedItems:
+      allOf:
+        - type: object
+          properties:
+            items: {$ref: '#/components/schemas/MaybeItems'}
+        - type: object
+          required: [items]
+          properties:
+            items: {$ref: '#/components/schemas/ItemsAlias'}
+    VariantA:
+      type: object
+      required: [kind, value, label, items, box, try, self, self_]
+      properties:
+        kind: {type: string, const: a}
+        value: {type: [number, 'null']}
+        label:
+          anyOf:
+            - {type: string}
+            - {type: 'null'}
+        note: {type: string}
+        items: {$ref: '#/components/schemas/ItemsAlias'}
+        box: {type: string}
+        try: {type: string}
+        self: {type: string}
+        self_: {type: string}
+    VariantB:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string, const: b}
+    Adjacent:
+      oneOf:
+        - type: object
+          required: [kind, payload]
+          properties:
+            kind: {type: string, enum: [record]}
+            payload:
+              type: object
+              required: [kind, box]
+              properties:
+                kind: {type: [string, 'null']}
+                box: {type: string}
+        - type: object
+          required: [kind, payload]
+          properties:
+            kind: {type: string, enum: [text]}
+            payload: {type: string}

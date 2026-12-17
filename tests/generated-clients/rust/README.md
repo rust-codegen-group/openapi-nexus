@@ -5,6 +5,12 @@ Their ordinary Cargo manifests depend on freshly generated clients through path
 dependencies. Test source is checked in as Rust files; no Rust test invokes Cargo,
 assembles another test program, or changes a generated manifest.
 
+Register shared suites as Cargo `[[test]]` targets in each backend manifest.
+For HTTP suites, place the backend entry points beside the shared `cases.rs`
+so they can use `mod cases;` with normal Rust module resolution. Import local
+HTTP fixtures from the `test_server` library. Do not override module paths
+with Rust attributes or include source files as text.
+
 ## Run
 
 From the repository root:
@@ -51,6 +57,7 @@ clients to make a test pass.
 | --- | --- |
 | `typed-error-responses` | HTTP errors, metadata, uniform errors, success dispatch, body handling, and layout; existing backend-specific cases are retained |
 | `nested-nullable` | Seven shared HTTP decoding cases per backend, including strict controls and invalid-body preservation |
+| `rust-model-fields` | Required nullable keys, keyword and colliding field names in structs and inline variants, and multipart field access |
 | `rust-error-payload-shapes` | Compiles as a dev-dependency of every consumer project, retaining the previous composite-payload compile checks |
 | `rust-union-policies` | Structural member selection, recursive and opaque branches, and raw untagged unions |
 | `rust-inferred-tagged-wire` | Wire-preserving discriminator state, composed tag ownership, nested unions, and independent first-match, strict, and raw tagged policies |

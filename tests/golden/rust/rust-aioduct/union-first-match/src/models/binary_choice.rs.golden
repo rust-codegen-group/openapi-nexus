@@ -42,9 +42,7 @@ impl utoipa::PartialSchema for BinaryChoice {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         utoipa::openapi::schema::Schema::OneOf(
         utoipa::openapi::schema::OneOfBuilder::new()
-            .item(<Vec<u8> as utoipa::PartialSchema >::schema()).item(<String as utoipa::PartialSchema >::schema())
-
-        .build()).into()
+            .item(<Vec<u8> as utoipa::PartialSchema >::schema()).item(<String as utoipa::PartialSchema >::schema()).build()).into()
     }
 }
 impl utoipa::ToSchema for BinaryChoice {

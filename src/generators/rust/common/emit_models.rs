@@ -7,7 +7,7 @@
 //! - `Enum` — Rust enum with serde rename per variant.
 //! - `Alias` — `pub type X = Y;`
 //! - `Union` — typed untagged enum with structural member selection, or raw JSON.
-//! - `Intersection` — struct with `#[serde(flatten)]` fields.
+//! - `Intersection` — flattened members, or one record for overlapping nullable keys.
 //! - `TaggedUnion` — serde-tagged enum (internal/adjacent/external).
 
 use std::collections::HashSet;
@@ -24,18 +24,20 @@ use crate::ir::types::{
 use heck::{ToPascalCase, ToSnakeCase};
 use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::lang::rust::Rust;
-use sigil_stitch::prelude::{CodeBlock, sigil_quote};
+use sigil_stitch::prelude::{CodeBlock, CodeLang, sigil_quote};
 use sigil_stitch::spec::annotation_spec::AnnotationSpec;
+use sigil_stitch::spec::enum_variant_spec::EnumVariantSpec;
 use sigil_stitch::spec::field_spec::FieldSpec;
-use sigil_stitch::spec::file_spec::FileSpec;
+use sigil_stitch::spec::file_spec::{FileSpec, FileSpecBuilder};
 use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::import_spec::ImportSpec;
 use sigil_stitch::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-use sigil_stitch::spec::type_spec::TypeSpec;
-use sigil_stitch::spec::where_spec::TypeArgument;
+use sigil_stitch::spec::type_spec::{TypeSpec, TypeSpecBuilder};
 use sigil_stitch::type_name::TypeName;
 
 use super::config::{ExtraDeriveConfig, RustGeneratorConfig};
+use super::field_names::FieldNames;
+use super::record_shape::{references_nullable_alias, shared_nullable_record};
 use super::tagged_wire::TaggedWirePlans;
 
 /// Generate every model file from the IR.
@@ -147,8 +149,9 @@ fn request_input_model_file(
     let mut declaration = TypeSpec::builder(&model.name.to_pascal_case(), TypeKind::Struct)
         .visibility(Visibility::Public)
         .annotate(AnnotationSpec::new("derive").args(["Debug", "Clone"]));
+    let mut names = FieldNames::default();
     for field in &model.fields {
-        let field_name = field.wire_name.to_snake_case();
+        let field_name = names.allocate(&field.wire_name);
         declaration = declaration.add_field(
             FieldSpec::builder(&field_name, request_input_rust_type(field))
                 .visibility(Visibility::Public)
@@ -198,7 +201,7 @@ fn emit_model_file(
                 per_type_cfg.or_else(|| extra.and_then(|e| e.structs.as_ref())),
                 utoipa_enabled,
             );
-            emit_object(schema, obj, derives.as_ref(), ir, wire_plans)
+            return emit_object(schema, obj, derives.as_ref(), ir, wire_plans).map(Some);
         }
         IrSchemaKind::Enum(en) => {
             let derives = merge_utoipa(
@@ -230,7 +233,10 @@ fn emit_model_file(
                 per_type_cfg.or_else(|| extra.and_then(|e| e.structs.as_ref())),
                 utoipa_enabled,
             );
-            emit_intersection(schema, i, derives.as_ref())
+            if let Some(record) = shared_nullable_record(i, ir) {
+                return emit_object(schema, &record, derives.as_ref(), ir, wire_plans).map(Some);
+            }
+            return emit_intersection(schema, i, derives.as_ref()).map(Some);
         }
         IrSchemaKind::TaggedUnion(tu) => {
             let derives = per_type_cfg.or_else(|| extra.and_then(|e| e.unions.as_ref()));
@@ -246,7 +252,7 @@ fn emit_model_file(
                 )
                 .map(Some);
             }
-            return emit_tagged_union(schema, tu, derives, ir, utoipa_enabled);
+            return emit_tagged_union(schema, tu, derives, ir, wire_plans, utoipa_enabled);
         }
     })
 }
@@ -290,8 +296,141 @@ fn merge_utoipa(
 }
 
 // ---------------------------------------------------------------------------
-// Object -> struct
+// Object and inline variant fields
 // ---------------------------------------------------------------------------
+
+fn model_declaration(
+    schema: &IrSchema,
+    kind: TypeKind,
+    extra: Option<&ExtraDeriveConfig>,
+) -> TypeSpecBuilder {
+    let base = ["Debug", "Clone", "Serialize", "Deserialize"];
+    let derives = extra
+        .into_iter()
+        .flat_map(|config| &config.derives)
+        .map(String::as_str)
+        .filter(|name| !base.contains(name));
+    let mut declaration = TypeSpec::builder(&schema.name.to_pascal_case(), kind)
+        .visibility(Visibility::Public)
+        .annotate(AnnotationSpec::new("derive").args(base).args(derives));
+    if let Some(description) = &schema.description {
+        for line in description.lines() {
+            declaration = declaration.doc(line);
+        }
+    }
+    declaration
+}
+
+fn serde_rename(wire: &str) -> Result<CodeBlock, SigilStitchError> {
+    Ok(sigil_quote!(RustLang { #[serde(rename = $S(wire))] })?.__sigil_trim_trailing_newline())
+}
+
+enum RecordContext<'a> {
+    Struct { utoipa: bool },
+    Internal(&'a str),
+    Adjacent,
+}
+
+/// The raw decoder, when needed, is shared by all fields in one model file.
+fn object_fields<'ir>(
+    obj: &'ir IrObject,
+    context: RecordContext<'_>,
+    ir: &'ir IrSpec,
+    wire_plans: &TaggedWirePlans<'ir>,
+) -> Result<(Vec<FieldSpec>, bool), SigilStitchError> {
+    let mut names = FieldNames::for_record(obj.additional_properties.is_some());
+    let mut fields = Vec::new();
+    let mut needs_raw = false;
+    let (visibility, map_type): (Visibility, fn(&str, &str) -> TypeName) = match context {
+        RecordContext::Struct { .. } => (Visibility::Public, TypeName::qualified),
+        RecordContext::Internal(_) | RecordContext::Adjacent => {
+            (Visibility::Inherited, TypeName::importable)
+        }
+    };
+    for (wire, prop) in &obj.properties {
+        // Allocate even the internal tag so colliding names match the standalone
+        // struct. An adjacent discriminator belongs to the envelope, not its payload.
+        let name = names.allocate(wire);
+        if matches!(context, RecordContext::Internal(tag) if wire == tag) {
+            continue;
+        }
+        let mut ty = rust_model_type(&prop.type_expr);
+        let wrap_option = !prop.required || prop.nullable;
+        let raw = wrap_option && wire_plans.uses_raw_value(&prop.type_expr, ir);
+        needs_raw |= raw;
+        if wrap_option {
+            ty = TypeName::optional(ty);
+        }
+        let mut field = FieldSpec::builder(&name, ty).visibility(visibility);
+        if matches!(context, RecordContext::Struct { .. })
+            && let Some(description) = &prop.description
+        {
+            for line in description.lines() {
+                field = field.doc(line);
+            }
+        }
+        if Rust::new().escape_field_name(&name) != *wire {
+            field = field.annotation(serde_rename(wire)?);
+        }
+        // A bare Option<T> also accepts a missing key. Explicit deserialization
+        // requires the key while still allowing its value to be null.
+        if wrap_option || references_nullable_alias(&prop.type_expr, ir) {
+            // With extra derives a nullable alias is a transparent newtype, so
+            // let Serde infer its type rather than requiring Option explicitly.
+            let serde = sigil_quote!(RustLang {
+                $if(raw && prop.required) {
+                    #[serde(deserialize_with = "__nexus_deserialize_present_raw")]
+                } $else_if(raw) {
+                    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "__nexus_deserialize_present_raw")]
+                } $else_if(!wrap_option) {
+                    #[serde(deserialize_with = "Deserialize::deserialize")]
+                } $else_if(prop.required) {
+                    #[serde(deserialize_with = "Option::deserialize")]
+                } $else {
+                    #[serde(skip_serializing_if = "Option::is_none", default)]
+                }
+            })?;
+            field = field.annotation(serde.__sigil_trim_trailing_newline());
+            if prop.required && matches!(context, RecordContext::Struct { utoipa: true }) {
+                field = field.annotate(AnnotationSpec::new("schema").arg("required = true"));
+            }
+        }
+        fields.push(field.build()?);
+    }
+    if let Some(additional) = &obj.additional_properties {
+        let ty = crate::generators::type_application(
+            map_type("std::collections", "HashMap"),
+            vec![TypeName::primitive("String"), rust_model_type(additional)],
+        );
+        fields.push(
+            FieldSpec::builder("additional_properties", ty)
+                .visibility(visibility)
+                .annotate(AnnotationSpec::new("serde").arg("flatten"))
+                .build()?,
+        );
+    }
+    Ok((fields, needs_raw))
+}
+
+fn model_file(
+    schema: &IrSchema,
+    declaration: TypeSpec,
+    needs_raw: bool,
+) -> Result<FileSpecBuilder, SigilStitchError> {
+    let mut file = FileSpec::builder(&format!("{}.rs", schema.name.to_snake_case()))
+        .add_import(ImportSpec::named("serde", "Deserialize"))
+        .add_import(ImportSpec::named("serde", "Serialize"))
+        .add_type(declaration);
+    if needs_raw {
+        file = file.add_code(sigil_quote!(RustLang {
+            fn __nexus_deserialize_present_raw<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+            where D: serde::Deserializer<'de>, T: serde::Deserialize<'de> {
+                T::deserialize(deserializer).map(Some)
+            }
+        })?);
+    }
+    Ok(file)
+}
 
 fn emit_object(
     schema: &IrSchema,
@@ -299,68 +438,18 @@ fn emit_object(
     extra: Option<&ExtraDeriveConfig>,
     ir: &IrSpec,
     wire_plans: &TaggedWirePlans<'_>,
-) -> Option<FileSpec> {
-    let name = schema.name.to_pascal_case();
-    let stem = schema.name.to_snake_case();
-
-    let mut fsb = FileSpec::builder(&format!("{stem}.rs"));
-    fsb = fsb.add_import(ImportSpec::named("serde", "Deserialize"));
-    fsb = fsb.add_import(ImportSpec::named("serde", "Serialize"));
-    let raw_fields: HashSet<_> = obj
-        .properties
-        .iter()
-        .filter_map(|(name, prop)| {
-            ((!prop.required || prop.nullable) && wire_plans.uses_raw_value(&prop.type_expr, ir))
-                .then_some(name)
-        })
-        .collect();
-
-    let body = sigil_quote!(RustLang {
-        $if(schema.description.is_some()) {
-            $L(doc_comment_block(schema.description.as_deref().unwrap()).trim_end())
-        }
-        $attr(derive_attr("Debug, Clone, Serialize, Deserialize", extra))
-        pub struct $N(name.as_str()) {
-            $for((json_name, prop) in obj.properties.iter()) {
-                $if(prop.description.is_some()) {
-                    $L(doc_comment_block(prop.description.as_deref().unwrap()).trim_end())
-                }
-                $if(escape_rust_keyword(&json_name.to_snake_case()) != *json_name) {
-                    #[serde(rename = $S(json_name))]
-                }
-                $if(!prop.required || prop.nullable) {
-                    $if(raw_fields.contains(json_name)) {
-                        $if(prop.required) {
-                            #[serde(deserialize_with = "__nexus_deserialize_present_raw")]
-                        } $else {
-                            #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "__nexus_deserialize_present_raw")]
-                        }
-                    } $else {
-                        #[serde(skip_serializing_if = "Option::is_none", default)]
-                    }
-                    pub $L("@{escape_rust_keyword(&json_name.to_snake_case())}: Option<@{rust_type_str_model(&prop.type_expr)}>,")
-                } $else {
-                    pub $L("@{escape_rust_keyword(&json_name.to_snake_case())}: @{rust_type_str_model(&prop.type_expr)},")
-                }
-            }
-            $if(obj.additional_properties.is_some()) {
-                #[serde(flatten)]
-                pub $L("additional_properties: std::collections::HashMap<String, @{rust_type_str_model(obj.additional_properties.as_ref().unwrap())}>,")
-            }
-        }
-    })
-    .ok()?;
-
-    fsb = fsb.add_code(body);
-    if !raw_fields.is_empty() {
-        fsb = fsb.add_code(sigil_quote!(RustLang {
-            fn __nexus_deserialize_present_raw<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-            where D: serde::Deserializer<'de>, T: serde::Deserialize<'de> {
-                T::deserialize(deserializer).map(Some)
-            }
-        }).ok()?);
+) -> Result<FileSpec, SigilStitchError> {
+    let utoipa = extra.is_some_and(|cfg| {
+        cfg.derives
+            .iter()
+            .any(|path| path.trim_start_matches("::") == "utoipa::ToSchema")
+    });
+    let (fields, needs_raw) = object_fields(obj, RecordContext::Struct { utoipa }, ir, wire_plans)?;
+    let mut declaration = model_declaration(schema, TypeKind::Struct, extra);
+    for field in fields {
+        declaration = declaration.add_field(field);
     }
-    fsb.build().ok()
+    model_file(schema, declaration.build()?, needs_raw)?.build()
 }
 
 // ---------------------------------------------------------------------------
@@ -581,39 +670,26 @@ fn emit_tagged_union(
     tu: &IrTaggedUnion,
     extra: Option<&ExtraDeriveConfig>,
     ir: &IrSpec,
+    wire_plans: &TaggedWirePlans<'_>,
     utoipa_enabled: bool,
 ) -> Result<Option<FileSpec>, SigilStitchError> {
     if tu.variants.is_empty() {
         return Ok(None);
     }
 
-    let name = schema.name.to_pascal_case();
-    let stem = schema.name.to_snake_case();
-
-    let mut fsb = FileSpec::builder(&format!("{stem}.rs"));
-    fsb = fsb.add_import(ImportSpec::named("serde", "Deserialize"));
-    fsb = fsb.add_import(ImportSpec::named("serde", "Serialize"));
-
-    let serde_tag_attr = match &tu.tagging {
-        TaggingStyle::Internal => {
-            format!("serde(tag = \"{}\")", escape_str(&tu.discriminator_field))
-        }
-        TaggingStyle::Adjacent { content_field } => {
-            format!(
-                "serde(tag = \"{}\", content = \"{}\")",
-                escape_str(&tu.discriminator_field),
-                escape_str(content_field)
-            )
-        }
-        TaggingStyle::External => String::new(),
+    let mut declaration = model_declaration(schema, TypeKind::Enum, extra);
+    let tag = tu.discriminator_field.as_str();
+    let tagging = match &tu.tagging {
+        TaggingStyle::Internal => Some(sigil_quote!(RustLang { #[serde(tag = $S(tag))] })?),
+        TaggingStyle::Adjacent { content_field } => Some(sigil_quote!(RustLang {
+            #[serde(tag = $S(tag), content = $S(content_field))]
+        })?),
+        TaggingStyle::External => None,
     };
-
-    let inline_fields = matches!(
-        tu.tagging,
-        TaggingStyle::Internal | TaggingStyle::Adjacent { .. }
-    );
-
-    let mut variant_blocks: Vec<CodeBlock> = Vec::new();
+    if let Some(attr) = tagging {
+        declaration = declaration.annotation(attr.__sigil_trim_trailing_newline());
+    }
+    let mut needs_raw = false;
     let mut used = HashSet::new();
     for (index, variant) in tu.variants.iter().enumerate() {
         let variant_name = super::tagged_wire::tagged_variant_identifier(
@@ -621,135 +697,43 @@ fn emit_tagged_union(
             index,
             &mut used,
         );
-
-        let rename_attr = if variant_name != variant.discriminator_value {
-            format!(
-                "serde(rename = \"{}\")",
-                escape_str(&variant.discriminator_value)
-            )
-        } else {
-            String::new()
-        };
-
-        let variant_block = if inline_fields {
-            if let Some(obj) = resolve_object(&variant.content_type, ir) {
-                let non_tag_fields: Vec<_> = obj
-                    .properties
-                    .iter()
-                    .filter(|(json_name, _)| *json_name != &tu.discriminator_field)
-                    .collect();
-                let has_additional = obj.additional_properties.is_some();
-
-                if non_tag_fields.is_empty() && !has_additional {
-                    sigil_quote!(RustLang {
-                        $if(!rename_attr.is_empty()) {
-                            $attr(rename_attr.as_str())
-                        }
-                        $N(variant_name.as_str()),
-                    })?
-                } else {
-                    let field_blocks: Vec<CodeBlock> = non_tag_fields
-                        .iter()
-                        .map(|(json_name, prop)| {
-                            let field_name = escape_rust_keyword(&json_name.to_snake_case());
-                            let ty = rust_type_str_model(&prop.type_expr);
-                            let needs_rename = field_name != **json_name;
-                            let optional = !prop.required || prop.nullable;
-                            let field_type = if optional {
-                                TypeName::optional(TypeName::raw(&ty))
-                            } else {
-                                TypeName::raw(&ty)
-                            };
-                            sigil_quote!(RustLang {
-                                $if(needs_rename) {
-                                    #[serde(rename = $S(json_name.as_str()))]
-                                }
-                                $if(optional) {
-                                    #[serde(skip_serializing_if = "Option::is_none", default)]
-                                }
-                                $N(field_name.as_str()): $T(field_type),
-                            })
-                        })
-                        .collect::<Result<_, _>>()?;
-
-                    let additional_blocks: Vec<CodeBlock> =
-                        if let Some(ap) = &obj.additional_properties {
-                            let ty = rust_type_str_model(ap);
-                            let additional_type = TypeName::application(
-                                TypeName::importable("std::collections", "HashMap"),
-                                vec![
-                                    TypeArgument::Single(TypeName::primitive("String")),
-                                    TypeArgument::Single(TypeName::raw(&ty)),
-                                ],
-                            );
-                            vec![sigil_quote!(RustLang {
-                                #[serde(flatten)]
-                                additional_properties: $T(additional_type),
-                            })?]
-                        } else {
-                            vec![]
-                        };
-
-                    let variant_body = sigil_quote!(RustLang {
-                        $if(!rename_attr.is_empty()) {
-                            $attr(rename_attr.as_str())
-                        }
-                        $N(variant_name.as_str()) {
-                            $C_each(field_blocks)
-                            $C_each(additional_blocks)
-                        }
-                    })?;
-                    // The renderer's structured block emits a trailing newline;
-                    // trim it so the static enum-item comma stays adjacent.
-                    let mut variant_block = CodeBlock::builder();
-                    variant_block.add_code(variant_body.__sigil_trim_trailing_newline());
-                    variant_block.add(",", ());
-                    variant_block.build()?
-                }
+        let mut case = EnumVariantSpec::builder(&variant_name);
+        if variant_name != variant.discriminator_value {
+            case = case.annotation(serde_rename(&variant.discriminator_value)?);
+        }
+        if !matches!(tu.tagging, TaggingStyle::External)
+            && let Some(obj) = resolve_object(&variant.content_type, ir)
+        {
+            // An adjacent union can mix projected content with tag-only cases.
+            // A tag-only case retains its envelope in the IR and must stay a unit.
+            let context = if let TaggingStyle::Adjacent { content_field } = &tu.tagging
+                && wire_plans
+                    .authored(&schema.name)
+                    .is_none_or(|plan| plan.branch_requires_property(index, content_field))
+            {
+                RecordContext::Adjacent
             } else {
-                let content_ty = rust_type_str_model(&variant.content_type);
-                sigil_quote!(RustLang {
-                    $if(!rename_attr.is_empty()) {
-                        $attr(rename_attr.as_str())
-                    }
-                    $N(variant_name.as_str())($L(content_ty.as_str())),
-                })?
+                RecordContext::Internal(tag)
+            };
+            let (fields, raw) = object_fields(obj, context, ir, wire_plans)?;
+            needs_raw |= raw;
+            for field in fields {
+                case = case.record_payload_field(field);
             }
         } else {
-            let content_ty = rust_type_str_model(&variant.content_type);
-            sigil_quote!(RustLang {
-                $if(!rename_attr.is_empty()) {
-                    $attr(rename_attr.as_str())
-                }
-                $N(variant_name.as_str())($L(content_ty.as_str())),
-            })?
-        };
-
-        variant_blocks.push(variant_block);
+            case = case.positional_payload(rust_model_type(&variant.content_type));
+        }
+        declaration = declaration.add_variant(case.build()?);
     }
 
-    let body = sigil_quote!(RustLang {
-        $if(schema.description.is_some()) {
-            $L(doc_comment_block(schema.description.as_deref().unwrap()).trim_end())
-        }
-        $attr(derive_attr("Debug, Clone, Serialize, Deserialize", extra))
-        $if(!serde_tag_attr.is_empty()) {
-            $attr(serde_tag_attr.as_str())
-        }
-        pub enum $N(name.as_str()) {
-            $C_each(variant_blocks);
-        }
-    })?;
-
-    fsb = fsb.add_code(body);
-
+    let mut fsb = model_file(schema, declaration.build()?, needs_raw)?;
     if utoipa_enabled {
         let variant_types: Vec<TypeName> = tu
             .variants
             .iter()
             .map(|v| rust_model_type(&v.content_type))
             .collect();
-        let impl_block = build_utoipa_one_of_impl(&name, &variant_types)?;
+        let impl_block = build_utoipa_one_of_impl(&schema.name.to_pascal_case(), &variant_types)?;
         fsb = fsb.add_code(impl_block);
     }
 
@@ -764,45 +748,22 @@ fn emit_intersection(
     schema: &IrSchema,
     inter: &IrIntersection,
     extra: Option<&ExtraDeriveConfig>,
-) -> Option<FileSpec> {
-    let name = schema.name.to_pascal_case();
-    let stem = schema.name.to_snake_case();
-
-    let mut fsb = FileSpec::builder(&format!("{stem}.rs"));
-    fsb = fsb.add_import(ImportSpec::named("serde", "Deserialize"));
-    fsb = fsb.add_import(ImportSpec::named("serde", "Serialize"));
-
-    let fields: Vec<(String, String)> = inter
-        .members
-        .iter()
-        .enumerate()
-        .map(|(i, member)| {
-            let raw_name = match member {
-                IrTypeExpr::Named(n) => n.to_snake_case(),
-                _ => format!("member_{i}"),
-            };
-            let field_name = escape_rust_keyword(&raw_name);
-            let rust_type = rust_type_str_model(member);
-            (field_name, rust_type)
-        })
-        .collect();
-
-    let body = sigil_quote!(RustLang {
-        $if(schema.description.is_some()) {
-            $L(doc_comment_block(schema.description.as_deref().unwrap()).trim_end())
-        }
-        $attr(derive_attr("Debug, Clone, Serialize, Deserialize", extra))
-        pub struct $N(name.as_str()) {
-            $for((field_name, rust_type) in fields.iter()) {
-                #[serde(flatten)]
-                pub $N(field_name.as_str()): $L(rust_type.as_str()),
-            }
-        }
-    })
-    .ok()?;
-
-    fsb = fsb.add_code(body);
-    fsb.build().ok()
+) -> Result<FileSpec, SigilStitchError> {
+    let mut names = FieldNames::default();
+    let mut declaration = model_declaration(schema, TypeKind::Struct, extra);
+    for (i, member) in inter.members.iter().enumerate() {
+        let name = match member {
+            IrTypeExpr::Named(n) => names.allocate(n),
+            _ => names.allocate(&format!("member_{i}")),
+        };
+        declaration = declaration.add_field(
+            FieldSpec::builder(&name, rust_model_type(member))
+                .visibility(Visibility::Public)
+                .annotate(AnnotationSpec::new("serde").arg("flatten"))
+                .build()?,
+        );
+    }
+    model_file(schema, declaration.build()?, false)?.build()
 }
 
 // ---------------------------------------------------------------------------
@@ -1016,24 +977,6 @@ fn rust_primitive(p: &IrPrimitive) -> &'static str {
     }
 }
 
-fn escape_str(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-fn escape_rust_keyword(name: &str) -> String {
-    const KEYWORDS: &[&str] = &[
-        "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
-        "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move",
-        "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait",
-        "true", "type", "union", "unsafe", "use", "where", "while", "yield",
-    ];
-    if KEYWORDS.contains(&name) {
-        format!("r#{name}")
-    } else {
-        name.to_string()
-    }
-}
-
 /// Collect schema names referenced by `IrTypeExpr::Named` in positions that require
 /// a standalone struct to exist (object fields, tuple variants, union members, etc.).
 fn collect_named_type_refs<'a>(
@@ -1096,6 +1039,59 @@ fn collect_named_from_expr<'a>(expr: &'a IrTypeExpr, refs: &mut Vec<&'a str>) {
 mod tests {
     use super::*;
     use crate::generators::multipart::MultipartValueEncoding;
+    use sigil_stitch::assert_rendered;
+
+    #[test]
+    fn required_nullable_keyword_keeps_both_attributes_on_inline_fields() {
+        let spec = crate::parser::parse_content_yaml_v31(
+            r#"openapi: 3.1.0
+info: {title: Fields, version: '1'}
+paths: {}
+components:
+  schemas:
+    Item:
+      type: object
+      required: [box, self, self_]
+      properties:
+        box: {type: [string, 'null']}
+        self: {type: string}
+        self_: {type: string}
+"#,
+        )
+        .unwrap();
+        let ir = crate::ir::lower::v31::lower_v31(&spec).unwrap();
+        let plans = TaggedWirePlans::build(
+            &ir,
+            RustGeneratorConfig::default().tagged_union_strategy.into(),
+        );
+        let IrSchemaKind::Object(obj) = &ir.schemas["Item"].kind else {
+            panic!("expected an object")
+        };
+        let (fields, _) = object_fields(obj, RecordContext::Internal("self"), &ir, &plans).unwrap();
+        let mut case = EnumVariantSpec::builder("Item");
+        for field in fields {
+            case = case.record_payload_field(field);
+        }
+        let declaration = TypeSpec::builder("Choice", TypeKind::Enum)
+            .add_variant(case.build().unwrap())
+            .build()
+            .unwrap();
+        assert_rendered!(
+            Rust::new(),
+            width = 100,
+            declaration.emit(&Rust::new()).unwrap().pop().unwrap(),
+            r#"enum Choice {
+    Item {
+        #[serde(rename = "box")]
+        #[serde(deserialize_with = "Option::deserialize")]
+        r#box: Option<String>,
+        #[serde(rename = "self_")]
+        self_2: String,
+    },
+}
+"#
+        );
+    }
 
     #[test]
     fn multipart_input_preserves_nullable_and_qualified_field_types() {

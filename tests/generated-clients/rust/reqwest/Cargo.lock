@@ -756,6 +756,7 @@ version = "0.0.0"
 dependencies = [
  "nested-nullable-api",
  "rust-error-payload-shapes-api",
+ "rust-model-fields",
  "rust-tagged-first-match",
  "rust-tagged-raw",
  "rust-tagged-strict",
@@ -791,6 +792,17 @@ dependencies = [
 
 [[package]]
 name = "rust-error-payload-shapes-api"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde-xml-rs",
+ "serde_json",
+ "serde_repr",
+]
+
+[[package]]
+name = "rust-model-fields"
 version = "0.1.0"
 dependencies = [
  "reqwest",

@@ -8,5 +8,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NestedMap {
     #[serde(flatten)]
-    pub additional_properties: std::collections::HashMap<String, std::collections::HashMap<String, super::NestedMapAdditionalPropertyAdditionalProperty>>,
+    pub additional_properties: std::collections::HashMap<String,
+    std::collections::HashMap<String, super::NestedMapAdditionalPropertyAdditionalProperty>>,
 }

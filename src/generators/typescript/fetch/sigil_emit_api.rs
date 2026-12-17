@@ -542,7 +542,8 @@ fn raw_response_members(op: &IrOperation, plan: &TypeScriptPlan<'_>) -> Vec<Type
         members.push(raw_response_member(resp, &kind));
     }
     if !has_default {
-        members.push(fallback_member(any_body));
+        let (_, member) = fallback_response(any_body);
+        members.push(member);
     }
 
     if members.is_empty() {
@@ -1579,19 +1580,12 @@ fn response_status_type(status_ty: &str) -> TypeName {
     TypeName::raw(&format!("{{ status: {status_ty} }}"))
 }
 
-/// `return new JSONApiResponse(response) as JSONApiResponse<unknown> & { status: 2xx };`
+/// `return new JSONApiResponse(response) as JSONApiResponse<unknown> & HttpSuccessResponse;`
 /// (or VoidApiResponse equivalent when no body appears anywhere).
 fn build_fallback_return(any_body: bool) -> Result<CodeBlock, SigilStitchError> {
-    let json_response = rt_value("JSONApiResponse");
-    let void_response = rt_value("VoidApiResponse");
-    let unknown = TypeName::primitive("unknown");
-    let success_response = rt_type("HttpSuccessResponse");
+    let (wrapper, member) = fallback_response(any_body);
     sigil_quote!(TypeScript {
-        $if(any_body) {
-            return new $T(json_response.clone())(response) as $T(json_response)<$T(unknown)>$L(" & ")$T(success_response.clone());
-        } $else {
-            return new $T(void_response.clone())(response) as $T(void_response) & $T(success_response);
-        }
+        return new $T(wrapper)(response) as $T(member);
     })
 }
 
@@ -1738,16 +1732,20 @@ fn raw_response_member(resp: &IrResponse, kind: &ResponseKind) -> TypeName {
     TypeName::intersection(vec![wrapper_type, TypeName::raw(&status_literal)])
 }
 
-fn fallback_member(any_body: bool) -> TypeName {
-    let wrapper = if any_body {
-        type_application(
-            rt_value("JSONApiResponse"),
-            vec![TypeName::primitive("unknown")],
-        )
+/// Constructor value and the corresponding success-response intersection.
+fn fallback_response(any_body: bool) -> (TypeName, TypeName) {
+    let (constructor, wrapper) = if any_body {
+        let json = rt_value("JSONApiResponse");
+        let typed = type_application(json.clone(), vec![TypeName::primitive("unknown")]);
+        (json, typed)
     } else {
-        rt_value("VoidApiResponse")
+        let void = rt_value("VoidApiResponse");
+        (void.clone(), void)
     };
-    TypeName::intersection(vec![wrapper, rt_type("HttpSuccessResponse")])
+    (
+        constructor,
+        TypeName::intersection(vec![wrapper, rt_type("HttpSuccessResponse")]),
+    )
 }
 
 fn convenience_body_type(op: &IrOperation, plan: &TypeScriptPlan<'_>) -> TypeName {

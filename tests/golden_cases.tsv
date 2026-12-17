@@ -64,6 +64,7 @@ all	native	response-body-fallback	-	valid/response-body/fallback.yaml	-
 all	native	response-body-multi-status-responses	-	valid/response-body/multi-status-responses.yaml	-
 all	native	response-body-no-response-body	-	valid/response-body/no-response-body.yaml	-
 typescript-fetch	native	response-dispatch	-	valid/typescript-response-dispatch.yaml	-
+rust-aioduct,rust-reqwest,rust-ureq	native	rust-model-fields	-	valid/rust-model-fields.yaml	[utoipa]\nenabled = true\ndependency = '{ version = "5" }'
 all	native	server-object	-	valid/server-object.yaml	-
 all	native	server-path-prefix	-	valid/server-path-prefix.yaml	-
 python-httpx,python-requests	native	tagged-alias-scope	-	valid/python-tagged-alias-scope.yaml	-

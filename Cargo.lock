@@ -825,6 +825,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "ryu-js"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -938,11 +944,12 @@ dependencies = [
 
 [[package]]
 name = "sigil-stitch"
-version = "0.7.7"
+version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e34566f63744219e8313e9a920ad8d776f18883cd7420ac7477ab51ea4567be2"
+checksum = "491e79c813eff2fc7771cd8d318a84aa8841e5e909c33a7513b1b99140bf6475"
 dependencies = [
  "pretty",
+ "ryu-js",
  "serde",
  "sigil-stitch-macros",
  "snafu",
@@ -955,9 +962,9 @@ dependencies = [
 
 [[package]]
 name = "sigil-stitch-macros"
-version = "0.7.7"
+version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2051ef3b8d27fff724577c21c77515add683d87d88c1853fb7bf17a4d01e9a88"
+checksum = "df35516ba7e091a9488387ae27e29cf119a92e3549c79aef413661ab56d856d4"
 dependencies = [
  "proc-macro2",
  "quote",

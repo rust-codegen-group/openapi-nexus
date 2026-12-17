@@ -1,6 +1,6 @@
 use rust_tagged_wire_boundaries_raw::models::{Choice as RawChoice, Envelope, RequiredEnvelope};
 use rust_tagged_wire_boundaries_strict::models::{
-    Choice, ComposedChoice, LiteralChoice, Outer, ProjectedChoice, Sample, WithHolder,
+    Choice, ComposedChoice, Detail, LiteralChoice, Outer, ProjectedChoice, Sample, WithHolder,
 };
 use serde_json::{Value, json};
 
@@ -24,6 +24,14 @@ fn scalar_and_array_alternatives_do_not_require_an_object_discriminator() {
 }
 
 #[test]
+fn utoipa_and_serde_agree_on_required_nullable_keys() {
+    let schema = serde_json::to_value(<Detail as utoipa::PartialSchema>::schema()).unwrap();
+    assert_eq!(schema["required"], json!(["value"]));
+    round_trip::<Detail>(json!({"value": null}));
+    assert!(serde_json::from_value::<Detail>(json!({})).is_err());
+}
+
+#[test]
 fn selected_payload_keeps_nested_required_nulls() {
     for value in [Value::Null, json!(2)] {
         let wire = json!({
@@ -39,11 +47,7 @@ fn selected_payload_keeps_nested_required_nulls() {
         assert_eq!(payload.detail.note, None);
         assert_eq!(
             serde_json::to_value(&payload.detail).unwrap(),
-            if value.is_null() {
-                json!({})
-            } else {
-                json!({"value": value})
-            }
+            wire["detail"]
         );
         assert_eq!(serde_json::to_value(model).unwrap(), wire);
     }
