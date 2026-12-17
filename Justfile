@@ -79,26 +79,38 @@ test-specific TEST_NAME:
 # Pool four profiles per binary instead of writing one per nextest process.
 coverage_profile := env('LLVM_PROFILE_FILE_NAME', 'openapi-nexus-%4m.profraw')
 
-# Show coverage summary table
+# Start fresh even though --no-report permits accumulating multiple runs.
 [env('LLVM_PROFILE_FILE_NAME', coverage_profile)]
-coverage:
+_coverage-collect:
     cargo llvm-cov clean --workspace
-    cargo llvm-cov nextest --no-report
-    cargo llvm-cov report --summary-only
+    cargo llvm-cov nextest --workspace --no-report
 
-# Generate HTML coverage report and open in browser
-[env('LLVM_PROFILE_FILE_NAME', coverage_profile)]
-coverage-html:
-    mkdir -p coverage/html
-    cargo llvm-cov clean --workspace
-    cargo llvm-cov nextest --html --output-dir coverage/html
-    open coverage/html/index.html 2>/dev/null || xdg-open coverage/html/index.html 2>/dev/null || true
+# Run workspace tests and show the coverage summary
+coverage: _coverage-collect && coverage-report
 
-# Generate LCOV output for CI/editors
-[env('LLVM_PROFILE_FILE_NAME', coverage_profile)]
-coverage-lcov:
+# Run workspace tests and open the HTML coverage report
+coverage-html: _coverage-collect && coverage-report-html _coverage-open
+
+# Run workspace tests and export LCOV for CI/editors
+coverage-lcov: _coverage-collect && coverage-report-lcov
+
+# `report` needs a quoted package wildcard to include the whole workspace.
+
+# Show the last coverage summary without rerunning tests
+coverage-report:
+    cargo llvm-cov report -p '*' --summary-only
+
+# Export HTML from existing profiles without rerunning tests or opening a browser
+coverage-report-html:
+    cargo llvm-cov report -p '*' --html --output-dir coverage
+
+# Export LCOV from existing profiles without rerunning tests
+coverage-report-lcov:
     mkdir -p coverage
-    cargo llvm-cov nextest --workspace --lcov --output-path coverage/lcov.info
+    cargo llvm-cov report -p '*' --lcov --output-path coverage/lcov.info
+
+_coverage-open:
+    open coverage/html/index.html 2>/dev/null || xdg-open coverage/html/index.html 2>/dev/null || true
 
 # ---------- Docs ----------
 
