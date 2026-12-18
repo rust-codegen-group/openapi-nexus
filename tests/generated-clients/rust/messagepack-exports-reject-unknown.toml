@@ -1,0 +1,9 @@
+[http]
+enabled = false
+
+[messagepack]
+exports = ["Count", "Packet", "Envelope", "Scalars", "Extensible", "Choice"]
+unknown_fields = "reject"
+
+[rust-aioduct]
+crate_name = "message-pack-exports-reject-unknown"

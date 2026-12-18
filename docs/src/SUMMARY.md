@@ -6,6 +6,7 @@
 - [Authentication](auth.md)
 - [Multipart and Binary Bodies](multipart_and_binary.md)
 - [Response Headers](response_headers.md)
+- [Transports and Wire Formats](transports_and_formats.md)
 - [Rust Generator Configuration](rust_config.md)
 - [Go Generator Configuration](go_config.md)
 - [TypeScript Generator Configuration](ts_config.md)

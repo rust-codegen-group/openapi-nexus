@@ -153,6 +153,7 @@ fn generate(root: &Path, output: &Path) -> Result<(), Box<dyn Error>> {
                 output: Some(path_text(&destination)?),
                 generators: Some(vec![GENERATOR]),
             },
+            transport: settings.transport.clone(),
             generators,
         };
         let report = OpenApiCodeGenerator::new(&config)

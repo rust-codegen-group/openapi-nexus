@@ -4,6 +4,7 @@ pub mod go;
 pub mod java;
 pub(crate) mod jvm;
 pub mod kotlin;
+pub(crate) mod messagepack;
 pub mod multipart;
 pub mod python;
 pub mod registry;
@@ -14,6 +15,7 @@ pub mod rust;
 pub mod typescript;
 pub(crate) mod union_match;
 pub mod union_wire;
+pub(crate) mod websocket;
 
 pub use error::{ArtifactKind, GeneratorError};
 

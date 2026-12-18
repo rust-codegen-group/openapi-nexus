@@ -1,0 +1,112 @@
+openapi: 3.1.0
+info:
+  title: MessagePack Exports Fixture
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Count:
+      type: integer
+    PayloadBytes:
+      type: string
+      format: binary
+    Packet:
+      type: object
+      additionalProperties: false
+      required: [count, raw-data]
+      properties:
+        count:
+          $ref: '#/components/schemas/Count'
+        raw-data:
+          $ref: '#/components/schemas/PayloadBytes'
+    Envelope:
+      type: object
+      additionalProperties: false
+      required: [items, revision]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Packet'
+        revision:
+          type: [integer, 'null']
+        maybe-count:
+          type: [integer, 'null']
+        seq:
+          type: integer
+    Mode:
+      type: string
+      enum: [alpha, beta-mode]
+    Level:
+      type: integer
+      enum: [1, 2, -3]
+    Scalars:
+      type: object
+      required: [label, flag, ratio, small, mode, level, weights, stamp]
+      properties:
+        label:
+          type: string
+        flag:
+          type: boolean
+        ratio:
+          type: number
+          format: double
+        narrow:
+          type: number
+          format: float
+        small:
+          type: integer
+          format: int32
+        mode:
+          $ref: '#/components/schemas/Mode'
+        level:
+          $ref: '#/components/schemas/Level'
+        weights:
+          type: object
+          additionalProperties:
+            type: integer
+        stamp:
+          type: string
+          format: date-time
+    Extensible:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+      additionalProperties:
+        type: integer
+    VariantA:
+      type: object
+      required: [kind, value]
+      properties:
+        kind:
+          type: string
+        value:
+          type: integer
+        note:
+          type: string
+        opt-note:
+          type: [string, 'null']
+    VariantB:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+    Choice:
+      oneOf:
+        - $ref: '#/components/schemas/VariantA'
+        - $ref: '#/components/schemas/VariantB'
+      discriminator:
+        propertyName: kind
+        mapping:
+          variant-a: '#/components/schemas/VariantA'
+          variant-b: '#/components/schemas/VariantB'
+    Unused: {}
+    UnsupportedPacket:
+      type: object
+      required: [opaque]
+      properties:
+        opaque:
+          $ref: '#/components/schemas/Unused'

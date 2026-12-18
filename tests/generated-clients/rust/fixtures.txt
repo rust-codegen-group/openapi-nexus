@@ -15,3 +15,8 @@ all         union-raw                       rust-union-policies.yaml            
 all         tagged-raw                      rust-inferred-tagged-wire.yaml          policies  crate_name=rust-tagged-raw tagged_union_strategy=raw
 reqwest     tagged-wire-boundaries-raw      rust-tagged-wire-boundaries.yaml       policies  crate_name=rust-tagged-wire-boundaries-raw tagged_union_strategy=raw
 aioduct     fixed-single-field-tags         fixed-single-field-tags.yaml           standard  crate_name=single-field-tags-contract
+aioduct     messagepack-exports                 messagepack-exports.yaml        messagepack-exports
+aioduct     messagepack-exports-reject-unknown  messagepack-exports.yaml        messagepack-exports-reject-unknown
+aioduct     http-messagepack                    http-messagepack.yaml           http-messagepack
+aioduct     http-websocket                      http-messagepack.yaml           http-websocket
+aioduct     utoipa-messagepack                  utoipa-messagepack.json         utoipa-messagepack
