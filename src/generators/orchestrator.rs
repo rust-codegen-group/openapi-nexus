@@ -18,6 +18,7 @@ use crate::generators::rust::aioduct::RustAioductCodeGenerator;
 use crate::generators::rust::reqwest::RustReqwestCodeGenerator;
 use crate::generators::rust::ureq::RustUreqCodeGenerator;
 use crate::generators::typescript::fetch::TypeScriptFetchCodeGenerator;
+use crate::generators::{ArtifactKind, GeneratorError};
 use crate::parser::parse_file;
 
 /// Main code generation orchestrator
@@ -77,7 +78,8 @@ impl OpenApiCodeGenerator {
                     .get(&GeneratorType::RustAioduct)
                     .cloned()
                     .unwrap_or_default(),
-            ),
+            )
+            .with_transport(config.transport.clone()),
         );
         generator_registry.register_generator(
             GeneratorType::PythonHttpx,
@@ -195,6 +197,28 @@ impl OpenApiCodeGenerator {
                     continue;
                 }
             };
+
+            if generator_type != GeneratorType::RustAioduct
+                && let Some(section) = config.transport.first_non_default_section()
+            {
+                let err = GeneratorError::Invalid {
+                    artifact: ArtifactKind::Project,
+                    name: format!("{generator_type} configuration"),
+                    reason: format!(
+                        "top-level `[{section}]` configuration is not yet supported by \
+                         `{generator_type}` (currently supported by `rust-aioduct`)"
+                    ),
+                };
+                error!(
+                    "Failed to generate code with generator {}: {}. Continuing to next generator.",
+                    generator_type, err
+                );
+                report.failures.push(GenerationFailure::Generate {
+                    generator: generator_type,
+                    source: err,
+                });
+                continue;
+            }
 
             let files = match generator.generate(&ir) {
                 Ok(files) => files,

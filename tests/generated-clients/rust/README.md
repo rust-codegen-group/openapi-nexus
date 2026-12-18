@@ -61,6 +61,10 @@ clients to make a test pass.
 | `rust-error-payload-shapes` | Compiles as a dev-dependency of every consumer project, retaining the previous composite-payload compile checks |
 | `rust-union-policies` | Structural member selection, recursive and opaque branches, and raw untagged unions |
 | `rust-inferred-tagged-wire` | Wire-preserving discriminator state, composed tag ownership, nested unions, and independent first-match, strict, and raw tagged policies |
+| `messagepack-exports` & `messagepack-exports-reject-unknown` | Standalone `rust-aioduct` `[messagepack] exports` (`[http] enabled = false`, streaming `rmp` wire encodings, `unknown_fields` ignore vs reject, non-finite floats, length bombs, depth limits, fuzzing) |
+| `http-messagepack` | `rust-aioduct` JSON/MessagePack HTTP content negotiation (`[http] formats = ["json", "messagepack"]`), `<method>_msgpack` siblings, response-format preference, and typed error decoding |
+| `http-websocket` | Same schema shared across `[messagepack] exports`, `[http]`, and `[websocket]` strict `Sec-WebSocket-Protocol` channels (MessagePack, JSON-only default, and dual-format negotiated channels) |
+| `utoipa-messagepack` | Authentic `utoipa 6` OpenAPI export paired with an independent `rmp-serde` oracle across exports, HTTP, and WebSocket transports |
 
 The reqwest project also retains compile-time propagation checks for uniform
 errors, thiserror, and Snafu; ureq retains its synchronous propagation check.

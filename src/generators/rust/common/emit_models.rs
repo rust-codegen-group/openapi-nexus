@@ -40,6 +40,18 @@ use super::field_names::FieldNames;
 use super::record_shape::{references_nullable_alias, shared_nullable_record};
 use super::tagged_wire::TaggedWirePlans;
 
+/// Which schemas `generate_model_files_with_messagepack` emits and whether
+/// MessagePack absence-vs-`null` presence wrappers apply.
+pub(crate) enum ModelScope<'a> {
+    /// Emit all schemas in the spec, applying MessagePack presence rules to
+    /// schemas reached by `messagepack`.
+    All {
+        messagepack: Option<&'a crate::generators::messagepack::Plan<'a>>,
+    },
+    /// Emit only the models selected by the MessagePack schema plan (no `IrSpec` clone).
+    Selected(&'a crate::generators::messagepack::Plan<'a>),
+}
+
 /// Generate every model file from the IR.
 pub fn generate_model_files(
     ir: &IrSpec,
@@ -47,9 +59,29 @@ pub fn generate_model_files(
     config: &RustGeneratorConfig,
     request_inputs: &RequestInputPlan,
 ) -> Result<Vec<FileInfo>, GeneratorError> {
+    generate_model_files_with_messagepack(
+        ir,
+        header,
+        config,
+        request_inputs,
+        ModelScope::All { messagepack: None },
+    )
+}
+
+pub(crate) fn generate_model_files_with_messagepack(
+    ir: &IrSpec,
+    header: &str,
+    config: &RustGeneratorConfig,
+    request_inputs: &RequestInputPlan,
+    scope: ModelScope<'_>,
+) -> Result<Vec<FileInfo>, GeneratorError> {
     let mut files = Vec::new();
     let mut mod_entries = Vec::new();
 
+    let (messagepack, selected_only) = match scope {
+        ModelScope::All { messagepack } => (messagepack, false),
+        ModelScope::Selected(plan) => (Some(plan), true),
+    };
     let utoipa_enabled = config.utoipa.as_ref().is_some_and(|u| u.enabled);
     let wire_plans = TaggedWirePlans::build(ir, config.tagged_union_strategy.into());
 
@@ -62,6 +94,10 @@ pub fn generate_model_files(
         let inlined_candidates: HashSet<&str> = ir
             .schemas
             .values()
+            .filter(|s| {
+                !selected_only
+                    || messagepack.is_some_and(|plan| plan.uses_schema(&s.name, utoipa_enabled))
+            })
             .filter_map(|s| match &s.kind {
                 IrSchemaKind::TaggedUnion(tu)
                     if matches!(
@@ -89,6 +125,10 @@ pub fn generate_model_files(
         let referenced_by_name: HashSet<&str> = ir
             .schemas
             .values()
+            .filter(|s| {
+                !selected_only
+                    || messagepack.is_some_and(|plan| plan.uses_schema(&s.name, utoipa_enabled))
+            })
             .flat_map(|s| collect_named_type_refs(s, &wire_plans))
             .collect();
 
@@ -99,11 +139,24 @@ pub fn generate_model_files(
     };
 
     for (_name, schema) in &ir.schemas {
-        if inlined_schemas.contains(schema.name.as_str()) {
+        if selected_only
+            && !messagepack
+                .is_some_and(|plan| plan.uses_schema(schema.name.as_str(), utoipa_enabled))
+        {
             continue;
         }
+        let in_messagepack =
+            messagepack.is_some_and(|plan| plan.shapes().contains_key(schema.name.as_str()));
+        if !in_messagepack && inlined_schemas.contains(schema.name.as_str()) {
+            continue;
+        }
+        let presence = if in_messagepack {
+            NullablePresence::Preserve
+        } else {
+            NullablePresence::Collapse
+        };
         let Some(file_spec) =
-            emit_model_file(schema, config, ir, &wire_plans).map_err(|source| {
+            emit_model_file(schema, config, ir, &wire_plans, presence).map_err(|source| {
                 GeneratorError::emission(ArtifactKind::Model, &schema.name, source)
             })?
         else {
@@ -189,6 +242,7 @@ fn emit_model_file(
     config: &RustGeneratorConfig,
     ir: &IrSpec,
     wire_plans: &TaggedWirePlans<'_>,
+    presence: NullablePresence,
 ) -> Result<Option<FileSpec>, SigilStitchError> {
     let extra = config.extra_derives.as_ref();
     let utoipa_enabled = config.utoipa.as_ref().is_some_and(|u| u.enabled);
@@ -201,7 +255,7 @@ fn emit_model_file(
                 per_type_cfg.or_else(|| extra.and_then(|e| e.structs.as_ref())),
                 utoipa_enabled,
             );
-            return emit_object(schema, obj, derives.as_ref(), ir, wire_plans).map(Some);
+            return emit_object(schema, obj, derives.as_ref(), ir, wire_plans, presence).map(Some);
         }
         IrSchemaKind::Enum(en) => {
             let derives = merge_utoipa(
@@ -210,13 +264,7 @@ fn emit_model_file(
             );
             emit_enum(schema, en, derives.as_ref())
         }
-        IrSchemaKind::Alias(expr) => {
-            let derives = merge_utoipa(
-                per_type_cfg.or_else(|| extra.and_then(|e| e.structs.as_ref())),
-                utoipa_enabled,
-            );
-            emit_alias(schema, expr, derives.as_ref())
-        }
+        IrSchemaKind::Alias(expr) => emit_alias(schema, expr, config),
         IrSchemaKind::Union(u) => {
             return super::union::emit_union(
                 schema,
@@ -234,7 +282,8 @@ fn emit_model_file(
                 utoipa_enabled,
             );
             if let Some(record) = shared_nullable_record(i, ir) {
-                return emit_object(schema, &record, derives.as_ref(), ir, wire_plans).map(Some);
+                return emit_object(schema, &record, derives.as_ref(), ir, wire_plans, presence)
+                    .map(Some);
             }
             return emit_intersection(schema, i, derives.as_ref()).map(Some);
         }
@@ -252,7 +301,15 @@ fn emit_model_file(
                 )
                 .map(Some);
             }
-            return emit_tagged_union(schema, tu, derives, ir, wire_plans, utoipa_enabled);
+            return emit_tagged_union(
+                schema,
+                tu,
+                derives,
+                ir,
+                wire_plans,
+                utoipa_enabled,
+                presence,
+            );
         }
     })
 }
@@ -325,9 +382,22 @@ fn serde_rename(wire: &str) -> Result<CodeBlock, SigilStitchError> {
     Ok(sigil_quote!(RustLang { #[serde(rename = $S(wire))] })?.__sigil_trim_trailing_newline())
 }
 
+/// Whether optional nullable fields preserve absence vs explicit `null` as `Option<Option<T>>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NullablePresence {
+    Collapse,
+    Preserve,
+}
+
 enum RecordContext<'a> {
-    Struct { utoipa: bool },
-    Internal(&'a str),
+    Struct {
+        utoipa: bool,
+        presence: NullablePresence,
+    },
+    Internal {
+        tag: &'a str,
+        presence: NullablePresence,
+    },
     Adjacent,
 }
 
@@ -343,7 +413,7 @@ fn object_fields<'ir>(
     let mut needs_raw = false;
     let (visibility, map_type): (Visibility, fn(&str, &str) -> TypeName) = match context {
         RecordContext::Struct { .. } => (Visibility::Public, TypeName::qualified),
-        RecordContext::Internal(_) | RecordContext::Adjacent => {
+        RecordContext::Internal { .. } | RecordContext::Adjacent => {
             (Visibility::Inherited, TypeName::importable)
         }
     };
@@ -351,14 +421,31 @@ fn object_fields<'ir>(
         // Allocate even the internal tag so colliding names match the standalone
         // struct. An adjacent discriminator belongs to the envelope, not its payload.
         let name = names.allocate(wire);
-        if matches!(context, RecordContext::Internal(tag) if wire == tag) {
+        if matches!(context, RecordContext::Internal { tag, .. } if wire == tag) {
             continue;
         }
         let mut ty = rust_model_type(&prop.type_expr);
+        let preserve = matches!(
+            context,
+            RecordContext::Struct {
+                presence: NullablePresence::Preserve,
+                ..
+            } | RecordContext::Internal {
+                presence: NullablePresence::Preserve,
+                ..
+            }
+        );
+        let double_option = preserve && !prop.required && prop.nullable;
+        let present_nullable_alias = preserve
+            && !prop.required
+            && !prop.nullable
+            && references_nullable_alias(&prop.type_expr, ir);
         let wrap_option = !prop.required || prop.nullable;
         let raw = wrap_option && wire_plans.uses_raw_value(&prop.type_expr, ir);
         needs_raw |= raw;
-        if wrap_option {
+        if double_option {
+            ty = TypeName::optional(TypeName::optional(ty));
+        } else if wrap_option {
             ty = TypeName::optional(ty);
         }
         let mut field = FieldSpec::builder(&name, ty).visibility(visibility);
@@ -377,8 +464,10 @@ fn object_fields<'ir>(
         if wrap_option || references_nullable_alias(&prop.type_expr, ir) {
             // With extra derives a nullable alias is a transparent newtype, so
             // let Serde infer its type rather than requiring Option explicitly.
-            let serde = sigil_quote!(RustLang {
-                $if(raw && prop.required) {
+            let serde = sigil_quote!(Rust {
+                $if(double_option || present_nullable_alias) {
+                    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::messagepack_runtime::deserialize_present")]
+                } $else_if(raw && prop.required) {
                     #[serde(deserialize_with = "__nexus_deserialize_present_raw")]
                 } $else_if(raw) {
                     #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "__nexus_deserialize_present_raw")]
@@ -391,7 +480,7 @@ fn object_fields<'ir>(
                 }
             })?;
             field = field.annotation(serde.__sigil_trim_trailing_newline());
-            if prop.required && matches!(context, RecordContext::Struct { utoipa: true }) {
+            if prop.required && matches!(context, RecordContext::Struct { utoipa: true, .. }) {
                 field = field.annotate(AnnotationSpec::new("schema").arg("required = true"));
             }
         }
@@ -438,13 +527,19 @@ fn emit_object(
     extra: Option<&ExtraDeriveConfig>,
     ir: &IrSpec,
     wire_plans: &TaggedWirePlans<'_>,
+    presence: NullablePresence,
 ) -> Result<FileSpec, SigilStitchError> {
     let utoipa = extra.is_some_and(|cfg| {
         cfg.derives
             .iter()
             .any(|path| path.trim_start_matches("::") == "utoipa::ToSchema")
     });
-    let (fields, needs_raw) = object_fields(obj, RecordContext::Struct { utoipa }, ir, wire_plans)?;
+    let (fields, needs_raw) = object_fields(
+        obj,
+        RecordContext::Struct { utoipa, presence },
+        ir,
+        wire_plans,
+    )?;
     let mut declaration = model_declaration(schema, TypeKind::Struct, extra);
     for field in fields {
         declaration = declaration.add_field(field);
@@ -481,7 +576,7 @@ fn emit_enum(
     let mut variants: Vec<(String, String)> = Vec::new();
     for v in &en.values {
         let s = v.value.as_str()?;
-        variants.push((s.to_pascal_case(), s.to_string()));
+        variants.push((string_enum_variant(s), s.to_string()));
     }
 
     let body = sigil_quote!(RustLang {
@@ -525,12 +620,7 @@ fn emit_integer_enum(
         .iter()
         .map(|v| {
             let n = v.value.as_i64()?;
-            let variant_name = if n < 0 {
-                format!("Neg{}", n.unsigned_abs())
-            } else {
-                format!("N{n}")
-            };
-            Some((variant_name, n))
+            Some((integer_enum_variant(n), n))
         })
         .collect::<Option<Vec<_>>>()?;
 
@@ -562,47 +652,61 @@ fn emit_integer_enum(
 // Alias -> pub type
 // ---------------------------------------------------------------------------
 
+fn alias_derives(schema: &IrSchema, config: &RustGeneratorConfig) -> Option<ExtraDeriveConfig> {
+    let extra = config.extra_derives.as_ref();
+    let utoipa_enabled = config.utoipa.as_ref().is_some_and(|u| u.enabled);
+    let per_type_cfg = extra
+        .and_then(|e| e.per_type.as_ref())
+        .and_then(|m| m.get(&schema.name));
+    merge_utoipa(
+        per_type_cfg.or_else(|| extra.and_then(|e| e.structs.as_ref())),
+        utoipa_enabled,
+    )
+}
+
+fn has_alias_derives(schema: &IrSchema, config: &RustGeneratorConfig) -> bool {
+    if config.utoipa.as_ref().is_some_and(|u| u.enabled) {
+        return true;
+    }
+    let extra = config.extra_derives.as_ref();
+    let base = extra
+        .and_then(|e| e.per_type.as_ref())
+        .and_then(|m| m.get(&schema.name))
+        .or_else(|| extra.and_then(|e| e.structs.as_ref()));
+    base.is_some_and(|cfg| !cfg.derives.is_empty())
+}
+
 fn emit_alias(
     schema: &IrSchema,
     expr: &IrTypeExpr,
-    extra: Option<&ExtraDeriveConfig>,
+    config: &RustGeneratorConfig,
 ) -> Option<FileSpec> {
-    if let IrTypeExpr::Named(n) = expr
-        && n.to_pascal_case() == schema.name.to_pascal_case()
-    {
-        return None;
-    }
-    // Skip trivial primitive aliases that shadow Rust builtins (e.g. schema "string" → pub type String = String)
-    if schema.name.to_pascal_case() == rust_type_str_model(expr) {
+    let representation = alias_representation(schema, expr, config);
+    if representation == AliasRepresentation::Suppressed {
         return None;
     }
 
     let name = schema.name.to_pascal_case();
     let stem = schema.name.to_snake_case();
-    let rhs = rust_type_str_model(expr);
-
     let mut fsb = FileSpec::builder(&format!("{stem}.rs"));
+    let rhs_type = rust_model_type(expr);
 
-    let has_extra = extra.is_some_and(|cfg| !cfg.derives.is_empty());
-
-    if has_extra {
+    if representation == AliasRepresentation::Newtype {
+        let derives = alias_derives(schema, config);
         fsb = fsb.add_import(ImportSpec::named("serde", "Deserialize"));
         fsb = fsb.add_import(ImportSpec::named("serde", "Serialize"));
-
-        let rhs_type = TypeName::raw(&rhs);
-        let block = sigil_quote!(RustLang {
+        let block = sigil_quote!(Rust {
             $if(schema.description.is_some()) {
                 $L(doc_comment_block(schema.description.as_deref().unwrap()).trim_end())
             }
-            $attr(derive_attr("Debug, Clone, Serialize, Deserialize", extra))
+            $attr(derive_attr("Debug, Clone, Serialize, Deserialize", derives.as_ref()))
             #[serde(transparent)]
             pub struct $N(name.as_str())(pub $T(rhs_type));
         })
         .ok()?;
         fsb = fsb.add_code(block);
     } else {
-        let rhs_type = TypeName::raw(&rhs);
-        let block = sigil_quote!(RustLang {
+        let block = sigil_quote!(Rust {
             $if(schema.description.is_some()) {
                 $L(doc_comment_block(schema.description.as_deref().unwrap()).trim_end())
             }
@@ -632,6 +736,98 @@ fn emit_type_alias_file(schema: &IrSchema, rhs_str: &str) -> Option<FileSpec> {
     fsb = fsb.add_code(block);
 
     fsb.build().ok()
+}
+
+// ---------------------------------------------------------------------------
+// Model representations shared with MessagePack wire emitters
+// ---------------------------------------------------------------------------
+
+/// How `emit_alias` represents a schema alias in Rust.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AliasRepresentation {
+    /// Trivial or self-shadowing alias omitted from `models`.
+    Suppressed,
+    /// `pub type Name = Inner;`
+    TypeAlias,
+    /// `#[serde(transparent)] pub struct Name(pub Inner);`
+    Newtype,
+}
+
+pub(crate) fn alias_representation(
+    schema: &IrSchema,
+    expr: &IrTypeExpr,
+    config: &RustGeneratorConfig,
+) -> AliasRepresentation {
+    if let IrTypeExpr::Named(n) = expr
+        && n.to_pascal_case() == schema.name.to_pascal_case()
+    {
+        return AliasRepresentation::Suppressed;
+    }
+    if schema.name.to_pascal_case() == rust_type_str_model(expr) {
+        return AliasRepresentation::Suppressed;
+    }
+    if has_alias_derives(schema, config) {
+        AliasRepresentation::Newtype
+    } else {
+        AliasRepresentation::TypeAlias
+    }
+}
+
+/// The Rust variant for a string enum value.
+pub(crate) fn string_enum_variant(value: &str) -> String {
+    value.to_pascal_case()
+}
+
+/// The Rust variant for an integer enum value.
+pub(crate) fn integer_enum_variant(value: i64) -> String {
+    if value < 0 {
+        format!("Neg{}", value.unsigned_abs())
+    } else {
+        format!("N{value}")
+    }
+}
+
+/// The Rust variants of a natively emitted tagged union, in IR order.
+pub(crate) fn tagged_union_variants(tu: &IrTaggedUnion) -> Vec<String> {
+    let mut used = HashSet::new();
+    tu.variants
+        .iter()
+        .enumerate()
+        .map(|(index, variant)| {
+            super::tagged_wire::tagged_variant_identifier(
+                &variant.discriminator_value,
+                index,
+                &mut used,
+            )
+        })
+        .collect()
+}
+
+/// Tagged unions emitted through the tagged wire adapter rather than as plain
+/// serde-tagged enums, computed once per crate.
+pub(crate) fn non_native_tagged_unions<'a>(
+    ir: &'a IrSpec,
+    config: &RustGeneratorConfig,
+) -> HashSet<&'a str> {
+    let wire_plans = TaggedWirePlans::build(ir, config.tagged_union_strategy.into());
+    ir.schemas
+        .keys()
+        .filter(|name| wire_plans.get(name).is_some())
+        .map(String::as_str)
+        .collect()
+}
+
+/// Allocated Rust field names for a tagged union case's inlined properties,
+/// matching `object_fields` by reserving the internal tag name first.
+pub(crate) fn tagged_case_field_names(obj: &IrObject, tag_field: &str) -> Vec<String> {
+    let mut names = FieldNames::for_record(obj.additional_properties.is_some());
+    obj.properties
+        .keys()
+        .filter_map(|wire| {
+            let name = names.allocate(wire);
+            (wire != tag_field).then_some(name)
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -672,6 +868,7 @@ fn emit_tagged_union(
     ir: &IrSpec,
     wire_plans: &TaggedWirePlans<'_>,
     utoipa_enabled: bool,
+    presence: NullablePresence,
 ) -> Result<Option<FileSpec>, SigilStitchError> {
     if tu.variants.is_empty() {
         return Ok(None);
@@ -690,13 +887,12 @@ fn emit_tagged_union(
         declaration = declaration.annotation(attr.__sigil_trim_trailing_newline());
     }
     let mut needs_raw = false;
-    let mut used = HashSet::new();
-    for (index, variant) in tu.variants.iter().enumerate() {
-        let variant_name = super::tagged_wire::tagged_variant_identifier(
-            &variant.discriminator_value,
-            index,
-            &mut used,
-        );
+    for (index, (variant, variant_name)) in tu
+        .variants
+        .iter()
+        .zip(tagged_union_variants(tu))
+        .enumerate()
+    {
         let mut case = EnumVariantSpec::builder(&variant_name);
         if variant_name != variant.discriminator_value {
             case = case.annotation(serde_rename(&variant.discriminator_value)?);
@@ -713,7 +909,7 @@ fn emit_tagged_union(
             {
                 RecordContext::Adjacent
             } else {
-                RecordContext::Internal(tag)
+                RecordContext::Internal { tag, presence }
             };
             let (fields, raw) = object_fields(obj, context, ir, wire_plans)?;
             needs_raw |= raw;
@@ -917,18 +1113,31 @@ pub fn rust_type_str_qualified(expr: &IrTypeExpr, ir: &IrSpec) -> String {
 
 /// Map an IR type for use within model files (sibling references use `super::`).
 pub(super) fn rust_model_type(expr: &IrTypeExpr) -> TypeName {
+    rust_type_name_in(expr, "super")
+}
+
+/// Map an IR type for use outside `crate::models` (references use `crate::models::`).
+pub(crate) fn rust_qualified_type(expr: &IrTypeExpr) -> TypeName {
+    rust_type_name_in(expr, "crate::models")
+}
+
+fn rust_type_name_in(expr: &IrTypeExpr, model_module: &str) -> TypeName {
     use crate::generators::type_application;
 
     match expr.representation() {
-        IrTypeExpr::Named(name) => TypeName::qualified("super", &name.to_pascal_case()),
-        IrTypeExpr::Array(inner) => {
-            type_application(TypeName::primitive("Vec"), vec![rust_model_type(inner)])
-        }
+        IrTypeExpr::Named(name) => TypeName::qualified(model_module, &name.to_pascal_case()),
+        IrTypeExpr::Array(inner) => type_application(
+            TypeName::primitive("Vec"),
+            vec![rust_type_name_in(inner, model_module)],
+        ),
         IrTypeExpr::Map(inner) => type_application(
             TypeName::qualified("std::collections", "HashMap"),
-            vec![TypeName::primitive("String"), rust_model_type(inner)],
+            vec![
+                TypeName::primitive("String"),
+                rust_type_name_in(inner, model_module),
+            ],
         ),
-        IrTypeExpr::Nullable(inner) => TypeName::optional(rust_model_type(inner)),
+        IrTypeExpr::Nullable(inner) => TypeName::optional(rust_type_name_in(inner, model_module)),
         IrTypeExpr::Primitive(IrPrimitive::Binary) => {
             type_application(TypeName::primitive("Vec"), vec![TypeName::primitive("u8")])
         }
@@ -1067,7 +1276,16 @@ components:
         let IrSchemaKind::Object(obj) = &ir.schemas["Item"].kind else {
             panic!("expected an object")
         };
-        let (fields, _) = object_fields(obj, RecordContext::Internal("self"), &ir, &plans).unwrap();
+        let (fields, _) = object_fields(
+            obj,
+            RecordContext::Internal {
+                tag: "self",
+                presence: NullablePresence::Collapse,
+            },
+            &ir,
+            &plans,
+        )
+        .unwrap();
         let mut case = EnumVariantSpec::builder("Item");
         for field in fields {
             case = case.record_payload_field(field);

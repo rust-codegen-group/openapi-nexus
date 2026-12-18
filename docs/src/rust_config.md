@@ -2,7 +2,7 @@
 
 All three Rust backends (`rust-reqwest`, `rust-ureq`, `rust-aioduct`) share the same configuration options.
 
-The `rust-aioduct` backend has an additional `[aioduct]` section for controlling aioduct-specific features.
+The `rust-aioduct` backend has an additional `[aioduct]` section for controlling aioduct-specific features. Top-level `[http]`, `[websocket]`, and `[messagepack]` settings are documented in [Transports and Wire Formats](transports_and_formats.md).
 
 ## Generated Error Handling
 
@@ -89,7 +89,12 @@ In structs and inline tagged enum variants, a required nullable property uses
 decodes to `value: None` and serializes back with the key intact. Decoding `{}`
 reports a missing `value` field. This also applies through nullable type
 aliases. With `utoipa` enabled the generated schema lists these keys as required.
-Optional properties can still be omitted. In an adjacently tagged enum, the outer
+Optional properties can still be omitted. On schemas reached by MessagePack
+(configured through top-level `[http]`, `[websocket]`, or `[messagepack]`; see
+[Transports and Wire Formats](transports_and_formats.md)),
+optional nullable properties use `Option<Option<T>>` (and optional nullable
+aliases preserve presence) so an omitted key (`None`) stays distinct from an
+explicit `null`/`nil` (`Some(None)`). In an adjacently tagged enum, the outer
 tag and a payload property of the same name are independent.
 
 When compatible `allOf` object members share a key that one member declares
@@ -357,3 +362,6 @@ Pass-through feature flags appended to the aioduct dependency. Use this for feat
 ```toml
 features = ["tracing", "http3", "blocking"]
 ```
+
+When top-level `[websocket]` channels are configured, `rust-aioduct` uses `runtime = "tokio"` (the default) to drive upgraded WebSocket connections.
+

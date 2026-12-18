@@ -63,6 +63,18 @@ pub struct RustBackendConfig {
     pub client_type_args: Option<String>,
 }
 
+/// How HTTP operations handle MessagePack request representations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HttpFormatMode {
+    /// Standard JSON-first request selection; no MessagePack sibling methods.
+    JsonOnly,
+    /// Keep the JSON default method and emit a `<method>_msgpack` sibling when
+    /// an operation also declares MessagePack.
+    JsonAndMessagePack,
+    /// Use the MessagePack request representation directly on the primary method.
+    MessagePackOnly,
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -76,6 +88,32 @@ pub fn generate_api_files(
     request_inputs: &RequestInputPlan,
     body_emitter: &dyn Fn(&OpPlan<'_>) -> CodeBlock,
 ) -> Result<Vec<FileInfo>, crate::generators::GeneratorError> {
+    generate_api_files_fallible(
+        ir,
+        header,
+        config,
+        response_extra_derives,
+        request_inputs,
+        HttpFormatMode::JsonOnly,
+        &|_| false,
+        &|plan, _| Ok(body_emitter(plan)),
+    )
+}
+
+pub(crate) type MethodBodyEmitter<'a> =
+    dyn Fn(&OpPlan<'_>, Option<&BodyBinding>) -> Result<CodeBlock, SigilStitchError> + 'a;
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generate_api_files_fallible(
+    ir: &IrSpec,
+    header: &str,
+    config: &RustBackendConfig,
+    response_extra_derives: Option<&ExtraDeriveConfig>,
+    request_inputs: &RequestInputPlan,
+    format_mode: HttpFormatMode,
+    has_response_format_choice: &dyn Fn(&IrOperation) -> bool,
+    body_emitter: &MethodBodyEmitter<'_>,
+) -> Result<Vec<FileInfo>, crate::generators::GeneratorError> {
     let by_tag = group_by_tag(&ir.operations);
     let mut files = Vec::with_capacity(by_tag.len());
     let mut mod_entries = Vec::new();
@@ -84,6 +122,7 @@ pub fn generate_api_files(
         let stem = tag.to_snake_case();
         let filename = format!("{stem}.rs");
         mod_entries.push(stem);
+        let tag_has_response_format = ops.iter().any(|op| has_response_format_choice(op));
         let body = emit_api_file(
             tag,
             ops,
@@ -91,6 +130,8 @@ pub fn generate_api_files(
             config,
             response_extra_derives,
             request_inputs,
+            format_mode,
+            tag_has_response_format,
             body_emitter,
         )
         .map_err(|error| {
@@ -137,6 +178,7 @@ fn group_by_tag(operations: &[IrOperation]) -> BTreeMap<String, Vec<&IrOperation
 // File assembly
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 fn emit_api_file(
     tag: &str,
     ops: &[&IrOperation],
@@ -144,7 +186,9 @@ fn emit_api_file(
     config: &RustBackendConfig,
     response_extra_derives: Option<&ExtraDeriveConfig>,
     request_inputs: &RequestInputPlan,
-    body_emitter: &dyn Fn(&OpPlan<'_>) -> CodeBlock,
+    format_mode: HttpFormatMode,
+    has_response_format: bool,
+    body_emitter: &MethodBodyEmitter<'_>,
 ) -> Result<String, SigilStitchError> {
     let struct_name = format!("{}Api", tag.to_pascal_case());
     let plans: Vec<OpPlan> = ops
@@ -192,15 +236,15 @@ fn emit_api_file(
     let generics = struct_gen.as_str();
     let client_type_suffix = client_field_args.as_str();
     let client_field = format!("client: &'a Client{client_type_suffix},");
-    body.add_code(
-        sigil_quote!(RustLang {
-            $L(doc_struct)
-            pub struct $N(struct_name.as_str())$L(generics) {
-                $L(client_field)
+    body.add_code(sigil_quote!(Rust {
+        $L(doc_struct)
+        pub struct $N(struct_name.as_str())$L(generics) {
+            $L(client_field)
+            $if(has_response_format) {
+                response_format: Option<crate::messagepack::ResponseFormat>,
             }
-        })
-        .expect("struct sigil_quote builds"),
-    );
+        }
+    })?);
     body.add_line();
 
     // Impl block (kept open for method injection)
@@ -210,28 +254,70 @@ fn emit_api_file(
 
     // Constructor via sigil_quote
     let doc_ctor = format!("/// Create a new `{struct_name}` bound to the given client.");
-    body.add_code(
-        sigil_quote!(RustLang {
-            $L(doc_ctor)
-            pub fn $L("new(client: &'a Client@{client_type_suffix}) -> Self") {
-                Self {
-                    client,
+    body.add_code(sigil_quote!(Rust {
+        $L(doc_ctor)
+        pub fn $L("new(client: &'a Client@{client_type_suffix}) -> Self") {
+            Self {
+                client,
+                $if(has_response_format) {
+                    response_format: None,
                 }
             }
-        })
-        .expect("constructor sigil_quote builds"),
-    );
+        }
+    })?);
+    if has_response_format {
+        body.add_line();
+        let with_response_format = FunSpec::builder("with_response_format")
+            .doc(
+                "Request a preferred response format when an endpoint offers both JSON and MessagePack.",
+            )
+            .visibility(Visibility::Public)
+            .add_param(ParameterSpec::of("mut self", TypeName::primitive("")))
+            .add_param(ParameterSpec::of(
+                "format",
+                TypeName::qualified("crate::messagepack", "ResponseFormat"),
+            ))
+            .returns(vec![TypeName::primitive("Self")])
+            .body(sigil_quote!(Rust {
+                self.response_format = Some(format);
+                self
+            })?)
+            .build()?;
+        body.add_code(with_response_format.emit(&Rust::new(), DeclarationContext::Member)?);
+    }
 
     // Methods
+    let mut used_method_names: HashSet<String> =
+        plans.iter().map(|plan| plan.method_name.clone()).collect();
     for plan in &plans {
         body.add_line();
+        let primary_override = if format_mode == HttpFormatMode::MessagePackOnly {
+            messagepack_request_body_only(plan, ir)
+        } else {
+            None
+        };
         body.add_code(emit_operation(
             plan,
+            primary_override.as_ref(),
             config,
             ir,
             request_inputs,
             body_emitter,
         )?);
+        if format_mode == HttpFormatMode::JsonAndMessagePack
+            && let Some(alternative) =
+                messagepack_request_alternative(plan, ir, &mut used_method_names)
+        {
+            body.add_line();
+            body.add_code(emit_operation(
+                plan,
+                Some(&alternative),
+                config,
+                ir,
+                request_inputs,
+                body_emitter,
+            )?);
+        }
     }
 
     body.end_control_flow(); // close impl
@@ -289,6 +375,14 @@ pub struct OpPlan<'a> {
     pub error_responses: Vec<ErrorResponse>,
     pub success_headers: Vec<ResponseHeaderPlan>,
     pub error_headers: Vec<ResponseHeaderPlan>,
+}
+
+/// Overrides for emitting a sibling method (e.g. `<method>_msgpack`) without
+/// cloning the full `OpPlan`.
+struct OpSibling {
+    method_name: String,
+    doc_note: String,
+    body: BodyBinding,
 }
 
 pub struct ParamBinding<'a> {
@@ -495,6 +589,75 @@ pub fn plan_error_response(r: &IrResponse, ir: &IrSpec) -> ErrorResponse {
     }
 }
 
+/// Replace the primary request body with its MessagePack representation when
+/// `[http].formats` selects MessagePack without JSON.
+fn messagepack_request_body_only(plan: &OpPlan<'_>, ir: &IrSpec) -> Option<OpSibling> {
+    use crate::generators::messagepack::is_messagepack_media_type;
+
+    let default = plan.body.as_ref()?;
+    if is_messagepack_media_type(&default.media_type) {
+        return None;
+    }
+    let request = plan.op.request_body.as_ref()?;
+    let (media_type, ty) = request
+        .content
+        .iter()
+        .find(|(media_type, _)| is_messagepack_media_type(media_type))?;
+    let body = BodyBinding {
+        var_name: default.var_name.clone(),
+        rust_type: rust_type_str_qualified(ty, ir),
+        media_type: media_type.clone(),
+        required: request.required,
+        encoding: BodyEncoding::Other(media_type.clone()),
+        multipart_supported: true,
+        multipart_parts: Vec::new(),
+    };
+    Some(OpSibling {
+        method_name: plan.method_name.clone(),
+        doc_note: String::new(),
+        body,
+    })
+}
+
+/// A sibling of `plan` that sends the operation's MessagePack request
+/// representation, when the default request body uses another one.
+fn messagepack_request_alternative(
+    plan: &OpPlan<'_>,
+    ir: &IrSpec,
+    used_method_names: &mut HashSet<String>,
+) -> Option<OpSibling> {
+    use crate::generators::messagepack::is_messagepack_media_type;
+
+    let default = plan.body.as_ref()?;
+    if is_messagepack_media_type(&default.media_type) {
+        return None;
+    }
+    let request = plan.op.request_body.as_ref()?;
+    let (media_type, ty) = request
+        .content
+        .iter()
+        .find(|(media_type, _)| is_messagepack_media_type(media_type))?;
+    let method_name = unique_name(&format!("{}_msgpack", plan.method_name), used_method_names);
+    let doc_note = format!(
+        "Sends the request body as `{media_type}`; `{}` sends `{}`.",
+        plan.method_name, default.media_type
+    );
+    let body = BodyBinding {
+        var_name: default.var_name.clone(),
+        rust_type: rust_type_str_qualified(ty, ir),
+        media_type: media_type.clone(),
+        required: request.required,
+        encoding: BodyEncoding::Other(media_type.clone()),
+        multipart_supported: true,
+        multipart_parts: Vec::new(),
+    };
+    Some(OpSibling {
+        method_name,
+        doc_note,
+        body,
+    })
+}
+
 fn rust_type_name_qualified(expr: &IrTypeExpr, ir: &IrSpec) -> TypeName {
     rust_type_name(expr, ir, true)
 }
@@ -565,20 +728,22 @@ pub fn unique_name(desired: &str, used: &mut HashSet<String>) -> String {
 
 fn emit_operation(
     plan: &OpPlan<'_>,
+    sibling: Option<&OpSibling>,
     config: &RustBackendConfig,
     ir: &IrSpec,
     request_inputs: &RequestInputPlan,
-    body_emitter: &dyn Fn(&OpPlan<'_>) -> CodeBlock,
+    body_emitter: &MethodBodyEmitter<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
     use crate::generators::type_application;
 
     let OpPlan {
         op,
-        method_name,
         response_type,
         error_type,
         ..
     } = plan;
+    let method_name = sibling.map_or(plan.method_name.as_str(), |alt| alt.method_name.as_str());
+    let active_body = sibling.map(|alt| &alt.body).or(plan.body.as_ref());
 
     let mut b = CodeBlock::builder();
 
@@ -607,6 +772,15 @@ fn emit_operation(
             }
         }
     }
+    if let Some(alt) = sibling
+        && !alt.doc_note.is_empty()
+    {
+        // sigil_quote! has no `$doc` directive for Rust `///` lines outside FunSpec;
+        // delegate rendering to sigil-stitch's `Rust::render_doc_comment`.
+        let doc = Rust::new().render_doc_comment(&["", alt.doc_note.as_str()]);
+        b.add_code(CodeBlock::of(&doc, ())?);
+        b.add_line();
+    }
 
     let mut params = Vec::new();
     for binding in plan
@@ -620,7 +794,7 @@ fn emit_operation(
             operation_parameter_type(binding, ir),
         ));
     }
-    if let Some(body) = &plan.body {
+    if let Some(body) = active_body {
         let ty = TypeName::reference(operation_body_type(op, body, ir, request_inputs));
         let ty = if body.required {
             ty
@@ -636,14 +810,14 @@ fn emit_operation(
             TypeName::primitive(error_type),
         ],
     );
-    let method_body = body_emitter(plan);
+    let method_body = body_emitter(plan, sibling.map(|alt| &alt.body))?;
 
     // Rust FunSpec lays out a tupled parameter list and cannot force one parameter
     // per line with a trailing comma. Quote the method with explicit delimiter
     // tokens so sigil_quote leaves the existing parameter line layout intact.
     b.add_code(
-        sigil_quote!(RustLang {
-            pub $if(config.is_async) { async fn } $else { fn } $N(method_name.as_str())$L("(")
+        sigil_quote!(Rust {
+            pub $if(config.is_async) { async fn } $else { fn } $N(method_name)$L("(")
             $>
             &self,
             $for(param in params) { $N(param.name()): $T(param.param_type().clone()), }
@@ -1385,22 +1559,39 @@ fn path_parameter_value(binding: &ParamBinding<'_>) -> CodeBlock {
     .expect("request path parameter value builds")
 }
 
+/// Whether the generated `result` binding in an API method needs `mut`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::generators::rust) enum ResultBinding {
+    Mutable,
+    Immutable,
+}
+
 /// Emit `let mut result = FooResponse { status_code, field1: None, ... };`
 pub fn emit_result_init(
     b: &mut CodeBlockBuilder,
     response_type: &str,
     typed_responses: &[TypedResponse],
 ) {
+    emit_result_init_with_binding(b, response_type, typed_responses, ResultBinding::Mutable);
+}
+
+pub(in crate::generators::rust) fn emit_result_init_with_binding(
+    b: &mut CodeBlockBuilder,
+    response_type: &str,
+    typed_responses: &[TypedResponse],
+    binding: ResultBinding,
+) {
     let mut field_names = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     for tr in typed_responses {
-        if seen.insert(tr.field_name.clone()) {
+        if seen.insert(tr.field_name.as_str()) {
             field_names.push(tr.field_name.as_str());
         }
     }
+    let mutable = binding == ResultBinding::Mutable;
     b.add_code(
-        sigil_quote!(RustLang {
-            let mut result = $N(response_type)$L(" { status_code, headers: response_headers.clone()")$for(field_name in &field_names) { $L(", ")$N(*field_name)$L(": None") }$L(" }");
+        sigil_quote!(Rust {
+            let $if(mutable) { mut result } $else { result } = $N(response_type)$L(" { status_code, headers: response_headers.clone()")$for(field_name in &field_names) { $L(", ")$N(*field_name)$L(": None") }$L(" }");
         })
         .expect("response result initializer builds"),
     );
@@ -1448,25 +1639,60 @@ impl ResponseBodyBytes {
         self,
         responses: &[TypedResponse],
     ) -> CodeBlock {
+        self.success_match_with(responses, BodylessPolicy::KeepExisting, &|_, default| {
+            Ok(default)
+        })
+        .expect("success response status dispatch builds")
+    }
+
+    /// Like [`Self::success_match`], with `decode(status, default)` choosing
+    /// each status's `Result`-valued decoding expression.
+    pub(in crate::generators::rust) fn success_match_with(
+        self,
+        responses: &[TypedResponse],
+        bodyless: BodylessPolicy,
+        decode: &dyn Fn(&str, CodeBlock) -> Result<CodeBlock, SigilStitchError>,
+    ) -> Result<CodeBlock, SigilStitchError> {
+        if bodyless == BodylessPolicy::HeadMethod {
+            return sigil_quote!(Rust {
+                let _ = &body_bytes;
+            });
+        }
         let mut seen = HashSet::new();
-        let responses = responses
+        let responses: Vec<&TypedResponse> = responses
             .iter()
-            .filter(|tr| seen.insert((tr.status.as_str(), tr.field_name.as_str())));
-        // An interpolated block followed by `?` gains a space, and quoted empty
-        // braces expand to two lines. Keep only those static tokens inline.
-        sigil_quote!(RustLang {
-            match status_code {
-                $for(tr in responses) {
-                    $let(pattern = success_status_pattern(&tr.status));
-                    $let(value = self.decode(Some(&tr.decoding)));
-                    $C(pattern) => {
-                        result.$N(tr.field_name.as_str()) = Some($C(value)$L("?"));
-                    }
+            .filter(|tr| seen.insert((tr.status.as_str(), tr.field_name.as_str())))
+            .collect();
+        let has_2xx = responses
+            .iter()
+            .any(|tr| tr.status.eq_ignore_ascii_case("2XX"));
+        let skip_bodyless_2xx = bodyless == BodylessPolicy::SkipBodylessStatuses && has_2xx;
+        let skip_204 = skip_bodyless_2xx && !responses.iter().any(|tr| tr.status == "204");
+        let skip_205 = skip_bodyless_2xx && !responses.iter().any(|tr| tr.status == "205");
+        let mut arms = Vec::with_capacity(responses.len() + 1);
+        match (skip_204, skip_205) {
+            (true, true) => arms.push(sigil_quote!(Rust { 204 | 205 => $L("{}") })?),
+            (true, false) => arms.push(sigil_quote!(Rust { 204 => $L("{}") })?),
+            (false, true) => arms.push(sigil_quote!(Rust { 205 => $L("{}") })?),
+            (false, false) => {}
+        }
+        for tr in responses {
+            let pattern = success_status_pattern(&tr.status);
+            let value = decode(&tr.status, self.decode(Some(&tr.decoding)))?;
+            // An interpolated block followed by `?` gains a space.
+            arms.push(sigil_quote!(Rust {
+                $C(pattern) => {
+                    result.$N(tr.field_name.as_str()) = Some($C(value)$L("?"));
                 }
+            })?);
+        }
+        // Quoted empty braces expand to two lines; keep only that static token inline.
+        sigil_quote!(Rust {
+            match status_code {
+                $C_each(arms)
                 _ => $L("{}")
             }
         })
-        .expect("success response status dispatch builds")
     }
 
     pub(in crate::generators::rust) fn error_match(
@@ -1474,49 +1700,118 @@ impl ResponseBodyBytes {
         error_type: &str,
         responses: &[ErrorResponse],
     ) -> CodeBlock {
+        self.error_match_with(
+            error_type,
+            responses,
+            BodylessPolicy::KeepExisting,
+            &|_, default| Ok(default),
+        )
+        .expect("error response status dispatch builds")
+    }
+
+    /// Like [`Self::error_match`], with `decode(status, default)` choosing
+    /// each declared status's `Result`-valued body expression.
+    pub(in crate::generators::rust) fn error_match_with(
+        self,
+        error_type: &str,
+        responses: &[ErrorResponse],
+        bodyless: BodylessPolicy,
+        decode: &dyn Fn(&str, CodeBlock) -> Result<CodeBlock, SigilStitchError>,
+    ) -> Result<CodeBlock, SigilStitchError> {
         let mut seen = HashSet::new();
         let mut exact = Vec::new();
         let mut ranges = Vec::new();
         let mut default = None;
+        let mut has_304 = false;
+        let mut has_3xx_with_body = false;
         for er in responses {
             let status = er.status.as_str();
             if status.eq_ignore_ascii_case("default") {
                 default.get_or_insert(er);
             } else if seen.insert((status, er.variant_name.as_str())) {
                 if let Ok(code) = status.parse::<u16>() {
+                    if code == 304 {
+                        has_304 = true;
+                    }
                     exact.push((exact_status_pattern(code), er));
-                } else if let Some(prefix) = status.strip_suffix("XX") {
+                } else if let [first, rest @ ..] = status.as_bytes()
+                    && first.is_ascii_digit()
+                    && rest.eq_ignore_ascii_case(b"XX")
+                {
+                    let prefix = &status[..1];
+                    if prefix == "3" && er.decoding.is_some() {
+                        has_3xx_with_body = true;
+                    }
                     ranges.push((range_status_pattern(prefix), er));
                 }
             }
         }
-        let fallback = || {
+        let is_head = bodyless == BodylessPolicy::HeadMethod;
+        let default_has_body = default.is_some_and(|er| er.decoding.is_some());
+        let skip_304 = bodyless == BodylessPolicy::SkipBodylessStatuses
+            && !has_304
+            && (has_3xx_with_body || default_has_body);
+        let decode_error_body = |er: &ErrorResponse| -> Result<CodeBlock, SigilStitchError> {
+            let default_value = self.decode(er.decoding.as_ref());
+            if er.decoding.is_some() {
+                decode(&er.status, default_value)
+            } else {
+                Ok(default_value)
+            }
+        };
+        let mut arms = Vec::new();
+        if skip_304 {
+            let raw_bytes = sigil_quote!(Rust { Ok::<Vec<u8>, Error>(body_bytes.to_vec()) })?;
+            arms.push(error_match_arm(
+                exact_status_pattern(304),
+                error_type,
+                "Unexpected",
+                raw_bytes,
+            ));
+        }
+        for (pattern, er) in exact.into_iter().chain(ranges) {
+            if is_head && er.decoding.is_some() {
+                continue;
+            }
+            let value = decode_error_body(er)?;
+            arms.push(error_match_arm(
+                pattern,
+                error_type,
+                &er.variant_name,
+                value,
+            ));
+        }
+        let fallback_arm = {
             let (variant, value) = match default {
-                Some(er) => (er.variant_name.as_str(), self.decode(er.decoding.as_ref())),
-                None => (
+                Some(er) if !is_head || er.decoding.is_none() => {
+                    (er.variant_name.as_str(), decode_error_body(er)?)
+                }
+                _ => (
                     "Unexpected",
-                    sigil_quote!(RustLang { Ok::<Vec<u8>, Error>(body_bytes.to_vec()) })
-                        .expect("unexpected response bytes build"),
+                    sigil_quote!(Rust { Ok::<Vec<u8>, Error>(body_bytes.to_vec()) })?,
                 ),
             };
             error_match_arm(wildcard_status_pattern(), error_type, variant, value)
         };
         // Quoting `if !(` as a single fragment joins `if` and `!` like a macro call.
-        let non_success = sigil_quote!(RustLang { !(200..300).contains(&status_code) })
-            .expect("non-success status predicate builds");
-        sigil_quote!(RustLang {
+        let non_success = sigil_quote!(Rust { !(200..300).contains(&status_code) })?;
+        sigil_quote!(Rust {
             if $C(non_success) {
                 match status_code {
-                    $for((pattern, er) in exact.into_iter().chain(ranges)) {
-                        $let(value = self.decode(er.decoding.as_ref()));
-                        $C(error_match_arm(pattern, error_type, &er.variant_name, value))
-                    }
-                    $C(fallback())
+                    $C_each(arms)
+                    $C(fallback_arm)
                 }
             }
         })
-        .expect("error response status dispatch builds")
     }
+}
+
+/// Whether `2XX`/`default` response decoding skips RFC 9110 bodyless responses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::generators::rust) enum BodylessPolicy {
+    KeepExisting,
+    SkipBodylessStatuses,
+    HeadMethod,
 }
 
 fn error_match_arm(
@@ -1796,6 +2091,200 @@ if let Some(value) = &body.r#try {
             width = 100,
             block,
             "use crate::runtime::error::ApiError;\n\nApiError<std::collections::HashMap<String, crate::models::VeryLongErrorPayloadModelNameThatFillsTheRenderWidth>>\n",
+        );
+    }
+
+    #[test]
+    fn result_init_renders_mutable_and_immutable_bindings() {
+        let responses = vec![TypedResponse {
+            status: "200".to_string(),
+            field_name: "data".to_string(),
+            rust_type: "String".to_string(),
+            decoding: ResponseDecoding::Json,
+        }];
+        let mut mutable_b = CodeBlock::builder();
+        emit_result_init_with_binding(
+            &mut mutable_b,
+            "ItemResponse",
+            &responses,
+            ResultBinding::Mutable,
+        );
+        assert_rendered!(
+            Rust::new(),
+            width = 120,
+            mutable_b.build().unwrap(),
+            "let mut result = ItemResponse { status_code, headers: response_headers.clone(), data: None };\n",
+        );
+
+        let mut immutable_b = CodeBlock::builder();
+        emit_result_init_with_binding(
+            &mut immutable_b,
+            "ItemResponse",
+            &responses,
+            ResultBinding::Immutable,
+        );
+        assert_rendered!(
+            Rust::new(),
+            width = 120,
+            immutable_b.build().unwrap(),
+            "let result = ItemResponse { status_code, headers: response_headers.clone(), data: None };\n",
+        );
+    }
+
+    #[test]
+    fn bodyless_policy_skip_bodyless_handles_head_and_wildcard_ranges() {
+        let success_responses = vec![
+            TypedResponse {
+                status: "204".to_string(),
+                field_name: "no_content".to_string(),
+                rust_type: "String".to_string(),
+                decoding: ResponseDecoding::Json,
+            },
+            TypedResponse {
+                status: "2XX".to_string(),
+                field_name: "ok".to_string(),
+                rust_type: "String".to_string(),
+                decoding: ResponseDecoding::Json,
+            },
+        ];
+        let success = ResponseBodyBytes::Borrowed
+            .success_match_with(
+                &success_responses,
+                BodylessPolicy::SkipBodylessStatuses,
+                &|_, _| Ok(sigil_quote!(Rust { decode() }).unwrap()),
+            )
+            .expect("success match builds");
+        assert_rendered!(
+            Rust::new(),
+            width = 120,
+            success,
+            r#"match status_code {
+    205 => {}
+    204 => {
+        result.no_content = Some(decode()?);
+    }
+    200..=299 => {
+        result.ok = Some(decode()?);
+    }
+    _ => {}
+}
+"#,
+        );
+
+        let head_success = ResponseBodyBytes::Borrowed
+            .success_match_with(&success_responses, BodylessPolicy::HeadMethod, &|_, _| {
+                Ok(sigil_quote!(Rust { decode() }).unwrap())
+            })
+            .expect("head success builds");
+        assert_rendered!(
+            Rust::new(),
+            width = 120,
+            head_success,
+            "let _ = &body_bytes;\n",
+        );
+
+        let bytes_ty = TypeName::array(TypeName::primitive("u8"));
+        let error_responses = vec![
+            ErrorResponse {
+                status: "3XX".to_string(),
+                variant_name: "Redirect".to_string(),
+                rust_type: TypeName::primitive("String"),
+                decoding: Some(ResponseDecoding::Json),
+            },
+            ErrorResponse {
+                status: "4xx".to_string(),
+                variant_name: "ClientError".to_string(),
+                rust_type: bytes_ty.clone(),
+                decoding: None,
+            },
+            ErrorResponse {
+                status: "404".to_string(),
+                variant_name: "NotFound".to_string(),
+                rust_type: bytes_ty.clone(),
+                decoding: None,
+            },
+            // Non-ASCII 3-byte status and non-digit range status must be ignored without panicking.
+            ErrorResponse {
+                status: "éX".to_string(),
+                variant_name: "IgnoredUtf8".to_string(),
+                rust_type: bytes_ty.clone(),
+                decoding: None,
+            },
+            ErrorResponse {
+                status: "aXX".to_string(),
+                variant_name: "IgnoredAlpha".to_string(),
+                rust_type: bytes_ty,
+                decoding: None,
+            },
+        ];
+        let err_get = ResponseBodyBytes::Borrowed
+            .error_match_with(
+                "CheckError",
+                &error_responses,
+                BodylessPolicy::SkipBodylessStatuses,
+                &|_, _| Ok(sigil_quote!(Rust { decode() }).unwrap()),
+            )
+            .expect("error match builds");
+        assert_rendered!(
+            Rust::new(),
+            width = 140,
+            err_get,
+            r#"if !(200..300).contains(&status_code) {
+    match status_code {
+        304 => {
+            let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
+            return Err(CheckError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+        }
+        404 => {
+            let body = Ok::<(), Error>(());
+            return Err(CheckError::NotFound(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+        }
+        300..=399 => {
+            let body = decode();
+            return Err(CheckError::Redirect(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+        }
+        400..=499 => {
+            let body = Ok::<(), Error>(());
+            return Err(CheckError::ClientError(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+        }
+        _ => {
+            let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
+            return Err(CheckError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+        }
+    }
+}
+"#,
+        );
+
+        let err_head = ResponseBodyBytes::Borrowed
+            .error_match_with(
+                "CheckError",
+                &error_responses,
+                BodylessPolicy::HeadMethod,
+                &|_, _| Ok(sigil_quote!(Rust { decode() }).unwrap()),
+            )
+            .expect("head error match builds");
+        assert_rendered!(
+            Rust::new(),
+            width = 140,
+            err_head,
+            r#"if !(200..300).contains(&status_code) {
+    match status_code {
+        404 => {
+            let body = Ok::<(), Error>(());
+            return Err(CheckError::NotFound(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+        }
+        400..=499 => {
+            let body = Ok::<(), Error>(());
+            return Err(CheckError::ClientError(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+        }
+        _ => {
+            let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
+            return Err(CheckError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+        }
+    }
+}
+"#,
         );
     }
 }

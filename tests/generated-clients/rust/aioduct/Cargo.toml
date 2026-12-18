@@ -50,7 +50,17 @@ rust-tagged-first-match = { path = "generated/tagged-first-match" }
 rust-tagged-strict = { path = "generated/tagged-strict" }
 rust-tagged-raw = { path = "generated/tagged-raw" }
 single-field-tags-contract = { path = "generated/fixed-single-field-tags" }
+message-pack-exports-fixture = { path = "generated/messagepack-exports" }
+message-pack-exports-reject-unknown = { path = "generated/messagepack-exports-reject-unknown" }
+http-message-pack-fixture = { path = "generated/http-messagepack" }
+http-websocket-fixture = { path = "generated/http-websocket" }
+utoipa-messagepack-fixture = { path = "generated/utoipa-messagepack" }
 utoipa = "6"
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+rmp-serde = "1.3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 aioduct = { version = "0.2", features = ["tokio", "rustls", "rustls-ring", "json"] }

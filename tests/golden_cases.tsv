@@ -114,6 +114,10 @@ python-httpx,python-requests	native	untagged-union-raw	test_untagged_union_polic
 rust-aioduct,rust-reqwest,rust-ureq	native	utoipa-mixed	test_utoipa_mixed_golden	valid/utoipa/utoipa-mixed.yaml	[utoipa]\nenabled = true\ndependency = '{ version = "6" }'
 rust-aioduct,rust-reqwest,rust-ureq	native	utoipa-untagged-union	test_utoipa_untagged_union_golden	valid/utoipa/utoipa-untagged-union.yaml	[utoipa]\nenabled = true\ndependency = '{ version = "6" }'
 rust-aioduct,rust-reqwest,rust-ureq	native	utoipa-with-extra-derives	test_utoipa_with_extra_derives_golden	valid/utoipa/utoipa-with-extra-derives.yaml	[utoipa]\nenabled = true\ndependency = '{ version = "6" }'\n[extra_derives.structs]\nderives = ["PartialEq", "Eq"]\n[extra_derives.enums]\nderives = ["PartialEq", "Eq", "Hash"]
+rust-aioduct	native	messagepack-exports	-	valid/messagepack-exports.yaml	@file:tests/generated-clients/rust/messagepack-exports.toml
+rust-aioduct	native	http-messagepack	-	valid/http-messagepack.yaml	@file:tests/generated-clients/rust/http-messagepack.toml
+rust-aioduct	native	http-websocket	-	valid/http-messagepack.yaml	@file:tests/generated-clients/rust/http-websocket.toml
+rust-aioduct	native	utoipa-messagepack	-	valid/utoipa-messagepack.json	@file:tests/generated-clients/rust/utoipa-messagepack.toml
 rust-aioduct,rust-reqwest,rust-ureq	native	union-selection	test_union_selection_golden	valid/union-selection.yaml	-
 rust-aioduct	native	inferred-internal-tagged-wire	test_inferred_internal_tagged_wire_golden	valid/optional-discriminator-union.yaml	-
 rust-aioduct,rust-reqwest,rust-ureq	native	union-first-match	test_untagged_union_policies_golden	valid/rust-union-policies.yaml	@rust-union-policies\ncrate_name = 'rust-union-first-match'\nuntagged_union_strategy = 'firstMatch'

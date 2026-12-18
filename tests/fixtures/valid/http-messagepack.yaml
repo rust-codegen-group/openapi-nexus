@@ -1,0 +1,140 @@
+openapi: 3.1.0
+info:
+  title: HTTP MessagePack Fixture
+  version: 1.0.0
+paths:
+  /records:
+    post:
+      operationId: create_record
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Record'
+          application/msgpack:
+            schema:
+              $ref: '#/components/schemas/Record'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Record'
+            application/msgpack:
+              schema:
+                $ref: '#/components/schemas/Record'
+        '400':
+          description: Rejected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+            application/msgpack:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /records/{id}:
+    get:
+      operationId: get_record
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Found
+          content:
+            application/msgpack:
+              schema:
+                $ref: '#/components/schemas/Record'
+        '404':
+          description: Missing
+          content:
+            application/msgpack:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    head:
+      operationId: head_record
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Found
+          content:
+            application/msgpack:
+              schema:
+                $ref: '#/components/schemas/Record'
+        '404':
+          description: Missing
+  /blobs:
+    put:
+      operationId: put_blobs
+      requestBody:
+        required: true
+        content:
+          application/msgpack:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/Blob'
+      responses:
+        '204':
+          description: Stored
+  /status:
+    get:
+      operationId: get_status
+      responses:
+        '200':
+          description: Current status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+components:
+  schemas:
+    Record:
+      type: object
+      required: [id, payload, kind]
+      properties:
+        id:
+          type: integer
+          format: int64
+        payload:
+          type: string
+          format: binary
+        label:
+          type: [string, 'null']
+        kind:
+          $ref: '#/components/schemas/Kind'
+    Kind:
+      type: string
+      enum: [first, second]
+    Problem:
+      type: object
+      required: [code, detail]
+      properties:
+        code:
+          type: integer
+          format: int32
+        detail:
+          type: string
+    Blob:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: string
+          format: binary
+    Status:
+      type: object
+      required: [ready]
+      properties:
+        ready:
+          type: boolean

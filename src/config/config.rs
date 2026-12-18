@@ -7,6 +7,7 @@ use super::config_file::ConfigFile;
 use super::errors::ConfigError;
 use super::global_config::GlobalConfig;
 use super::loader::ConfigLoader;
+use super::transport::TransportConfig;
 use crate::codegen::GeneratorType;
 
 /// Unified configuration structure that works for both file and CLI configs
@@ -16,6 +17,8 @@ pub struct Config {
     pub input: String,
     /// Global settings
     pub global: GlobalConfig,
+    /// Shared transport and wire-format settings (`[http]`, `[websocket]`, `[messagepack]`)
+    pub transport: TransportConfig,
     /// Generator-specific configurations stored as TOML tables
     pub generators: HashMap<GeneratorType, toml::value::Table>,
 }
@@ -49,6 +52,7 @@ impl Config {
         let mut config = Config {
             input: String::new(),
             global: GlobalConfig::default(),
+            transport: TransportConfig::default(),
             generators: HashMap::new(),
         };
 
@@ -76,6 +80,7 @@ impl Config {
 
     fn merge_file(&mut self, config_file: &ConfigFile) {
         self.merge_global(&config_file.global);
+        self.transport = config_file.transport.clone();
         self.merge_generator_configs(&config_file.generators);
     }
 

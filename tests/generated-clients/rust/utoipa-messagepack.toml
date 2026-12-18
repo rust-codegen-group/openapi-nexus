@@ -1,0 +1,37 @@
+[http]
+formats = ["json", "messagepack"]
+
+[messagepack]
+exports = ["ServerCount", "ServerRecord", "ServerEvent"]
+
+[websocket]
+enabled = true
+
+[websocket.channels.events]
+path = "/ws/events"
+sends = "ServerEvent"
+receives = "ServerEvent"
+formats = ["messagepack"]
+subprotocols = { messagepack = "nexus.events.msgpack.v1" }
+
+[websocket.channels.sink]
+path = "/ws/sink"
+sends = "ServerRecord"
+formats = ["messagepack"]
+subprotocols = { messagepack = "nexus.sink.msgpack.v1" }
+
+[rust-aioduct]
+crate_name = "utoipa-messagepack-fixture"
+
+[rust-aioduct.utoipa]
+enabled = true
+dependency = '"6"'
+
+[rust-aioduct.extra_derives.structs]
+derives = ["PartialEq"]
+
+[rust-aioduct.extra_derives.enums]
+derives = ["PartialEq"]
+
+[rust-aioduct.extra_derives.unions]
+derives = ["PartialEq"]

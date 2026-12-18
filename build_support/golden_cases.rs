@@ -114,6 +114,9 @@ fn parse_catalog(text: &str) -> Result<Catalog<'_>, String> {
             }
             if config.starts_with('@')
                 && !(backend.starts_with("rust-") && config.starts_with("@rust-union-policies\n"))
+                && !config
+                    .strip_prefix("@file:")
+                    .is_some_and(|path| safe_relative(path) && path.ends_with(".toml"))
             {
                 return Err(error("invalid golden configuration profile"));
             }
@@ -165,7 +168,7 @@ fn test_function(
     cases: &[GoldenCase<'_>],
 ) -> Result<FunSpec, SigilStitchError> {
     let body = sigil_quote!(RustLang {
-        support::golden_cases::run($S(backend), GoldenGenerator::new, &[
+        support::golden_cases::run::<GoldenGenerator>($S(backend), &[
             $for(case in cases; separator = ", ", trailing = true) {
                 ($S(case.name), $S(case.fixture), $if(case.use_vp) { true } $else { false }, $S(&case.config))
             }

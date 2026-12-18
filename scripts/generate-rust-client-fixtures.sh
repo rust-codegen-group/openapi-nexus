@@ -36,7 +36,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   profile="${fields[3]:-}"
   [[ "$name" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || fail "invalid output basename: $name"
   [[ "$fixture" =~ ^[a-z0-9_-]+\.(yaml|yml|json)$ && -f "$fixtures/$fixture" ]] || fail "invalid or missing fixture: $fixture"
-  case "$profile" in standard|policies) ;; *) fail "invalid config profile: $profile" ;; esac
+  case "$profile" in standard|policies|messagepack-exports|messagepack-exports-reject-unknown|http-messagepack|http-websocket|utoipa-messagepack) ;; *) fail "invalid config profile: $profile" ;; esac
   keys=' '
   for option in "${fields[@]:4}"; do
     key="${option%%=*}"
@@ -76,6 +76,11 @@ for row in "${rows[@]}"; do
   case "${fields[3]}" in
     standard) config="$root/tests/generated-clients/config.toml" ;;
     policies) config="$rust/union-policies.toml" ;;
+    messagepack-exports) config="$rust/messagepack-exports.toml" ;;
+    messagepack-exports-reject-unknown) config="$rust/messagepack-exports-reject-unknown.toml" ;;
+    http-messagepack) config="$rust/http-messagepack.toml" ;;
+    http-websocket) config="$rust/http-websocket.toml" ;;
+    utoipa-messagepack) config="$rust/utoipa-messagepack.toml" ;;
   esac
   dest="$stage/${fields[1]}"
   options=(--config "$config" --input "$fixtures/${fields[2]}" --output "$dest" --generators "$generator")

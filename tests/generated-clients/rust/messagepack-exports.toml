@@ -1,0 +1,5 @@
+[http]
+enabled = false
+
+[messagepack]
+exports = ["Count", "Packet", "Envelope", "Scalars", "Extensible", "Choice"]

@@ -1,0 +1,2 @@
+[http]
+formats = ["json", "messagepack"]

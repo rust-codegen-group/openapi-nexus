@@ -1,0 +1,37 @@
+[http]
+formats = ["json", "messagepack"]
+
+[messagepack]
+exports = ["Record"]
+
+[websocket]
+enabled = true
+
+[websocket.channels.records]
+path = "/ws/records"
+sends = "Record"
+receives = "Record"
+formats = ["messagepack"]
+subprotocols = { messagepack = "nexus.records.msgpack.v1" }
+
+[websocket.channels.events]
+path = "/ws/events"
+receives = "Problem"
+formats = ["messagepack"]
+subprotocols = { messagepack = "nexus.v1" }
+
+[websocket.channels.notifications]
+path = "/ws/notifications"
+sends = "Status"
+receives = "Status"
+subprotocols = { json = "nexus.status.json.v1" }
+
+[websocket.channels.hybrid]
+path = "/ws/hybrid"
+sends = "Record"
+receives = "Record"
+formats = ["messagepack", "json"]
+subprotocols = { messagepack = "nexus.hybrid.msgpack.v1", json = "nexus.hybrid.json.v1" }
+
+[rust-aioduct]
+crate_name = "http-websocket-fixture"
