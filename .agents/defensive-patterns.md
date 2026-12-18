@@ -11,9 +11,12 @@ and still change the client a user receives.
 - When adding an enum variant, inspect existing wildcard arms. Would a new
   backend, schema kind or policy silently take another variant's behavior?
 - When adding an error path, check the crate's library and binary together.
-  Look for competing error definitions, renamed `Result` aliases and lost
-  `source` chains. Apply the [error rules](../contributing/rust-coding-standards.md#error-handling)
-  even to private helpers.
+  Route handwritten Rust failures through value-typed SNAFU payloads instead of
+  competing error enums, `Result` aliases, `Other` catch-alls or synthetic
+  `SigilStitchError::Render` wrappers; separate pure selection outcomes from
+  errors. Check [error-architecture.md](error-architecture.md) for the taxonomy
+  map, boundary extractions and review checklist (generated client error
+  templates remain covered under `HTTP dispatch and errors` below).
 
 ## Lowering, references and composition
 
