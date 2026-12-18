@@ -65,52 +65,117 @@ minimum separately when changing language features or dependencies.
 
 ## Error handling
 
-- **One error type per crate.** A crate that defines errors has exactly one
-  SNAFU error enum. Add variants for distinct failures, not separate public
-  or private error types for modules, operations or entry points. A package's
-  binary must reuse its library's error type.
-- Name it after the owning Cargo package in UpperCamelCase plus `Error`.
-  For `openapi-nexus`, the target name is `OpenApiNexusError`.
-- **Use the standard `Result<T, E>` directly.** Spell out the error type in
-  every signature. Never define or re-export a `Result` alias, even a private
-  or renamed one such as `LoadResult<T>` or `StitchResult<T>`.
-- Represent normal outcomes as domain values. Use `Option<T>` for expected
-  absence when the caller needs no explanation, and `Result<T, E>` for a
-  failure the caller must distinguish or handle. Invalid input, rendering
-  failures and ordinary I/O errors must not panic or silently produce empty
-  output. Reserve panics for tests and violated programmer invariants.
-- Keep dependency failures in `source`. Use SNAFU context to identify the
-  input, operation or artifact instead of flattening the error to a string.
+- **Choose the return type by caller contract.** Return `Option<T>` for
+  expected absence when the caller needs no explanation, `T` directly when an
+  operation is infallible by construction, and `Result<T, OpenApiNexusError>`
+  for fallible operations in the `openapi-nexus` library and CLI binary.
+  Generated target-language client code under `src/generators/*/runtime/` and
+  emitted client error types follow each target language's own idioms;
+  compile-time `build.rs` scripts and synthetic `fixture-generators/*` packages
+  keep their own narrow boundaries.
+- **Spell `Result<T, E>` directly.** Never define or re-export a `Result`
+  alias, even a private or renamed one such as `LoadResult<T>` or
+  `StitchResult<T>`.
+- **Keep `OpenApiNexusError` value-typed (`Clone + Debug + PartialEq + Eq`).**
+  Every public error type in `openapi-nexus` (`OpenApiNexusError` and its
+  payload sub-enums) derives `Debug`, `Clone`, `PartialEq`, `Eq`, and
+  `snafu::Snafu`, carries `#[non_exhaustive]`, and scopes SNAFU selectors to
+  `#[snafu(visibility(pub(crate)))]` so selectors do not leak into the public
+  API. Represent failures with owned structured payloads rather than string-only
+  messages, opaque catch-alls (`Other`), erased `Box<dyn std::error::Error>`
+  wrappers, or `Arc` wrappers added solely to imitate `Clone`; callers avoiding
+  clones borrow `&OpenApiNexusError`. Use `PartialEq` to keep the taxonomy
+  honest: if two semantically distinct failures compare equal, refine the
+  structured taxonomy.
+- **Extract foreign errors at crate boundaries.** Convert dependency errors
+  (`std::io::Error`, `serde_json::Error`, `serde_norway::Error`,
+  `toml::de::Error`, `sigil_stitch::error::SigilStitchError`, `semver::Error`,
+  `serde_plain::Error`) into crate-owned value-typed payloads where they enter
+  `openapi-nexus` so third-party error types stay out of public error
+  signatures and downstream callers never rely on `downcast_ref`. Attach input,
+  artifact, or path context lazily on failure without cloning on the success
+  path.
+- **Keep public subsystem sub-enums rare, self-contained, and payload-only.**
+  Introduce `pub enum <Subsystem>Error` only when a subsystem (1) owns a
+  self-contained pipeline or specification domain, (2) requires 5 or more
+  distinct structured variants (1–4 variant failures live directly on
+  `OpenApiNexusError`), and (3) stays strictly payload-only—reachable through
+  an `OpenApiNexusError` variant and accessor, never as a standalone `pub fn`
+  return type—while following the same value-typed contract.
+- **Use the same error hierarchy internally, and separate control-flow
+  outcomes.** Internal fallible functions return
+  `Result<T, OpenApiNexusError>` (or `Result<T, <PublicSubEnum>>` within a
+  subsystem). Name pure domain or control-flow outcomes (such as union wire
+  selection or tag-conflict checks) `*Outcome`, `*Disposition`, or
+  `*Rejection`—never `*Error` and never `impl std::error::Error`—embedding
+  `OpenApiNexusError` when carrying a crate failure. Only when a foreign trait
+  signature requires `std::error::Error` (such as a Serde `TryFrom` adapter),
+  keep a minimal file-private adapter and convert it to a structured
+  `OpenApiNexusError` before leaving that file.
+- **Use `snafu` consistently across handwritten non-test Rust.** Derive
+  `snafu::Snafu` instead of hand-writing `Display` and `std::error::Error` or
+  returning `Result<_, String>` from `FromStr` and helper parsers.
+- **Never panic on user input or I/O.** Invalid specifications, rendering
+  failures, configuration errors, and ordinary I/O errors return `Result`
+  rather than panicking or silently falling back to defaults. Reserve panics
+  for tests and violated programmer invariants.
 
-For example, a read failure owns its path, but a successful read need not
-allocate a second copy. `with_context` builds that context only on error:
+For example, a read failure extracts structured I/O metadata and owns its path
+only on the error path, keeping `OpenApiNexusError` `Clone + PartialEq + Eq`
+without copying `path` when reading succeeds:
 
 ```rust
 use std::io;
 use std::path::{Path, PathBuf};
 
-use snafu::{ResultExt, Snafu};
+use snafu::Snafu;
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct IoError {
+    pub kind: io::ErrorKind,
+    pub os_code: Option<i32>,
+    pub message: String,
+}
+
+impl IoError {
+    pub(crate) fn from_io(source: io::Error) -> Self {
+        Self {
+            kind: source.kind(),
+            os_code: source.raw_os_error(),
+            message: source.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Snafu)]
+#[snafu(visibility(pub(crate)))]
 #[non_exhaustive]
 pub enum OpenApiNexusError {
-    #[snafu(display("failed to read {}: {source}", path.display()))]
-    ReadSpec { path: PathBuf, source: io::Error },
+    #[snafu(display("failed to read {}: {}", path.display(), io.message))]
+    ReadSpec { path: PathBuf, io: IoError },
 }
 
 pub fn read_spec(path: &Path) -> Result<String, OpenApiNexusError> {
-    std::fs::read_to_string(path).with_context(|_| ReadSpecSnafu {
+    std::fs::read_to_string(path).map_err(|source| OpenApiNexusError::ReadSpec {
         path: path.to_owned(),
+        io: IoError::from_io(source),
     })
 }
 ```
 
-This is the target design, not an additional wrapper to introduce alongside
-the [existing errors](../src/error.rs). The [current library](../src/lib.rs)
-exposes several errors. Treat these and existing result aliases as migration
-work, not precedent. When consolidating them, check both library and binary
-targets, including private definitions and re-exports. Review public signature
-changes explicitly and migrate unrelated packages separately.
+*Transitional note:* This is the target design, not an additional wrapper to
+introduce alongside the [existing errors](../src/error.rs). While the
+[current library](../src/lib.rs) converges onto the single value-typed
+`OpenApiNexusError` model, legacy module error enums (`PipelineError`,
+`GenerationFailure`, `ConfigError`, `ParseError`, `LowerError`,
+`GeneratorError`, `WriteError`, and versioned `oas{30,31,32}` errors),
+embedded foreign error fields, `LowerError::Other`, and `StitchResult` still
+exist. New error types, variants, and call sites must follow the value-typed
+rules above without adding competing error enums, new foreign error fields,
+`Other` catch-alls, `SigilStitchError::Render` abuse, or `Result` aliases.
+Review public signature consolidations explicitly and migrate unrelated
+packages separately.
 
 ## Deterministic output and configuration
 

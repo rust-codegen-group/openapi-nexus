@@ -9,7 +9,10 @@ client a user receives, not just the Rust that produced it.
 - For Rust, follow the [coding standards](contributing/rust-coding-standards.md)
   for borrowing, enum matches and module layout. Never use `#[path]`, even in
   tests. Follow the [error rules](contributing/rust-coding-standards.md#error-handling):
-  one SNAFU error type per crate, no `Result` aliases.
+  one value-typed SNAFU error hierarchy per crate, no `Result` aliases.
+- Before adding, changing or reviewing error types, foreign-error boundary
+  conversions or failure-recovery control flow, read
+  [error-architecture.md](.agents/error-architecture.md).
 - For generator changes, follow the [emission rules](contributing/code-generation.md)
   and check the [built-in registrations](src/generators/orchestrator.rs).
   Account for every registered backend affected by a shared change.
