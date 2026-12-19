@@ -3,12 +3,183 @@
 //
 // Rust Model Fields — 1.0.0
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone)]
 pub struct Extended {
-    #[serde(flatten)]
     pub base_alias: super::BaseAlias,
-    #[serde(flatten)]
     pub extended_all_of2: super::ExtendedAllOf2,
+}
+
+impl serde::Serialize for Extended {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
+    S::Error> {
+        let mut __len: usize = 0usize;
+        if (self.base_alias).0.note.is_some() {
+            __len += 1;
+        }
+        if (self.base_alias).0.value.is_some() {
+            __len += 1;
+        }
+        if self.extended_all_of2.r#try.is_some() {
+            __len += 1;
+        }
+        let mut __state = serde::Serializer::serialize_struct(serializer, "Extended", __len)?;
+        if let std::option::Option::Some(__v) = &(self.base_alias).0.note {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "note", __v)?;
+        }
+        if let std::option::Option::Some(__v) = &(self.base_alias).0.value {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "value", __v)?;
+        }
+        if let std::option::Option::Some(__v) = &self.extended_all_of2.r#try {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "try", __v)?;
+        }
+        serde::ser::SerializeStruct::end(__state)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Extended {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
+    D::Error> {
+        struct __Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for __Visitor {
+            type Value = Extended;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("struct Extended")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
+                let __f0: Option<String> =
+                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
+                let __f1: Option<String> =
+                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
+                let __f2: Option<i64> =
+                serde::de::SeqAccess::next_element::<Option<i64>>(&mut __seq)?.flatten();
+                std::result::Result::Ok(Extended {
+                    base_alias: super::BaseAlias(super::Base {
+                        note: __f0,
+                        value: __f1,
+                    }),
+                    extended_all_of2: super::ExtendedAllOf2 {
+                        r#try: __f2,
+                    },
+                })
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+            self, mut __map: A,) -> std::result::Result<Self::Value, A::Error> {
+                enum __Field {
+                    F0,
+                    F1,
+                    F2,
+                    Ignore,
+                }
+
+                impl<'de> serde::Deserialize<'de> for __Field {
+                    #[inline]
+                    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                        struct __FieldVisitor;
+
+                        impl<'de> serde::de::Visitor<'de> for __FieldVisitor {
+                            type Value = __Field;
+
+                            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                                f.write_str("field identifier")
+                            }
+
+                            #[inline]
+                            fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                                match v {
+                                    "note" => std::result::Result::Ok(__Field::F0),
+                                    "value" => std::result::Result::Ok(__Field::F1),
+                                    "try" => std::result::Result::Ok(__Field::F2),
+                                    _ => std::result::Result::Ok(__Field::Ignore),
+                                }
+                            }
+
+
+                            #[inline]
+                            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {
+                                match std::str::from_utf8(v) {
+                                    std::result::Result::Ok(s) => self.visit_str(s),
+                                    std::result::Result::Err(_) => std::result::Result::Ok(__Field::Ignore),
+                                }
+                            }
+                        }
+
+                        serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
+                    }
+                }
+                let mut __f0: Option<Option<String>> = std::option::Option::None;
+                let mut __f1: Option<Option<String>> = std::option::Option::None;
+                let mut __f2: Option<Option<i64>> = std::option::Option::None;
+                while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
+                    match __field {
+                        __Field::F0 => {
+                            if __f0.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("note"));
+                            }
+                            __f0 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F1 => {
+                            if __f1.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("value"));
+                            }
+                            __f1 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F2 => {
+                            if __f2.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("try"));
+                            }
+                            __f2 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::Ignore => {
+                            let _ = serde::de::MapAccess::next_value::<serde::de::IgnoredAny>(&mut __map)?;
+                        }
+                    }
+                }
+                let __f0 = __f0.flatten();
+                let __f1 = __f1.flatten();
+                let __f2 = __f2.flatten();
+                std::result::Result::Ok(Extended {
+                    base_alias: super::BaseAlias(super::Base {
+                        note: __f0,
+                        value: __f1,
+                    }),
+                    extended_all_of2: super::ExtendedAllOf2 {
+                        r#try: __f2,
+                    },
+                })
+            }
+        }
+
+        serde::Deserializer::deserialize_struct(
+        deserializer, "Extended", &["note", "value", "try"], __Visitor,)
+    }
+}
+
+impl utoipa::PartialSchema for Extended {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::AllOf(
+        utoipa::openapi::schema::AllOfBuilder::new()
+            .item(utoipa::openapi::RefOr::Ref(utoipa::openapi::Ref::from_schema_name("BaseAlias"))).item(utoipa::openapi::RefOr::Ref(utoipa::openapi::Ref::from_schema_name("ExtendedAllOf2"))).build()))
+    }
+}
+impl utoipa::ToSchema for Extended {
+    fn name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("Extended")
+    }
+    fn schemas(schemas: &mut std::vec::Vec<(std::string::String, utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>)>) {
+        if !schemas.iter().any(| (n, _)| n.as_str() == "BaseAlias") {
+            schemas.push((
+            std::string::String::from("BaseAlias"), <super::BaseAlias as utoipa::PartialSchema >::schema(),));
+            <super::BaseAlias as utoipa::ToSchema >::schemas(schemas);
+        }
+        if !schemas.iter().any(| (n, _)| n.as_str() == "ExtendedAllOf2") {
+            schemas.push((
+            std::string::String::from("ExtendedAllOf2"), <super::ExtendedAllOf2 as utoipa::PartialSchema >::schema(),));
+            <super::ExtendedAllOf2 as utoipa::ToSchema >::schemas(schemas);
+        }
+    }
 }

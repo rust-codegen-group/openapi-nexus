@@ -3,10 +3,43 @@
 //
 // Rust union policies — 1.0.0
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OpenMap {
-    #[serde(flatten)]
     pub additional_properties: std::collections::HashMap<String, super::OpaqueFirst>,
+}
+
+impl serde::Serialize for OpenMap {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
+    S::Error> {
+        serde::Serialize::serialize(&self.additional_properties, serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OpenMap {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
+    D::Error> {
+        < std::collections::HashMap<String, super::OpaqueFirst> as serde::Deserialize >::deserialize(
+        deserializer,).map(| additional_properties | Self {additional_properties})
+    }
+}
+
+impl utoipa::PartialSchema for OpenMap {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::Object(
+        utoipa::openapi::schema::ObjectBuilder::new()
+            
+            .additional_properties(std::option::Option::Some(utoipa::openapi::RefOr::Ref(utoipa::openapi::Ref::from_schema_name("OpaqueFirst")))).build()))
+    }
+}
+impl utoipa::ToSchema for OpenMap {
+    fn name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("OpenMap")
+    }
+    fn schemas(schemas: &mut std::vec::Vec<(std::string::String, utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>)>) {
+        if !schemas.iter().any(| (n, _)| n.as_str() == "OpaqueFirst") {
+            schemas.push((
+            std::string::String::from("OpaqueFirst"), <super::OpaqueFirst as utoipa::PartialSchema >::schema(),));
+            <super::OpaqueFirst as utoipa::ToSchema >::schemas(schemas);
+        }
+    }
 }

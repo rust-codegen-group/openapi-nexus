@@ -21,9 +21,14 @@ pub fn render_file_header(info: &IrInfo) -> String {
 }
 
 /// Generate `lib.rs` with standard module re-exports.
-pub fn lib_rs_file(header: &str) -> FileInfo {
+pub fn lib_rs_file(header: &str, serde_runtime: bool) -> FileInfo {
+    let serde_mod = if serde_runtime {
+        "mod serde_runtime;\n"
+    } else {
+        ""
+    };
     let content = format!(
-        "{header}#![allow(clippy::all)]\n\npub mod apis;\npub mod models;\npub mod runtime;\n"
+        "{header}#![allow(clippy::all)]\n\npub mod apis;\npub mod models;\npub mod runtime;\n{serde_mod}"
     );
     FileInfo::project("src/lib.rs".to_string(), content)
 }

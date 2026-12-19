@@ -4,23 +4,474 @@
 // Enum Representation API — 1.0.0
 // This API demonstrates all 4 kinds of enum representation types: Externally Tagged, Internally Tagged, Adjacently Tagged, and Untagged
 
-use serde::{Deserialize, Serialize};
-
 /// Adjacently tagged enum
 ///
 /// The tag and content are separate fields:
 /// `{"ty": "VariantA", "data": {"field1": "...", "field2": 123}}`
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "ty", content = "data")]
+#[derive(Debug, Clone)]
 pub enum AdjacentlyTaggedEnum {
-    #[serde(rename = "ADJACENTLY_TAGGED_ENUM_VARIANT_A")]
     AdjacentlyTaggedEnumVariantA {
         field1: String,
         field2: i32,
     },
-    #[serde(rename = "ADJACENTLY_TAGGED_ENUM_VARIANT_B")]
     AdjacentlyTaggedEnumVariantB {
         field3: bool,
         field4: f64,
     },
+}
+
+impl serde::Serialize for AdjacentlyTaggedEnum {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
+    S::Error> {
+        match self {
+            Self::AdjacentlyTaggedEnumVariantA {
+                field1: __f0,
+                field2: __f1,
+            }
+            => {
+                struct __Payload<'a> {
+                    __f0: &'a String,
+                    __f1: &'a i32,
+                }
+
+                impl serde::Serialize for __Payload<'_> {
+                    fn serialize<__S: serde::Serializer>(
+                    &self, __ser: __S,) -> std::result::Result<__S::Ok, __S::Error> {
+                        let __len: usize = 2usize;
+                        let mut __state = serde::Serializer::serialize_struct(__ser, "AdjacentlyTaggedEnumVariantA", __len)?;
+                        serde::ser::SerializeStruct::serialize_field(&mut __state, "field1", self.__f0)?;
+                        serde::ser::SerializeStruct::serialize_field(&mut __state, "field2", self.__f1)?;
+                        serde::ser::SerializeStruct::end(__state)
+                    }
+                }
+
+                let __payload = __Payload {
+                    __f0,
+                    __f1,
+                };
+                let mut __state =
+                serde::Serializer::serialize_struct(serializer, "AdjacentlyTaggedEnum", 2usize)?;
+                serde::ser::SerializeStruct::serialize_field(&mut __state, "ty", "ADJACENTLY_TAGGED_ENUM_VARIANT_A")?;
+                serde::ser::SerializeStruct::serialize_field(
+                &mut __state, "data", &__payload,)?;
+                serde::ser::SerializeStruct::end(__state)
+            }
+            Self::AdjacentlyTaggedEnumVariantB {
+                field3: __f0,
+                field4: __f1,
+            }
+            => {
+                struct __Payload<'a> {
+                    __f0: &'a bool,
+                    __f1: &'a f64,
+                }
+
+                impl serde::Serialize for __Payload<'_> {
+                    fn serialize<__S: serde::Serializer>(
+                    &self, __ser: __S,) -> std::result::Result<__S::Ok, __S::Error> {
+                        let __len: usize = 2usize;
+                        let mut __state = serde::Serializer::serialize_struct(__ser, "AdjacentlyTaggedEnumVariantB", __len)?;
+                        serde::ser::SerializeStruct::serialize_field(&mut __state, "field3", self.__f0)?;
+                        serde::ser::SerializeStruct::serialize_field(&mut __state, "field4", self.__f1)?;
+                        serde::ser::SerializeStruct::end(__state)
+                    }
+                }
+
+                let __payload = __Payload {
+                    __f0,
+                    __f1,
+                };
+                let mut __state =
+                serde::Serializer::serialize_struct(serializer, "AdjacentlyTaggedEnum", 2usize)?;
+                serde::ser::SerializeStruct::serialize_field(&mut __state, "ty", "ADJACENTLY_TAGGED_ENUM_VARIANT_B")?;
+                serde::ser::SerializeStruct::serialize_field(
+                &mut __state, "data", &__payload,)?;
+                serde::ser::SerializeStruct::end(__state)
+            }
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for AdjacentlyTaggedEnum {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
+    D::Error> {
+        #[derive(Clone, Copy)]
+        enum __Tag {
+            V0,
+            V1,
+        }
+
+        impl<'de> serde::Deserialize<'de> for __Tag {
+            #[inline]
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                struct __TagVisitor;
+
+                impl<'de> serde::de::Visitor<'de> for __TagVisitor {
+                    type Value = __Tag;
+
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("variant identifier")
+                    }
+
+                    #[inline]
+                    fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                        match v {
+                            "ADJACENTLY_TAGGED_ENUM_VARIANT_A" => std::result::Result::Ok(__Tag::V0),
+                            "ADJACENTLY_TAGGED_ENUM_VARIANT_B" => std::result::Result::Ok(__Tag::V1),
+                            _ => std::result::Result::Err(serde::de::Error::unknown_variant(
+                            v, &["ADJACENTLY_TAGGED_ENUM_VARIANT_A", "ADJACENTLY_TAGGED_ENUM_VARIANT_B"],)),
+                        }
+                    }
+
+                    #[inline]
+                    fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {
+                        match std::str::from_utf8(v) {
+                            std::result::Result::Ok(s) => self.visit_str(s),
+                            std::result::Result::Err(_) => std::result::Result::Err(serde::de::Error::invalid_value(
+                            serde::de::Unexpected::Bytes(v), &self,)),
+                        }
+                    }
+                }
+
+                serde::Deserializer::deserialize_identifier(deserializer, __TagVisitor)
+            }
+        }
+        enum __OuterField {
+            Tag,
+            Content,
+        }
+
+        impl<'de> serde::Deserialize<'de> for __OuterField {
+            #[inline]
+            fn deserialize<D: serde::Deserializer<'de>>(
+            deserializer: D,) -> std::result::Result<Self, D::Error> {
+                struct __OuterFieldVisitor;
+
+                impl<'de> serde::de::Visitor<'de> for __OuterFieldVisitor {
+                    type Value = __OuterField;
+
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("field identifier")
+                    }
+
+                    #[inline]
+                    fn visit_str<E: serde::de::Error>(
+                    self, v: &str,) -> std::result::Result<Self::Value, E> {
+                        match v {
+                            "ty" => std::result::Result::Ok(__OuterField::Tag),
+                            "data" => std::result::Result::Ok(__OuterField::Content),
+                            _ => std::result::Result::Err(serde::de::Error::unknown_field(
+                            v, &["ty", "data"],)),
+                        }
+                    }
+
+                    #[inline]
+                    fn visit_bytes<E: serde::de::Error>(
+                    self, v: &[u8],) -> std::result::Result<Self::Value, E> {
+                        match std::str::from_utf8(v) {
+                            std::result::Result::Ok(s) => self.visit_str(s),
+                            std::result::Result::Err(_) => std::result::Result::Err(
+                            serde::de::Error::invalid_value(
+                            serde::de::Unexpected::Bytes(v), &self,),),
+                        }
+                    }
+                }
+
+                serde::Deserializer::deserialize_identifier(deserializer, __OuterFieldVisitor)
+            }
+        }
+
+        struct __PayloadSeed(__Tag);
+
+        impl<'de> serde::de::DeserializeSeed<'de> for __PayloadSeed {
+            type Value = AdjacentlyTaggedEnum;
+
+            fn deserialize<D: serde::Deserializer<'de>>(
+            self, deserializer: D,) -> std::result::Result<Self::Value, D::Error> {
+                match self.0 {
+                    __Tag::V0 => {
+                        struct __Visitor;
+
+                        impl<'de> serde::de::Visitor<'de> for __Visitor {
+                            type Value = AdjacentlyTaggedEnum;
+
+                            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                                f.write_str("struct variant AdjacentlyTaggedEnum::AdjacentlyTaggedEnumVariantA")
+                            }
+
+                            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                            self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
+                                let __f0: String =
+                                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(0usize, &self))?;
+                                let __f1: i32 =
+                                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(1usize, &self))?;
+                                std::result::Result::Ok(AdjacentlyTaggedEnum::AdjacentlyTaggedEnumVariantA {
+                                    field1: __f0,
+                                    field2: __f1,
+                                })
+                            }
+
+                            fn visit_map<A: serde::de::MapAccess<'de>>(
+                            self, mut __map: A,) -> std::result::Result<Self::Value, A::Error> {
+                                enum __Field {
+                                    F0,
+                                    F1,
+                                    Ignore,
+                                }
+
+                                impl<'de> serde::Deserialize<'de> for __Field {
+                                    #[inline]
+                                    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                                        struct __FieldVisitor;
+
+                                        impl<'de> serde::de::Visitor<'de> for __FieldVisitor {
+                                            type Value = __Field;
+
+                                            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                                                f.write_str("field identifier")
+                                            }
+
+                                            #[inline]
+                                            fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                                                match v {
+                                                    "field1" => std::result::Result::Ok(__Field::F0),
+                                                    "field2" => std::result::Result::Ok(__Field::F1),
+                                                    _ => std::result::Result::Ok(__Field::Ignore),
+                                                }
+                                            }
+
+
+                                            #[inline]
+                                            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {
+                                                match std::str::from_utf8(v) {
+                                                    std::result::Result::Ok(s) => self.visit_str(s),
+                                                    std::result::Result::Err(_) => std::result::Result::Ok(__Field::Ignore),
+                                                }
+                                            }
+                                        }
+
+                                        serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
+                                    }
+                                }
+                                let mut __f0: Option<String> = std::option::Option::None;
+                                let mut __f1: Option<i32> = std::option::Option::None;
+                                while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
+                                    match __field {
+                                        __Field::F0 => {
+                                            if __f0.is_some() {
+                                                return std::result::Result::Err(serde::de::Error::duplicate_field("field1"));
+                                            }
+                                            __f0 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                                        }
+                                        __Field::F1 => {
+                                            if __f1.is_some() {
+                                                return std::result::Result::Err(serde::de::Error::duplicate_field("field2"));
+                                            }
+                                            __f1 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                                        }
+                                        __Field::Ignore => {
+                                            let _ = serde::de::MapAccess::next_value::<serde::de::IgnoredAny>(&mut __map)?;
+                                        }
+                                    }
+                                }
+                                let __f0 = __f0.ok_or_else(|| serde::de::Error::missing_field("field1"))?;
+                                let __f1 = __f1.ok_or_else(|| serde::de::Error::missing_field("field2"))?;
+                                std::result::Result::Ok(AdjacentlyTaggedEnum::AdjacentlyTaggedEnumVariantA {
+                                    field1: __f0,
+                                    field2: __f1,
+                                })
+                            }
+                        }
+
+                        serde::Deserializer::deserialize_struct(
+                        deserializer, "AdjacentlyTaggedEnumVariantA", &["field1", "field2"], __Visitor,)
+                    }
+                    __Tag::V1 => {
+                        struct __Visitor;
+
+                        impl<'de> serde::de::Visitor<'de> for __Visitor {
+                            type Value = AdjacentlyTaggedEnum;
+
+                            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                                f.write_str("struct variant AdjacentlyTaggedEnum::AdjacentlyTaggedEnumVariantB")
+                            }
+
+                            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                            self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
+                                let __f0: bool =
+                                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(0usize, &self))?;
+                                let __f1: f64 =
+                                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(1usize, &self))?;
+                                std::result::Result::Ok(AdjacentlyTaggedEnum::AdjacentlyTaggedEnumVariantB {
+                                    field3: __f0,
+                                    field4: __f1,
+                                })
+                            }
+
+                            fn visit_map<A: serde::de::MapAccess<'de>>(
+                            self, mut __map: A,) -> std::result::Result<Self::Value, A::Error> {
+                                enum __Field {
+                                    F0,
+                                    F1,
+                                    Ignore,
+                                }
+
+                                impl<'de> serde::Deserialize<'de> for __Field {
+                                    #[inline]
+                                    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                                        struct __FieldVisitor;
+
+                                        impl<'de> serde::de::Visitor<'de> for __FieldVisitor {
+                                            type Value = __Field;
+
+                                            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                                                f.write_str("field identifier")
+                                            }
+
+                                            #[inline]
+                                            fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                                                match v {
+                                                    "field3" => std::result::Result::Ok(__Field::F0),
+                                                    "field4" => std::result::Result::Ok(__Field::F1),
+                                                    _ => std::result::Result::Ok(__Field::Ignore),
+                                                }
+                                            }
+
+
+                                            #[inline]
+                                            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {
+                                                match std::str::from_utf8(v) {
+                                                    std::result::Result::Ok(s) => self.visit_str(s),
+                                                    std::result::Result::Err(_) => std::result::Result::Ok(__Field::Ignore),
+                                                }
+                                            }
+                                        }
+
+                                        serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
+                                    }
+                                }
+                                let mut __f0: Option<bool> = std::option::Option::None;
+                                let mut __f1: Option<f64> = std::option::Option::None;
+                                while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
+                                    match __field {
+                                        __Field::F0 => {
+                                            if __f0.is_some() {
+                                                return std::result::Result::Err(serde::de::Error::duplicate_field("field3"));
+                                            }
+                                            __f0 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                                        }
+                                        __Field::F1 => {
+                                            if __f1.is_some() {
+                                                return std::result::Result::Err(serde::de::Error::duplicate_field("field4"));
+                                            }
+                                            __f1 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                                        }
+                                        __Field::Ignore => {
+                                            let _ = serde::de::MapAccess::next_value::<serde::de::IgnoredAny>(&mut __map)?;
+                                        }
+                                    }
+                                }
+                                let __f0 = __f0.ok_or_else(|| serde::de::Error::missing_field("field3"))?;
+                                let __f1 = __f1.ok_or_else(|| serde::de::Error::missing_field("field4"))?;
+                                std::result::Result::Ok(AdjacentlyTaggedEnum::AdjacentlyTaggedEnumVariantB {
+                                    field3: __f0,
+                                    field4: __f1,
+                                })
+                            }
+                        }
+
+                        serde::Deserializer::deserialize_struct(
+                        deserializer, "AdjacentlyTaggedEnumVariantB", &["field3", "field4"], __Visitor,)
+                    }
+                }
+            }
+        }
+
+        #[cold]
+        #[inline (never)]
+        fn __decode_cold<'de, A: serde::de::MapAccess<'de>>(
+        mut __map: A, __hr: bool,) -> std::result::Result<AdjacentlyTaggedEnum, A::Error> {
+            let __buffered = serde::de::MapAccess::next_value::<crate::serde_runtime::BufValue<'de>>(
+            &mut __map,)?;
+            let mut __tag: std::option::Option<__Tag> = std::option::Option::None;
+            while let std::option::Option::Some(__field) =
+            serde::de::MapAccess::next_key::<__OuterField>(&mut __map)? {
+                match __field {
+                    __OuterField::Tag => {
+                        if __tag.is_some() {
+                            return std::result::Result::Err(serde::de::Error::duplicate_field(
+                            "ty",));
+                        }
+                        __tag = std::option::Option::Some(serde::de::MapAccess::next_value::<__Tag>(
+                        &mut __map,)?);
+                    }
+                    __OuterField::Content => {
+                        return std::result::Result::Err(serde::de::Error::duplicate_field(
+                        "data",));
+                    }
+                }
+            }
+            let __tag = __tag.ok_or_else(|| serde::de::Error::missing_field("ty"))?;
+            serde::de::DeserializeSeed::deserialize(
+            __PayloadSeed(__tag), crate::serde_runtime::BufDeserializer::<A::Error>::new(__buffered, __hr),)
+        }
+
+        struct __Visitor(bool);
+
+        impl<'de> serde::de::Visitor<'de> for __Visitor {
+            type Value = AdjacentlyTaggedEnum;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("adjacently tagged enum AdjacentlyTaggedEnum")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
+                let __tag = serde::de::SeqAccess::next_element::<__Tag>(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(0usize, &self))?;
+                serde::de::SeqAccess::next_element_seed(&mut __seq, __PayloadSeed(__tag))?.ok_or_else(|| serde ::de::Error::invalid_length(1usize, &self))
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+            self, mut __map: A,) -> std::result::Result<Self::Value, A::Error> {
+                match serde::de::MapAccess::next_key::<__OuterField>(&mut __map)? {
+                    std::option::Option::Some(__OuterField::Tag) => {
+                        let __tag = serde::de::MapAccess::next_value::<__Tag>(&mut __map)?;
+                        let mut __value: std::option::Option<Self::Value> = std::option::Option::None;
+                        while let std::option::Option::Some(__field) =
+                        serde::de::MapAccess::next_key::<__OuterField>(&mut __map)? {
+                            match __field {
+                                __OuterField::Tag => {
+                                    return std::result::Result::Err(
+                                    serde::de::Error::duplicate_field("ty"),);
+                                }
+                                __OuterField::Content => {
+                                    if __value.is_some() {
+                                        return std::result::Result::Err(
+                                        serde::de::Error::duplicate_field("data"),);
+                                    }
+                                    __value = std::option::Option::Some(
+                                    serde::de::MapAccess::next_value_seed(
+                                    &mut __map, __PayloadSeed(__tag),)?,);
+                                }
+                            }
+                        }
+                        match __value {
+                            std::option::Option::Some(__v) => std::result::Result::Ok(__v),
+                            std::option::Option::None => std::result::Result::Err(serde::de::Error::missing_field("data")),
+                        }
+                    }
+                    std::option::Option::Some(__OuterField::Content) => {
+                        __decode_cold(__map, self.0)
+                    }
+                    std::option::Option::None => {
+                        std::result::Result::Err(serde::de::Error::missing_field("ty"))
+                    }
+                }
+            }
+        }
+
+        let __hr = serde::Deserializer::is_human_readable(&deserializer);
+        serde::Deserializer::deserialize_struct(
+        deserializer, "AdjacentlyTaggedEnum", &["ty", "data"], __Visitor(__hr),)
+    }
 }

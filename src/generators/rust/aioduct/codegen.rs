@@ -21,7 +21,7 @@ use crate::generators::request_inputs::{RequestInputPlan, plan_multipart_request
 use crate::generators::rust::common::emit_models::ModelScope;
 use crate::generators::rust::common::{
     config::{RustGeneratorConfig, WorkspaceDepsMode},
-    emit_api, emit_models,
+    emit_api, emit_models, model_serde,
     project_files::{self, with_header},
 };
 use crate::generators::{ArtifactKind, GeneratorError};
@@ -35,6 +35,7 @@ struct CrateLayout {
     websocket: bool,
     websocket_json: bool,
     messagepack: bool,
+    serde_runtime: bool,
     needs_serde_repr: bool,
     needs_serde_json_in_models: bool,
 }
@@ -129,11 +130,13 @@ impl RustAioductCodeGenerator {
             })
         };
 
+        let serde_runtime = model_serde::has_serde_runtime(&files);
         let layout = CrateLayout {
             http: http_enabled,
             websocket: has_websocket,
             websocket_json: has_websocket_json,
             messagepack: uses_messagepack,
+            serde_runtime,
             needs_serde_repr,
             needs_serde_json_in_models,
         };
@@ -193,7 +196,7 @@ impl RustAioductCodeGenerator {
 
         files.push(cargo_toml_file(&crate_name, ir, &self.config, layout));
         if layout.is_baseline_http_only() {
-            files.push(project_files::lib_rs_file(&header));
+            files.push(project_files::lib_rs_file(&header, layout.serde_runtime));
         } else {
             files.push(lib_file(&header, layout)?);
         }
@@ -226,6 +229,7 @@ impl FileWriter for RustAioductCodeGenerator {
 fn lib_file(header: &str, layout: CrateLayout) -> Result<FileInfo, GeneratorError> {
     let has_apis = layout.http;
     let has_runtime = layout.needs_runtime();
+    let has_serde_runtime = layout.serde_runtime;
     let has_messagepack = layout.messagepack;
     let has_websocket = layout.websocket;
     let render = || -> Result<String, SigilStitchError> {
@@ -240,6 +244,9 @@ fn lib_file(header: &str, layout: CrateLayout) -> Result<FileInfo, GeneratorErro
                 pub mod models;
                 $if(has_runtime) {
                     pub mod runtime;
+                }
+                $if(has_serde_runtime) {
+                    mod serde_runtime;
                 }
                 $if(has_messagepack) {
                     pub mod messagepack;

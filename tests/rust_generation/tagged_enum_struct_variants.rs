@@ -48,8 +48,14 @@ fn internally_tagged_enum_uses_struct_variants() {
         .expect("internally_tagged_enum.rs should exist");
 
     assert!(
-        content.contains("#[serde(tag = \"ty\")]"),
-        "should have internal tag attribute, got:\n{content}"
+        content.contains("impl serde::Serialize for InternallyTaggedEnum")
+            && content.contains("impl<'de> serde::Deserialize<'de> for InternallyTaggedEnum")
+            && content.contains("TagOrKeySeed(\"ty\")"),
+        "should emit single-pass internally tagged serde impl for tag `ty`, got:\n{content}"
+    );
+    assert!(
+        !content.contains("#[serde(tag"),
+        "should not derive serde internal tagging, got:\n{content}"
     );
 
     assert!(
@@ -121,8 +127,15 @@ fn adjacently_tagged_enum_uses_struct_variants() {
         .expect("adjacently_tagged_enum.rs should exist");
 
     assert!(
-        content.contains("#[serde(tag = \"ty\", content = \"data\")]"),
-        "should have adjacent tag attribute, got:\n{content}"
+        content.contains("impl serde::Serialize for AdjacentlyTaggedEnum")
+            && content.contains("impl<'de> serde::Deserialize<'de> for AdjacentlyTaggedEnum")
+            && content.contains("\"ty\" => std::result::Result::Ok(__OuterField::Tag)")
+            && content.contains("\"data\" => std::result::Result::Ok(__OuterField::Content)"),
+        "should emit single-pass adjacently tagged serde impl for `ty`/`data`, got:\n{content}"
+    );
+    assert!(
+        !content.contains("#[serde(tag"),
+        "should not derive serde adjacent tagging, got:\n{content}"
     );
 
     assert!(
@@ -233,8 +246,9 @@ fn discriminated_union_internally_tagged_uses_struct_variants() {
         .expect("resource.rs should exist");
 
     assert!(
-        content.contains("#[serde(tag = \"kind\")]"),
-        "should have internal tag attribute, got:\n{content}"
+        content.contains("impl serde::Serialize for Resource")
+            && content.contains("TagOrKeySeed(\"kind\")"),
+        "should emit single-pass internally tagged serde impl for tag `kind`, got:\n{content}"
     );
 
     assert!(
@@ -264,8 +278,8 @@ fn discriminated_union_struct_variant_has_serde_rename_on_fields() {
         .expect("resource.rs should exist");
 
     assert!(
-        content.contains("#[serde(rename = \"quickField\")]"),
-        "camelCase fields should have serde rename, got:\n{content}"
+        content.contains("\"quickField\" =>"),
+        "camelCase fields should match wire key `quickField`, got:\n{content}"
     );
     assert!(
         content.contains("quick_field: String"),
@@ -298,11 +312,15 @@ fn discriminated_union_multiple_uses_struct_variants() {
         .get("src/models/container_kind.rs")
         .expect("container_kind.rs should exist");
     assert!(
-        container.contains("#[serde(tag = \"kind\")]"),
-        "ContainerKind should be internally tagged, got:\n{container}"
+        container.contains("TagOrKeySeed(\"kind\")"),
+        "ContainerKind should be internally tagged on `kind`, got:\n{container}"
     );
+    let container_decl = container
+        .split("impl serde::Serialize")
+        .next()
+        .unwrap_or(container);
     assert!(
-        !container.contains("(super::"),
+        !container_decl.contains("(super::"),
         "ContainerKind should not have tuple variants, got:\n{container}"
     );
 
@@ -310,11 +328,15 @@ fn discriminated_union_multiple_uses_struct_variants() {
         .get("src/models/volume_kind.rs")
         .expect("volume_kind.rs should exist");
     assert!(
-        volume.contains("#[serde(tag = \"kind\")]"),
-        "VolumeKind should be internally tagged, got:\n{volume}"
+        volume.contains("TagOrKeySeed(\"kind\")"),
+        "VolumeKind should be internally tagged on `kind`, got:\n{volume}"
     );
+    let volume_decl = volume
+        .split("impl serde::Serialize")
+        .next()
+        .unwrap_or(volume);
     assert!(
-        !volume.contains("(super::"),
+        !volume_decl.contains("(super::"),
         "VolumeKind should not have tuple variants, got:\n{volume}"
     );
 }
@@ -341,8 +363,8 @@ fn extra_derives_on_internally_tagged_enum() {
         .expect("internally_tagged_enum.rs should exist");
 
     assert!(
-        content.contains("#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]"),
-        "internally tagged enum should have extra derive, got:\n{content}"
+        content.contains("#[derive(Debug, Clone, PartialEq)]"),
+        "internally tagged enum should have extra derive without duplicate serde derives, got:\n{content}"
     );
 }
 
@@ -360,8 +382,8 @@ fn extra_derives_on_adjacently_tagged_enum() {
         .expect("adjacently_tagged_enum.rs should exist");
 
     assert!(
-        content.contains("#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]"),
-        "adjacently tagged enum should have extra derive, got:\n{content}"
+        content.contains("#[derive(Debug, Clone, PartialEq)]"),
+        "adjacently tagged enum should have extra derive without duplicate serde derives, got:\n{content}"
     );
 }
 

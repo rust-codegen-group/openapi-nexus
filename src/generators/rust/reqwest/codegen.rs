@@ -16,7 +16,7 @@ use crate::codegen::{GeneratorType, Language};
 use crate::generators::GeneratorError;
 use crate::generators::request_inputs::plan_multipart_request_inputs;
 use crate::generators::rust::common::{
-    config::RustGeneratorConfig, emit_api, emit_models, project_files,
+    config::RustGeneratorConfig, emit_api, emit_models, model_serde, project_files,
 };
 use crate::ir::types::{IrInfo, IrSpec};
 
@@ -80,8 +80,9 @@ impl RustReqwestCodeGenerator {
         ));
 
         // Project files
+        let serde_runtime = model_serde::has_serde_runtime(&files);
         files.push(cargo_toml_file(&crate_name, ir, &self.config));
-        files.push(project_files::lib_rs_file(&header));
+        files.push(project_files::lib_rs_file(&header, serde_runtime));
         files.push(project_files::readme_file(&ir.info));
 
         Ok(files)

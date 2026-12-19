@@ -1197,7 +1197,11 @@ components:
         "{tagged_model}"
     );
     assert!(
-        tagged_model.contains("crate::messagepack_runtime::deserialize_present"),
+        tagged_model.contains("alias_note: Option<super::MaybeText>"),
+        "{tagged_model}"
+    );
+    assert!(
+        tagged_model.contains("impl<'de> serde::Deserialize<'de> for TaggedChoice"),
         "{tagged_model}"
     );
     // Suppressed case-only named alias (`item_1 -> Item1`) stays qualified with `crate::models::`.

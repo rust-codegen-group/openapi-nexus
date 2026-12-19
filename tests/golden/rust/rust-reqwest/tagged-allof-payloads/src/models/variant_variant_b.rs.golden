@@ -3,12 +3,210 @@
 //
 // Tagged allOf payload preservation — 1.0.0
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct VariantVariantB {
-    #[serde(flatten)]
     pub shared_fields: super::SharedFields,
-    #[serde(flatten)]
     pub variant_variant_b_all_of2: super::VariantVariantBAllOf2,
+}
+
+impl serde::Serialize for VariantVariantB {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
+    S::Error> {
+        let mut __len: usize = 2usize;
+        if self.shared_fields.allowed_sources.is_some() {
+            __len += 1;
+        }
+        if self.shared_fields.deferred.is_some() {
+            __len += 1;
+        }
+        if self.shared_fields.output_shape.is_some() {
+            __len += 1;
+        }
+        if self.variant_variant_b_all_of2.details.is_some() {
+            __len += 1;
+        }
+        let mut __state = serde::Serializer::serialize_struct(serializer, "VariantVariantB", __len)?;
+        if let std::option::Option::Some(__v) = &self.shared_fields.allowed_sources {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "allowed_sources", __v)?;
+        }
+        if let std::option::Option::Some(__v) = &self.shared_fields.deferred {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "deferred", __v)?;
+        }
+        if let std::option::Option::Some(__v) = &self.shared_fields.output_shape {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "output_shape", __v)?;
+        }
+        if let std::option::Option::Some(__v) = &self.variant_variant_b_all_of2.details {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "details", __v)?;
+        }
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "label", &self.variant_variant_b_all_of2.label)?;
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "members", &self.variant_variant_b_all_of2.members)?;
+        serde::ser::SerializeStruct::end(__state)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VariantVariantB {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
+    D::Error> {
+        struct __Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for __Visitor {
+            type Value = VariantVariantB;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("struct VariantVariantB")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
+                let __f0: Option<Vec<String>> =
+                serde::de::SeqAccess::next_element::<Option<Vec<String>>>(&mut __seq)?.flatten();
+                let __f1: Option<bool> =
+                serde::de::SeqAccess::next_element::<Option<bool>>(&mut __seq)?.flatten();
+                let __f2: Option<std::collections::HashMap<String, serde_json::Value>> =
+                serde::de::SeqAccess::next_element::<Option<std::collections::HashMap<String,
+                serde_json::Value>>>(&mut __seq)?.flatten();
+                let __f3: Option<String> =
+                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
+                let __f4: String =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(4usize, &self))?;
+                let __f5: Vec<super::Variant> =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(5usize, &self))?;
+                std::result::Result::Ok(VariantVariantB {
+                    shared_fields: super::SharedFields {
+                        allowed_sources: __f0,
+                        deferred: __f1,
+                        output_shape: __f2,
+                    },
+                    variant_variant_b_all_of2: super::VariantVariantBAllOf2 {
+                        details: __f3,
+                        label: __f4,
+                        members: __f5,
+                    },
+                })
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+            self, mut __map: A,) -> std::result::Result<Self::Value, A::Error> {
+                enum __Field {
+                    F0,
+                    F1,
+                    F2,
+                    F3,
+                    F4,
+                    F5,
+                    Ignore,
+                }
+
+                impl<'de> serde::Deserialize<'de> for __Field {
+                    #[inline]
+                    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                        struct __FieldVisitor;
+
+                        impl<'de> serde::de::Visitor<'de> for __FieldVisitor {
+                            type Value = __Field;
+
+                            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                                f.write_str("field identifier")
+                            }
+
+                            #[inline]
+                            fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                                match v {
+                                    "allowed_sources" => std::result::Result::Ok(__Field::F0),
+                                    "deferred" => std::result::Result::Ok(__Field::F1),
+                                    "output_shape" => std::result::Result::Ok(__Field::F2),
+                                    "details" => std::result::Result::Ok(__Field::F3),
+                                    "label" => std::result::Result::Ok(__Field::F4),
+                                    "members" => std::result::Result::Ok(__Field::F5),
+                                    _ => std::result::Result::Ok(__Field::Ignore),
+                                }
+                            }
+
+
+                            #[inline]
+                            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {
+                                match std::str::from_utf8(v) {
+                                    std::result::Result::Ok(s) => self.visit_str(s),
+                                    std::result::Result::Err(_) => std::result::Result::Ok(__Field::Ignore),
+                                }
+                            }
+                        }
+
+                        serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
+                    }
+                }
+                let mut __f0: Option<Option<Vec<String>>> = std::option::Option::None;
+                let mut __f1: Option<Option<bool>> = std::option::Option::None;
+                let mut __f2: Option<Option<std::collections::HashMap<String,
+                serde_json::Value>>> = std::option::Option::None;
+                let mut __f3: Option<Option<String>> = std::option::Option::None;
+                let mut __f4: Option<String> = std::option::Option::None;
+                let mut __f5: Option<Vec<super::Variant>> = std::option::Option::None;
+                while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
+                    match __field {
+                        __Field::F0 => {
+                            if __f0.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("allowed_sources"));
+                            }
+                            __f0 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F1 => {
+                            if __f1.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("deferred"));
+                            }
+                            __f1 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F2 => {
+                            if __f2.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("output_shape"));
+                            }
+                            __f2 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F3 => {
+                            if __f3.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("details"));
+                            }
+                            __f3 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F4 => {
+                            if __f4.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("label"));
+                            }
+                            __f4 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F5 => {
+                            if __f5.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("members"));
+                            }
+                            __f5 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::Ignore => {
+                            let _ = serde::de::MapAccess::next_value::<serde::de::IgnoredAny>(&mut __map)?;
+                        }
+                    }
+                }
+                let __f0 = __f0.flatten();
+                let __f1 = __f1.flatten();
+                let __f2 = __f2.flatten();
+                let __f3 = __f3.flatten();
+                let __f4 = __f4.ok_or_else(|| serde::de::Error::missing_field("label"))?;
+                let __f5 = __f5.ok_or_else(|| serde::de::Error::missing_field("members"))?;
+                std::result::Result::Ok(VariantVariantB {
+                    shared_fields: super::SharedFields {
+                        allowed_sources: __f0,
+                        deferred: __f1,
+                        output_shape: __f2,
+                    },
+                    variant_variant_b_all_of2: super::VariantVariantBAllOf2 {
+                        details: __f3,
+                        label: __f4,
+                        members: __f5,
+                    },
+                })
+            }
+        }
+
+        serde::Deserializer::deserialize_struct(
+        deserializer, "VariantVariantB", &["allowed_sources", "deferred", "output_shape", "details", "label", "members"], __Visitor,)
+    }
 }

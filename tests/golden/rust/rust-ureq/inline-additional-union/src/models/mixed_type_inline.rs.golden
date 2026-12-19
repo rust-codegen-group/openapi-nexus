@@ -3,10 +3,22 @@
 //
 // Inline Additional Union — 1
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct MixedTypeInline {
-    #[serde(flatten)]
     pub additional_properties: std::collections::HashMap<String, serde_json::Value>,
+}
+
+impl serde::Serialize for MixedTypeInline {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
+    S::Error> {
+        serde::Serialize::serialize(&self.additional_properties, serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MixedTypeInline {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
+    D::Error> {
+        < std::collections::HashMap<String, serde_json::Value> as serde::Deserialize >::deserialize(
+        deserializer,).map(| additional_properties | Self {additional_properties})
+    }
 }

@@ -7,5 +7,6 @@
 #![allow(unused_imports)]
 
 pub mod models;
+mod serde_runtime;
 pub mod messagepack;
 mod messagepack_runtime;

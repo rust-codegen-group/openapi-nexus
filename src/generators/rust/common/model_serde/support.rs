@@ -1,0 +1,74 @@
+//! Crate-local pure-`serde` runtime module emitted at `src/serde_runtime.rs`
+//! only when at least one model needs cold-path buffering, prefix replay, or
+//! overlapping-intersection map merging.
+
+use crate::codegen::traits::file_writer::FileInfo;
+
+/// Relative path of the private crate-local Serde support module.
+pub(crate) const SERDE_RUNTIME_PATH: &str = "src/serde_runtime.rs";
+
+const BUF_CORE: &str = include_str!("buf_core.rs.txt");
+const BUF_INTERNAL_TAG: &str = include_str!("buf_internal_tag.rs.txt");
+const BUF_REJECT_TAG: &str = include_str!("buf_reject_tag.rs.txt");
+const BUF_MERGE: &str = include_str!("buf_merge.rs.txt");
+
+/// Returns `true` when the generated file set includes `src/serde_runtime.rs`.
+pub(crate) fn has_serde_runtime(files: &[FileInfo]) -> bool {
+    files.iter().any(|f| f.filename == SERDE_RUNTIME_PATH)
+}
+
+/// Tracks which private runtime helpers are referenced by emitted model files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SerdeSupportUsage {
+    pub(crate) buf_value: bool,
+    pub(crate) internal_tag: bool,
+    pub(crate) reject_tag: bool,
+    pub(crate) buf_merge: bool,
+}
+
+impl SerdeSupportUsage {
+    pub(crate) fn need_buf_value(&mut self) {
+        self.buf_value = true;
+    }
+
+    pub(crate) fn need_internal_tag(&mut self) {
+        self.buf_value = true;
+        self.internal_tag = true;
+    }
+
+    pub(crate) fn need_reject_tag(&mut self) {
+        self.need_internal_tag();
+        self.reject_tag = true;
+    }
+
+    pub(crate) fn need_buf_merge(&mut self) {
+        self.buf_value = true;
+        self.buf_merge = true;
+    }
+
+    pub(crate) fn any(&self) -> bool {
+        self.buf_value || self.internal_tag || self.reject_tag || self.buf_merge
+    }
+
+    /// Render `src/serde_runtime.rs` if any helper was requested.
+    pub(crate) fn build_file(&self, header: &str) -> Option<FileInfo> {
+        if !self.any() {
+            return None;
+        }
+        let mut content = String::from(header);
+        content.push_str(BUF_CORE);
+        if self.internal_tag {
+            content.push('\n');
+            content.push_str(BUF_INTERNAL_TAG);
+        }
+        if self.reject_tag {
+            content.push('\n');
+            content.push_str(BUF_REJECT_TAG);
+        }
+        if self.buf_merge {
+            content.push('\n');
+            content.push_str(BUF_MERGE);
+        }
+        Some(FileInfo::project(SERDE_RUNTIME_PATH.to_owned(), content))
+    }
+}
