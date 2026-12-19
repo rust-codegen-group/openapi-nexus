@@ -153,3 +153,115 @@ fn adjacent_payload_can_reuse_the_outer_tag_name() {
         "{error}"
     );
 }
+
+#[test]
+fn internally_tagged_fast_path_and_cold_prefix_replay_match_wire_semantics() {
+    use serde_json::{from_str, to_string};
+
+    // Fast path: discriminator appears first.
+    let tag_first = r#"{"kind":"a","value":2.5,"label":"ok","items":["x"],"note":"n","box":"b1","try":"t1","self":"s1","self_":"s2"}"#;
+    // Cold path: discriminator appears in the middle (prefix + streaming tail).
+    let tag_middle = r#"{"box":"b1","value":2.5,"kind":"a","label":"ok","items":["x"],"note":"n","try":"t1","self":"s1","self_":"s2"}"#;
+    // Cold path: discriminator appears last (full prefix buffer).
+    let tag_last = r#"{"value":2.5,"label":"ok","items":["x"],"note":"n","box":"b1","try":"t1","self":"s1","self_":"s2","kind":"a"}"#;
+
+    let expected: Value = from_str(tag_first).unwrap();
+    for raw in [tag_first, tag_middle, tag_last] {
+        let decoded: Payload = from_str(raw).unwrap();
+        let encoded: Value = from_str(&to_string(&decoded).unwrap()).unwrap();
+        assert_eq!(encoded, expected, "input: {raw}");
+    }
+
+    // Unit variant accepts leading and trailing unknown keys and rejects duplicate tag.
+    for raw in [
+        r#"{"kind":"b"}"#,
+        r#"{"kind":"b","extra":{"nested":[1,2,3]}}"#,
+        r#"{"extra":"before","kind":"b","after":true}"#,
+    ] {
+        let decoded: Payload = from_str(raw).unwrap();
+        assert!(matches!(decoded, Payload::B), "input: {raw}");
+        assert_eq!(to_value(&decoded).unwrap(), json!({"kind": "b"}));
+    }
+
+    // Duplicate discriminator or duplicate field across prefix and tail must error.
+    for invalid in [
+        r#"{"kind":"b","kind":"b"}"#,
+        r#"{"kind":"a","value":1.0,"label":"x","items":[],"box":"b","try":"t","self":"s","self_":"s2","kind":"a"}"#,
+        r#"{"box":"b1","kind":"a","box":"b2","value":1.0,"label":"x","items":[],"try":"t","self":"s","self_":"s2"}"#,
+        r#"{"value":1.0}"#,
+        r#"{"kind":"unknown"}"#,
+    ] {
+        assert!(
+            from_str::<Payload>(invalid).is_err(),
+            "expected error for {invalid}"
+        );
+    }
+}
+
+#[test]
+fn adjacently_tagged_handles_tag_first_content_first_seq_and_error_cases() {
+    use serde_json::{from_str, to_string};
+
+    let tag_first = r#"{"kind":"record","payload":{"box":"v","kind":"inner"}}"#;
+    let content_first = r#"{"payload":{"kind":"inner","box":"v"},"kind":"record"}"#;
+    let positional_seq = r#"["record",["v","inner"]]"#;
+
+    let expected: Value = from_str(tag_first).unwrap();
+    for raw in [tag_first, content_first, positional_seq] {
+        let decoded: Adjacent = from_str(raw).unwrap();
+        let encoded: Value = from_str(&to_string(&decoded).unwrap()).unwrap();
+        assert_eq!(encoded, expected, "input: {raw}");
+    }
+
+    // Tuple variant with content before tag and positional sequence form.
+    for raw in [
+        r#"{"payload":"hello","kind":"text"}"#,
+        r#"["text","hello"]"#,
+    ] {
+        let text: Adjacent = from_str(raw).unwrap();
+        assert_eq!(
+            to_value(&text).unwrap(),
+            json!({"kind": "text", "payload": "hello"})
+        );
+    }
+
+    // Reject unknown outer keys, duplicate tag, duplicate content, missing tag, and missing content.
+    for invalid in [
+        r#"{"extra":1,"payload":{"box":"v","kind":"inner"},"kind":"record"}"#,
+        r#"{"kind":"record","payload":{"box":"v","kind":"inner"},"after":true}"#,
+        r#"{"kind":"text","kind":"text","payload":"a"}"#,
+        r#"{"kind":"text","payload":"a","payload":"b"}"#,
+        r#"{"payload":"a"}"#,
+        r#"{"kind":"text"}"#,
+    ] {
+        assert!(
+            from_str::<Adjacent>(invalid).is_err(),
+            "expected error for {invalid}"
+        );
+    }
+}
+
+#[test]
+fn disjoint_all_of_with_alias_round_trips_and_rejects_duplicate_fields() {
+    use rust_model_fields::models::Extended;
+    use serde_json::{from_str, to_string};
+
+    for raw in [
+        r#"{}"#,
+        r#"{"note":"n","value":"v","try":9}"#,
+        r#"{"try":4,"unknown":true,"note":"only"}"#,
+    ] {
+        let decoded: Extended = from_str(raw).unwrap();
+        let round_trip: Extended = from_str(&to_string(&decoded).unwrap()).unwrap();
+        assert_eq!(to_value(&decoded).unwrap(), to_value(&round_trip).unwrap());
+    }
+
+    // Positional sequence deserialization (for compact binary formats like rmp_serde::to_vec).
+    let from_seq: Extended = from_str(r#"["n","v",9]"#).unwrap();
+    assert_eq!(
+        to_value(&from_seq).unwrap(),
+        json!({"note": "n", "value": "v", "try": 9})
+    );
+
+    assert!(from_str::<Extended>(r#"{"note":"a","note":"b"}"#).is_err());
+}

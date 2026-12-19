@@ -145,6 +145,34 @@ macro_rules! typed_cases {
                 assert_eq!(<FiniteChoice as utoipa::ToSchema>::name(), "FiniteChoice");
                 let schema = serde_json::to_value(<FiniteChoice as utoipa::PartialSchema>::schema()).unwrap();
                 assert_eq!(schema["oneOf"].as_array().unwrap().len(), 2);
+                assert_eq!(<OpenMap as utoipa::ToSchema>::name(), "OpenMap");
+                let open_map_schema =
+                    serde_json::to_value(<OpenMap as utoipa::PartialSchema>::schema()).unwrap();
+                assert_eq!(
+                    open_map_schema["additionalProperties"]["$ref"],
+                    json!("#/components/schemas/OpaqueFirst"),
+                    "expected $ref in OpenMap additionalProperties: {open_map_schema}"
+                );
+                let mut map_schemas = Vec::new();
+                <OpenMap as utoipa::ToSchema>::schemas(&mut map_schemas);
+                assert!(
+                    map_schemas.iter().any(|(name, _)| name == "OpaqueFirst"),
+                    "expected OpenMap::schemas() to register OpaqueFirst"
+                );
+                // Recursive additionalProperties schema must terminate cleanly with $ref.
+                let tree_map_schema =
+                    serde_json::to_value(<OpenTreeMap as utoipa::PartialSchema>::schema()).unwrap();
+                assert_eq!(
+                    tree_map_schema["additionalProperties"]["$ref"],
+                    json!("#/components/schemas/OpenTree"),
+                    "expected $ref in OpenTreeMap additionalProperties: {tree_map_schema}"
+                );
+                let mut tree_schemas = Vec::new();
+                <OpenTreeMap as utoipa::ToSchema>::schemas(&mut tree_schemas);
+                assert!(
+                    tree_schemas.iter().any(|(name, _)| name == "OpenTree"),
+                    "expected OpenTreeMap::schemas() to register OpenTree"
+                );
             }
 
             #[test]

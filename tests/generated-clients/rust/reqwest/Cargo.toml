@@ -18,6 +18,10 @@ name = "model_fields"
 path = "../support/model_fields.rs"
 
 [[test]]
+name = "model_http"
+path = "../support/model_http/reqwest.rs"
+
+[[test]]
 name = "nested_nullable"
 path = "../support/nested_nullable/reqwest.rs"
 

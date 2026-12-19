@@ -4,13 +4,169 @@
 // Comprehensive Schema Types Example — 1.0.0
 // Comprehensive test for all OpenAPI v3.1.2 schema types
 
-use serde::{Deserialize, Serialize};
-
 /// Intersection of object types (merge)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct AllOfObjects {
-    #[serde(flatten)]
     pub basic_object: super::BasicObject,
-    #[serde(flatten)]
     pub all_of_objects_all_of2: super::AllOfObjectsAllOf2,
+}
+
+impl serde::Serialize for AllOfObjects {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
+    S::Error> {
+        let mut __len: usize = 2usize;
+        if self.basic_object.active.is_some() {
+            __len += 1;
+        }
+        if self.all_of_objects_all_of2.metadata.is_some() {
+            __len += 1;
+        }
+        let mut __state = serde::Serializer::serialize_struct(serializer, "AllOfObjects", __len)?;
+        if let std::option::Option::Some(__v) = &self.basic_object.active {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "active", __v)?;
+        }
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "id", &self.basic_object.id)?;
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "name", &self.basic_object.name)?;
+        if let std::option::Option::Some(__v) = &self.all_of_objects_all_of2.metadata {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "metadata", __v)?;
+        }
+        serde::ser::SerializeStruct::end(__state)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for AllOfObjects {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
+    D::Error> {
+        struct __Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for __Visitor {
+            type Value = AllOfObjects;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("struct AllOfObjects")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
+                let __f0: Option<bool> =
+                serde::de::SeqAccess::next_element::<Option<bool>>(&mut __seq)?.flatten();
+                let __f1: i64 =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(1usize, &self))?;
+                let __f2: String =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(2usize, &self))?;
+                let __f3: Option<String> =
+                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
+                std::result::Result::Ok(AllOfObjects {
+                    basic_object: super::BasicObject {
+                        active: __f0,
+                        id: __f1,
+                        name: __f2,
+                    },
+                    all_of_objects_all_of2: super::AllOfObjectsAllOf2 {
+                        metadata: __f3,
+                    },
+                })
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+            self, mut __map: A,) -> std::result::Result<Self::Value, A::Error> {
+                enum __Field {
+                    F0,
+                    F1,
+                    F2,
+                    F3,
+                    Ignore,
+                }
+
+                impl<'de> serde::Deserialize<'de> for __Field {
+                    #[inline]
+                    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                        struct __FieldVisitor;
+
+                        impl<'de> serde::de::Visitor<'de> for __FieldVisitor {
+                            type Value = __Field;
+
+                            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                                f.write_str("field identifier")
+                            }
+
+                            #[inline]
+                            fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                                match v {
+                                    "active" => std::result::Result::Ok(__Field::F0),
+                                    "id" => std::result::Result::Ok(__Field::F1),
+                                    "name" => std::result::Result::Ok(__Field::F2),
+                                    "metadata" => std::result::Result::Ok(__Field::F3),
+                                    _ => std::result::Result::Ok(__Field::Ignore),
+                                }
+                            }
+
+
+                            #[inline]
+                            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {
+                                match std::str::from_utf8(v) {
+                                    std::result::Result::Ok(s) => self.visit_str(s),
+                                    std::result::Result::Err(_) => std::result::Result::Ok(__Field::Ignore),
+                                }
+                            }
+                        }
+
+                        serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
+                    }
+                }
+                let mut __f0: Option<Option<bool>> = std::option::Option::None;
+                let mut __f1: Option<i64> = std::option::Option::None;
+                let mut __f2: Option<String> = std::option::Option::None;
+                let mut __f3: Option<Option<String>> = std::option::Option::None;
+                while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
+                    match __field {
+                        __Field::F0 => {
+                            if __f0.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("active"));
+                            }
+                            __f0 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F1 => {
+                            if __f1.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("id"));
+                            }
+                            __f1 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F2 => {
+                            if __f2.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("name"));
+                            }
+                            __f2 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F3 => {
+                            if __f3.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("metadata"));
+                            }
+                            __f3 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::Ignore => {
+                            let _ = serde::de::MapAccess::next_value::<serde::de::IgnoredAny>(&mut __map)?;
+                        }
+                    }
+                }
+                let __f0 = __f0.flatten();
+                let __f1 = __f1.ok_or_else(|| serde::de::Error::missing_field("id"))?;
+                let __f2 = __f2.ok_or_else(|| serde::de::Error::missing_field("name"))?;
+                let __f3 = __f3.flatten();
+                std::result::Result::Ok(AllOfObjects {
+                    basic_object: super::BasicObject {
+                        active: __f0,
+                        id: __f1,
+                        name: __f2,
+                    },
+                    all_of_objects_all_of2: super::AllOfObjectsAllOf2 {
+                        metadata: __f3,
+                    },
+                })
+            }
+        }
+
+        serde::Deserializer::deserialize_struct(
+        deserializer, "AllOfObjects", &["active", "id", "name", "metadata"], __Visitor,)
+    }
 }

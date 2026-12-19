@@ -4,13 +4,229 @@
 // Utoipa Mixed Types Test — 1.0.0
 // Test fixture covering all schema kinds with utoipa enabled
 
-use serde::{Deserialize, Serialize};
-
 /// Pet with additional metadata fields
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone)]
 pub struct PetWithMetadata {
-    #[serde(flatten)]
     pub pet: super::Pet,
-    #[serde(flatten)]
     pub pet_with_metadata_all_of2: super::PetWithMetadataAllOf2,
+}
+
+impl serde::Serialize for PetWithMetadata {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
+    S::Error> {
+        let mut __len: usize = 3usize;
+        if self.pet.priority.is_some() {
+            __len += 1;
+        }
+        if self.pet_with_metadata_all_of2.created_at.is_some() {
+            __len += 1;
+        }
+        if self.pet_with_metadata_all_of2.updated_at.is_some() {
+            __len += 1;
+        }
+        let mut __state = serde::Serializer::serialize_struct(serializer, "PetWithMetadata", __len)?;
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "id", &self.pet.id)?;
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "name", &self.pet.name)?;
+        if let std::option::Option::Some(__v) = &self.pet.priority {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "priority", __v)?;
+        }
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "status", &self.pet.status)?;
+        if let std::option::Option::Some(__v) = &self.pet_with_metadata_all_of2.created_at {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "created_at", __v)?;
+        }
+        if let std::option::Option::Some(__v) = &self.pet_with_metadata_all_of2.updated_at {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "updated_at", __v)?;
+        }
+        serde::ser::SerializeStruct::end(__state)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PetWithMetadata {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
+    D::Error> {
+        struct __Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for __Visitor {
+            type Value = PetWithMetadata;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("struct PetWithMetadata")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
+                let __f0: i64 =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(0usize, &self))?;
+                let __f1: String =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(1usize, &self))?;
+                let __f2: Option<super::Priority> =
+                serde::de::SeqAccess::next_element::<Option<super::Priority>>(&mut __seq)?.flatten();
+                let __f3: super::PetStatus =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(3usize, &self))?;
+                let __f4: Option<String> =
+                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
+                let __f5: Option<String> =
+                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
+                std::result::Result::Ok(PetWithMetadata {
+                    pet: super::Pet {
+                        id: __f0,
+                        name: __f1,
+                        priority: __f2,
+                        status: __f3,
+                    },
+                    pet_with_metadata_all_of2: super::PetWithMetadataAllOf2 {
+                        created_at: __f4,
+                        updated_at: __f5,
+                    },
+                })
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+            self, mut __map: A,) -> std::result::Result<Self::Value, A::Error> {
+                enum __Field {
+                    F0,
+                    F1,
+                    F2,
+                    F3,
+                    F4,
+                    F5,
+                    Ignore,
+                }
+
+                impl<'de> serde::Deserialize<'de> for __Field {
+                    #[inline]
+                    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                        struct __FieldVisitor;
+
+                        impl<'de> serde::de::Visitor<'de> for __FieldVisitor {
+                            type Value = __Field;
+
+                            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                                f.write_str("field identifier")
+                            }
+
+                            #[inline]
+                            fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                                match v {
+                                    "id" => std::result::Result::Ok(__Field::F0),
+                                    "name" => std::result::Result::Ok(__Field::F1),
+                                    "priority" => std::result::Result::Ok(__Field::F2),
+                                    "status" => std::result::Result::Ok(__Field::F3),
+                                    "created_at" => std::result::Result::Ok(__Field::F4),
+                                    "updated_at" => std::result::Result::Ok(__Field::F5),
+                                    _ => std::result::Result::Ok(__Field::Ignore),
+                                }
+                            }
+
+
+                            #[inline]
+                            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {
+                                match std::str::from_utf8(v) {
+                                    std::result::Result::Ok(s) => self.visit_str(s),
+                                    std::result::Result::Err(_) => std::result::Result::Ok(__Field::Ignore),
+                                }
+                            }
+                        }
+
+                        serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
+                    }
+                }
+                let mut __f0: Option<i64> = std::option::Option::None;
+                let mut __f1: Option<String> = std::option::Option::None;
+                let mut __f2: Option<Option<super::Priority>> = std::option::Option::None;
+                let mut __f3: Option<super::PetStatus> = std::option::Option::None;
+                let mut __f4: Option<Option<String>> = std::option::Option::None;
+                let mut __f5: Option<Option<String>> = std::option::Option::None;
+                while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
+                    match __field {
+                        __Field::F0 => {
+                            if __f0.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("id"));
+                            }
+                            __f0 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F1 => {
+                            if __f1.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("name"));
+                            }
+                            __f1 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F2 => {
+                            if __f2.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("priority"));
+                            }
+                            __f2 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F3 => {
+                            if __f3.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("status"));
+                            }
+                            __f3 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F4 => {
+                            if __f4.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("created_at"));
+                            }
+                            __f4 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F5 => {
+                            if __f5.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("updated_at"));
+                            }
+                            __f5 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::Ignore => {
+                            let _ = serde::de::MapAccess::next_value::<serde::de::IgnoredAny>(&mut __map)?;
+                        }
+                    }
+                }
+                let __f0 = __f0.ok_or_else(|| serde::de::Error::missing_field("id"))?;
+                let __f1 = __f1.ok_or_else(|| serde::de::Error::missing_field("name"))?;
+                let __f2 = __f2.flatten();
+                let __f3 = __f3.ok_or_else(|| serde::de::Error::missing_field("status"))?;
+                let __f4 = __f4.flatten();
+                let __f5 = __f5.flatten();
+                std::result::Result::Ok(PetWithMetadata {
+                    pet: super::Pet {
+                        id: __f0,
+                        name: __f1,
+                        priority: __f2,
+                        status: __f3,
+                    },
+                    pet_with_metadata_all_of2: super::PetWithMetadataAllOf2 {
+                        created_at: __f4,
+                        updated_at: __f5,
+                    },
+                })
+            }
+        }
+
+        serde::Deserializer::deserialize_struct(
+        deserializer, "PetWithMetadata", &["id", "name", "priority", "status", "created_at", "updated_at"], __Visitor,)
+    }
+}
+
+impl utoipa::PartialSchema for PetWithMetadata {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::AllOf(
+        utoipa::openapi::schema::AllOfBuilder::new()
+            .item(utoipa::openapi::RefOr::Ref(utoipa::openapi::Ref::from_schema_name("Pet"))).item(utoipa::openapi::RefOr::Ref(utoipa::openapi::Ref::from_schema_name("PetWithMetadataAllOf2"))).build()))
+    }
+}
+impl utoipa::ToSchema for PetWithMetadata {
+    fn name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("PetWithMetadata")
+    }
+    fn schemas(schemas: &mut std::vec::Vec<(std::string::String, utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>)>) {
+        if !schemas.iter().any(| (n, _)| n.as_str() == "Pet") {
+            schemas.push((
+            std::string::String::from("Pet"), <super::Pet as utoipa::PartialSchema >::schema(),));
+            <super::Pet as utoipa::ToSchema >::schemas(schemas);
+        }
+        if !schemas.iter().any(| (n, _)| n.as_str() == "PetWithMetadataAllOf2") {
+            schemas.push((
+            std::string::String::from("PetWithMetadataAllOf2"), <super::PetWithMetadataAllOf2 as utoipa::PartialSchema >::schema(),));
+            <super::PetWithMetadataAllOf2 as utoipa::ToSchema >::schemas(schemas);
+        }
+    }
 }

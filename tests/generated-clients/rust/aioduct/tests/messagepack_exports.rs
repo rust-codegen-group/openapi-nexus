@@ -890,3 +890,101 @@ fn messagepack_error_display_and_source_chains_are_complete() {
     );
     assert!(entry_err.to_string().contains("map entry \"a\""));
 }
+
+#[test]
+fn single_pass_serde_handles_extensible_and_tagged_choice_over_rmp_serde_and_json() {
+    // Fixed-length single-pass Serde on Extensible (additionalProperties) works over rmp-serde & JSON.
+    for extra in [
+        HashMap::new(),
+        HashMap::from([("alpha".to_owned(), 10_i64), ("beta".to_owned(), -5_i64)]),
+    ] {
+        let value = Extensible {
+            name: "record-1".to_owned(),
+            additional_properties: extra.clone(),
+        };
+        let mp = rmp_serde::to_vec_named(&value).unwrap();
+        let decoded_mp: Extensible = rmp_serde::from_slice(&mp).unwrap();
+        assert_eq!(decoded_mp.name, value.name);
+        assert_eq!(decoded_mp.additional_properties, extra);
+        // Must also match the dedicated MessagePack encoder's wire format!
+        assert_eq!(decode_extensible(&mp).unwrap().additional_properties, extra);
+
+        let json_bytes = serde_json::to_vec(&value).unwrap();
+        let decoded_json: Extensible = serde_json::from_slice(&json_bytes).unwrap();
+        assert_eq!(decoded_json.name, value.name);
+        assert_eq!(decoded_json.additional_properties, extra);
+    }
+
+    // Colliding declared key in additional_properties must be rejected before writing any bytes.
+    let clash = Extensible {
+        name: "record-1".to_owned(),
+        additional_properties: HashMap::from([("name".to_owned(), 99)]),
+    };
+    let mut partial_json = Vec::new();
+    assert!(serde_json::to_writer(&mut partial_json, &clash).is_err());
+    assert!(
+        partial_json.is_empty(),
+        "collision error must not write partial JSON bytes"
+    );
+    let mut partial_mp = Vec::new();
+    assert!(rmp_serde::encode::write_named(&mut partial_mp, &clash).is_err());
+    assert!(
+        partial_mp.is_empty(),
+        "collision error must not write partial MessagePack bytes"
+    );
+    assert!(serde_json::from_str::<Extensible>(r#"{"name":"a","name":"b"}"#).is_err());
+    assert!(serde_json::from_str::<Extensible>(r#"{"extra":1}"#).is_err());
+
+    // Choice internally tagged union with Option<Option<String>> preserves all 3 states on fast & cold paths.
+    for (label, json_fast, json_cold, expected_opt_note) in [
+        (
+            "absent",
+            r#"{"kind":"variant-a","value":7}"#,
+            r#"{"value":7,"kind":"variant-a"}"#,
+            None,
+        ),
+        (
+            "explicit-null",
+            r#"{"kind":"variant-a","opt-note":null,"value":7}"#,
+            r#"{"opt-note":null,"value":7,"kind":"variant-a"}"#,
+            Some(None),
+        ),
+        (
+            "present-value",
+            r#"{"kind":"variant-a","opt-note":"hi","value":7}"#,
+            r#"{"value":7,"opt-note":"hi","kind":"variant-a"}"#,
+            Some(Some("hi".to_owned())),
+        ),
+    ] {
+        for raw in [json_fast, json_cold] {
+            let decoded: Choice = serde_json::from_str(raw).unwrap();
+            let Choice::VariantA {
+                value,
+                note,
+                opt_note,
+            } = decoded
+            else {
+                panic!("{label}: expected VariantA");
+            };
+            assert_eq!(value, 7, "{label}");
+            assert_eq!(note, None, "{label}");
+            assert_eq!(opt_note, expected_opt_note, "{label}");
+
+            let mp = rmp_serde::to_vec_named(&Choice::VariantA {
+                value,
+                note,
+                opt_note: opt_note.clone(),
+            })
+            .unwrap();
+            let round_trip: Choice = rmp_serde::from_slice(&mp).unwrap();
+            let Choice::VariantA {
+                opt_note: rt_opt_note,
+                ..
+            } = round_trip
+            else {
+                panic!("{label}: expected VariantA on MsgPack round-trip");
+            };
+            assert_eq!(rt_opt_note, expected_opt_note, "{label}");
+        }
+    }
+}

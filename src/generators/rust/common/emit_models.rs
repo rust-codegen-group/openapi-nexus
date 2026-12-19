@@ -18,8 +18,8 @@ use crate::generators::request_inputs::{
 };
 use crate::generators::{ArtifactKind, GeneratorError};
 use crate::ir::types::{
-    IrEnum, IrEnumValueType, IrIntersection, IrObject, IrPrimitive, IrSchema, IrSchemaKind, IrSpec,
-    IrTaggedUnion, IrTypeExpr, TaggingStyle,
+    IrEnum, IrEnumValueType, IrObject, IrPrimitive, IrSchema, IrSchemaKind, IrSpec, IrTaggedUnion,
+    IrTypeExpr, TaggingStyle,
 };
 use heck::{ToPascalCase, ToSnakeCase};
 use sigil_stitch::error::SigilStitchError;
@@ -37,6 +37,7 @@ use sigil_stitch::type_name::TypeName;
 
 use super::config::{ExtraDeriveConfig, RustGeneratorConfig};
 use super::field_names::FieldNames;
+use super::model_serde::{self, SerdeSupportUsage};
 use super::record_shape::{references_nullable_alias, shared_nullable_record};
 use super::tagged_wire::TaggedWirePlans;
 
@@ -84,6 +85,7 @@ pub(crate) fn generate_model_files_with_messagepack(
     };
     let utoipa_enabled = config.utoipa.as_ref().is_some_and(|u| u.enabled);
     let wire_plans = TaggedWirePlans::build(ir, config.tagged_union_strategy.into());
+    let mut serde_usage = SerdeSupportUsage::default();
 
     // Schemas inlined into Internal/Adjacent tagged unions can be skipped as standalone files,
     // BUT only if no other schema references them by name (e.g. External/Untagged tuple variants).
@@ -155,10 +157,16 @@ pub(crate) fn generate_model_files_with_messagepack(
         } else {
             NullablePresence::Collapse
         };
-        let Some(file_spec) =
-            emit_model_file(schema, config, ir, &wire_plans, presence).map_err(|source| {
-                GeneratorError::emission(ArtifactKind::Model, &schema.name, source)
-            })?
+        let Some(file_spec) = emit_model_file(
+            schema,
+            config,
+            ir,
+            &wire_plans,
+            presence,
+            messagepack,
+            &mut serde_usage,
+        )
+        .map_err(|source| GeneratorError::emission(ArtifactKind::Model, &schema.name, source))?
         else {
             continue;
         };
@@ -186,6 +194,9 @@ pub(crate) fn generate_model_files_with_messagepack(
 
     // mod.rs that re-exports all model modules
     let mut mod_content = String::from(header);
+    if let Some(runtime_file) = serde_usage.build_file(header) {
+        files.push(runtime_file);
+    }
     for entry in &mod_entries {
         mod_content.push_str(&format!("mod {entry};\npub use {entry}::*;\n"));
     }
@@ -243,9 +254,17 @@ fn emit_model_file(
     ir: &IrSpec,
     wire_plans: &TaggedWirePlans<'_>,
     presence: NullablePresence,
+    messagepack: Option<&crate::generators::messagepack::Plan<'_>>,
+    serde_usage: &mut SerdeSupportUsage,
 ) -> Result<Option<FileSpec>, SigilStitchError> {
     let extra = config.extra_derives.as_ref();
     let utoipa_enabled = config.utoipa.as_ref().is_some_and(|u| u.enabled);
+    let serde_ctx = model_serde::ModelSerdeContext {
+        config,
+        ir,
+        wire_plans,
+        messagepack,
+    };
     let per_type_cfg = extra
         .and_then(|e| e.per_type.as_ref())
         .and_then(|m| m.get(&schema.name));
@@ -255,6 +274,17 @@ fn emit_model_file(
                 per_type_cfg.or_else(|| extra.and_then(|e| e.structs.as_ref())),
                 utoipa_enabled,
             );
+            if let Some(additional_expr) = &obj.additional_properties {
+                return model_serde::emit_object_with_additional(
+                    schema,
+                    obj,
+                    additional_expr,
+                    derives.as_ref(),
+                    &serde_ctx,
+                    presence,
+                )
+                .map(Some);
+            }
             return emit_object(schema, obj, derives.as_ref(), ir, wire_plans, presence).map(Some);
         }
         IrSchemaKind::Enum(en) => {
@@ -282,10 +312,28 @@ fn emit_model_file(
                 utoipa_enabled,
             );
             if let Some(record) = shared_nullable_record(i, ir) {
+                if let Some(additional_expr) = &record.additional_properties {
+                    return model_serde::emit_object_with_additional(
+                        schema,
+                        &record,
+                        additional_expr,
+                        derives.as_ref(),
+                        &serde_ctx,
+                        presence,
+                    )
+                    .map(Some);
+                }
                 return emit_object(schema, &record, derives.as_ref(), ir, wire_plans, presence)
                     .map(Some);
             }
-            return emit_intersection(schema, i, derives.as_ref()).map(Some);
+            return model_serde::emit_intersection(
+                schema,
+                i,
+                derives.as_ref(),
+                &serde_ctx,
+                serde_usage,
+            )
+            .map(Some);
         }
         IrSchemaKind::TaggedUnion(tu) => {
             let derives = per_type_cfg.or_else(|| extra.and_then(|e| e.unions.as_ref()));
@@ -301,15 +349,33 @@ fn emit_model_file(
                 )
                 .map(Some);
             }
-            return emit_tagged_union(
-                schema,
-                tu,
-                derives,
-                ir,
-                wire_plans,
-                utoipa_enabled,
-                presence,
-            );
+            match &tu.tagging {
+                TaggingStyle::Internal => {
+                    return model_serde::emit_tagged_union(
+                        schema,
+                        tu,
+                        model_serde::TaggingForm::Internal,
+                        derives,
+                        &serde_ctx,
+                        presence,
+                        serde_usage,
+                    );
+                }
+                TaggingStyle::Adjacent { content_field } => {
+                    return model_serde::emit_tagged_union(
+                        schema,
+                        tu,
+                        model_serde::TaggingForm::Adjacent { content_field },
+                        derives,
+                        &serde_ctx,
+                        presence,
+                        serde_usage,
+                    );
+                }
+                TaggingStyle::External => {
+                    return emit_external_tagged_union(schema, tu, derives, utoipa_enabled);
+                }
+            }
         }
     })
 }
@@ -384,57 +450,26 @@ fn serde_rename(wire: &str) -> Result<CodeBlock, SigilStitchError> {
 
 /// Whether optional nullable fields preserve absence vs explicit `null` as `Option<Option<T>>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NullablePresence {
+pub(super) enum NullablePresence {
     Collapse,
     Preserve,
-}
-
-enum RecordContext<'a> {
-    Struct {
-        utoipa: bool,
-        presence: NullablePresence,
-    },
-    Internal {
-        tag: &'a str,
-        presence: NullablePresence,
-    },
-    Adjacent,
 }
 
 /// The raw decoder, when needed, is shared by all fields in one model file.
 fn object_fields<'ir>(
     obj: &'ir IrObject,
-    context: RecordContext<'_>,
+    utoipa: bool,
+    presence: NullablePresence,
     ir: &'ir IrSpec,
     wire_plans: &TaggedWirePlans<'ir>,
 ) -> Result<(Vec<FieldSpec>, bool), SigilStitchError> {
-    let mut names = FieldNames::for_record(obj.additional_properties.is_some());
+    let mut names = FieldNames::for_record(false);
     let mut fields = Vec::new();
     let mut needs_raw = false;
-    let (visibility, map_type): (Visibility, fn(&str, &str) -> TypeName) = match context {
-        RecordContext::Struct { .. } => (Visibility::Public, TypeName::qualified),
-        RecordContext::Internal { .. } | RecordContext::Adjacent => {
-            (Visibility::Inherited, TypeName::importable)
-        }
-    };
+    let preserve = presence == NullablePresence::Preserve;
     for (wire, prop) in &obj.properties {
-        // Allocate even the internal tag so colliding names match the standalone
-        // struct. An adjacent discriminator belongs to the envelope, not its payload.
         let name = names.allocate(wire);
-        if matches!(context, RecordContext::Internal { tag, .. } if wire == tag) {
-            continue;
-        }
         let mut ty = rust_model_type(&prop.type_expr);
-        let preserve = matches!(
-            context,
-            RecordContext::Struct {
-                presence: NullablePresence::Preserve,
-                ..
-            } | RecordContext::Internal {
-                presence: NullablePresence::Preserve,
-                ..
-            }
-        );
         let double_option = preserve && !prop.required && prop.nullable;
         let present_nullable_alias = preserve
             && !prop.required
@@ -448,10 +483,8 @@ fn object_fields<'ir>(
         } else if wrap_option {
             ty = TypeName::optional(ty);
         }
-        let mut field = FieldSpec::builder(&name, ty).visibility(visibility);
-        if matches!(context, RecordContext::Struct { .. })
-            && let Some(description) = &prop.description
-        {
+        let mut field = FieldSpec::builder(&name, ty).visibility(Visibility::Public);
+        if let Some(description) = &prop.description {
             for line in description.lines() {
                 field = field.doc(line);
             }
@@ -480,23 +513,11 @@ fn object_fields<'ir>(
                 }
             })?;
             field = field.annotation(serde.__sigil_trim_trailing_newline());
-            if prop.required && matches!(context, RecordContext::Struct { utoipa: true, .. }) {
+            if prop.required && utoipa {
                 field = field.annotate(AnnotationSpec::new("schema").arg("required = true"));
             }
         }
         fields.push(field.build()?);
-    }
-    if let Some(additional) = &obj.additional_properties {
-        let ty = crate::generators::type_application(
-            map_type("std::collections", "HashMap"),
-            vec![TypeName::primitive("String"), rust_model_type(additional)],
-        );
-        fields.push(
-            FieldSpec::builder("additional_properties", ty)
-                .visibility(visibility)
-                .annotate(AnnotationSpec::new("serde").arg("flatten"))
-                .build()?,
-        );
     }
     Ok((fields, needs_raw))
 }
@@ -534,12 +555,7 @@ fn emit_object(
             .iter()
             .any(|path| path.trim_start_matches("::") == "utoipa::ToSchema")
     });
-    let (fields, needs_raw) = object_fields(
-        obj,
-        RecordContext::Struct { utoipa, presence },
-        ir,
-        wire_plans,
-    )?;
+    let (fields, needs_raw) = object_fields(obj, utoipa, presence, ir, wire_plans)?;
     let mut declaration = model_declaration(schema, TypeKind::Struct, extra);
     for field in fields {
         declaration = declaration.add_field(field);
@@ -858,71 +874,30 @@ fn primitive_variant_name(p: &IrPrimitive) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// TaggedUnion -> serde-tagged enum
+// Externally tagged union -> derived serde enum (already single-pass streaming)
 // ---------------------------------------------------------------------------
 
-fn emit_tagged_union(
+fn emit_external_tagged_union(
     schema: &IrSchema,
     tu: &IrTaggedUnion,
     extra: Option<&ExtraDeriveConfig>,
-    ir: &IrSpec,
-    wire_plans: &TaggedWirePlans<'_>,
     utoipa_enabled: bool,
-    presence: NullablePresence,
 ) -> Result<Option<FileSpec>, SigilStitchError> {
     if tu.variants.is_empty() {
         return Ok(None);
     }
 
     let mut declaration = model_declaration(schema, TypeKind::Enum, extra);
-    let tag = tu.discriminator_field.as_str();
-    let tagging = match &tu.tagging {
-        TaggingStyle::Internal => Some(sigil_quote!(RustLang { #[serde(tag = $S(tag))] })?),
-        TaggingStyle::Adjacent { content_field } => Some(sigil_quote!(RustLang {
-            #[serde(tag = $S(tag), content = $S(content_field))]
-        })?),
-        TaggingStyle::External => None,
-    };
-    if let Some(attr) = tagging {
-        declaration = declaration.annotation(attr.__sigil_trim_trailing_newline());
-    }
-    let mut needs_raw = false;
-    for (index, (variant, variant_name)) in tu
-        .variants
-        .iter()
-        .zip(tagged_union_variants(tu))
-        .enumerate()
-    {
+    for (variant, variant_name) in tu.variants.iter().zip(tagged_union_variants(tu)) {
         let mut case = EnumVariantSpec::builder(&variant_name);
         if variant_name != variant.discriminator_value {
             case = case.annotation(serde_rename(&variant.discriminator_value)?);
         }
-        if !matches!(tu.tagging, TaggingStyle::External)
-            && let Some(obj) = resolve_object(&variant.content_type, ir)
-        {
-            // An adjacent union can mix projected content with tag-only cases.
-            // A tag-only case retains its envelope in the IR and must stay a unit.
-            let context = if let TaggingStyle::Adjacent { content_field } = &tu.tagging
-                && wire_plans
-                    .authored(&schema.name)
-                    .is_none_or(|plan| plan.branch_requires_property(index, content_field))
-            {
-                RecordContext::Adjacent
-            } else {
-                RecordContext::Internal { tag, presence }
-            };
-            let (fields, raw) = object_fields(obj, context, ir, wire_plans)?;
-            needs_raw |= raw;
-            for field in fields {
-                case = case.record_payload_field(field);
-            }
-        } else {
-            case = case.positional_payload(rust_model_type(&variant.content_type));
-        }
+        case = case.positional_payload(rust_model_type(&variant.content_type));
         declaration = declaration.add_variant(case.build()?);
     }
 
-    let mut fsb = model_file(schema, declaration.build()?, needs_raw)?;
+    let mut fsb = model_file(schema, declaration.build()?, false)?;
     if utoipa_enabled {
         let variant_types: Vec<TypeName> = tu
             .variants
@@ -934,32 +909,6 @@ fn emit_tagged_union(
     }
 
     fsb.build().map(Some)
-}
-
-// ---------------------------------------------------------------------------
-// Intersection -> flattened struct
-// ---------------------------------------------------------------------------
-
-fn emit_intersection(
-    schema: &IrSchema,
-    inter: &IrIntersection,
-    extra: Option<&ExtraDeriveConfig>,
-) -> Result<FileSpec, SigilStitchError> {
-    let mut names = FieldNames::default();
-    let mut declaration = model_declaration(schema, TypeKind::Struct, extra);
-    for (i, member) in inter.members.iter().enumerate() {
-        let name = match member {
-            IrTypeExpr::Named(n) => names.allocate(n),
-            _ => names.allocate(&format!("member_{i}")),
-        };
-        declaration = declaration.add_field(
-            FieldSpec::builder(&name, rust_model_type(member))
-                .visibility(Visibility::Public)
-                .annotate(AnnotationSpec::new("serde").arg("flatten"))
-                .build()?,
-        );
-    }
-    model_file(schema, declaration.build()?, false)?.build()
 }
 
 // ---------------------------------------------------------------------------
@@ -986,6 +935,14 @@ pub(super) fn build_utoipa_one_of_impl(
         })?)
         .build()?
         .emit(&Rust::new(), DeclarationContext::Member)?;
+    build_utoipa_schema_pair(name, schema, None)
+}
+
+pub(super) fn build_utoipa_schema_pair(
+    name: &str,
+    schema_method: CodeBlock,
+    schemas_method: Option<CodeBlock>,
+) -> Result<CodeBlock, SigilStitchError> {
     let schema_name = FunSpec::builder("name")
         // TypeArgument cannot represent lifetimes in sigil-stitch 0.7.5.
         .returns(vec![crate::generators::type_application(
@@ -997,14 +954,26 @@ pub(super) fn build_utoipa_one_of_impl(
         .emit(&Rust::new(), DeclarationContext::Member)?;
     // No trait-implementation spec exists; keep the methods structured and
     // quote only the surrounding implementation blocks.
-    sigil_quote!(RustLang {
-        impl utoipa::PartialSchema for $N(name) {
-            $C(schema)
-        }
-        impl utoipa::ToSchema for $N(name) {
-            $C(schema_name)
-        }
-    })
+    if let Some(schemas_method) = schemas_method {
+        sigil_quote!(RustLang {
+            impl utoipa::PartialSchema for $N(name) {
+                $C(schema_method)
+            }
+            impl utoipa::ToSchema for $N(name) {
+                $C(schema_name)
+                $C(schemas_method)
+            }
+        })
+    } else {
+        sigil_quote!(RustLang {
+            impl utoipa::PartialSchema for $N(name) {
+                $C(schema_method)
+            }
+            impl utoipa::ToSchema for $N(name) {
+                $C(schema_name)
+            }
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1251,7 +1220,7 @@ mod tests {
     use sigil_stitch::assert_rendered;
 
     #[test]
-    fn required_nullable_keyword_keeps_both_attributes_on_inline_fields() {
+    fn required_nullable_keyword_keeps_both_attributes_on_struct_fields() {
         let spec = crate::parser::parse_content_yaml_v31(
             r#"openapi: 3.1.0
 info: {title: Fields, version: '1'}
@@ -1276,36 +1245,30 @@ components:
         let IrSchemaKind::Object(obj) = &ir.schemas["Item"].kind else {
             panic!("expected an object")
         };
-        let (fields, _) = object_fields(
-            obj,
-            RecordContext::Internal {
-                tag: "self",
-                presence: NullablePresence::Collapse,
-            },
-            &ir,
-            &plans,
-        )
-        .unwrap();
-        let mut case = EnumVariantSpec::builder("Item");
+        let (fields, _) =
+            object_fields(obj, false, NullablePresence::Collapse, &ir, &plans).unwrap();
+        let mut declaration = TypeSpec::builder("Item", TypeKind::Struct);
         for field in fields {
-            case = case.record_payload_field(field);
+            declaration = declaration.add_field(field);
         }
-        let declaration = TypeSpec::builder("Choice", TypeKind::Enum)
-            .add_variant(case.build().unwrap())
-            .build()
-            .unwrap();
         assert_rendered!(
             Rust::new(),
             width = 100,
-            declaration.emit(&Rust::new()).unwrap().pop().unwrap(),
-            r#"enum Choice {
-    Item {
-        #[serde(rename = "box")]
-        #[serde(deserialize_with = "Option::deserialize")]
-        r#box: Option<String>,
-        #[serde(rename = "self_")]
-        self_2: String,
-    },
+            declaration
+                .build()
+                .unwrap()
+                .emit(&Rust::new())
+                .unwrap()
+                .pop()
+                .unwrap(),
+            r#"struct Item {
+    #[serde(rename = "box")]
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub r#box: Option<String>,
+    #[serde(rename = "self")]
+    pub self_: String,
+    #[serde(rename = "self_")]
+    pub self_2: String,
 }
 "#
         );

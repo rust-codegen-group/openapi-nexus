@@ -4,12 +4,193 @@
 // Intersection Type with Nullable Reference Test — 1.0.0
 // Test fixture for allOf intersection types with nullable reference properties
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Baz {
-    #[serde(flatten)]
     pub foo: super::Foo,
-    #[serde(flatten)]
     pub baz_all_of2: super::BazAllOf2,
+}
+
+impl serde::Serialize for Baz {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
+    S::Error> {
+        let mut __len: usize = 5usize;
+        if self.baz_all_of2.meta_data.is_some() {
+            __len += 1;
+        }
+        let mut __state = serde::Serializer::serialize_struct(serializer, "Baz", __len)?;
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "count1", &self.foo.count1)?;
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "count2", &self.foo.count2)?;
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "createdAt", &self.foo.created_at)?;
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "id", &self.foo.id)?;
+        serde::ser::SerializeStruct::serialize_field(&mut __state, "status", &self.foo.status)?;
+        if let std::option::Option::Some(__v) = &self.baz_all_of2.meta_data {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "metaData", __v)?;
+        }
+        serde::ser::SerializeStruct::end(__state)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Baz {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
+    D::Error> {
+        struct __Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for __Visitor {
+            type Value = Baz;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("struct Baz")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
+                let __f0: i64 =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(0usize, &self))?;
+                let __f1: i64 =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(1usize, &self))?;
+                let __f2: String =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(2usize, &self))?;
+                let __f3: String =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(3usize, &self))?;
+                let __f4: String =
+                serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(4usize, &self))?;
+                let __f5: Option<super::Bar> =
+                serde::de::SeqAccess::next_element::<Option<super::Bar>>(&mut __seq)?.flatten();
+                std::result::Result::Ok(Baz {
+                    foo: super::Foo {
+                        count1: __f0,
+                        count2: __f1,
+                        created_at: __f2,
+                        id: __f3,
+                        status: __f4,
+                    },
+                    baz_all_of2: super::BazAllOf2 {
+                        meta_data: __f5,
+                    },
+                })
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+            self, mut __map: A,) -> std::result::Result<Self::Value, A::Error> {
+                enum __Field {
+                    F0,
+                    F1,
+                    F2,
+                    F3,
+                    F4,
+                    F5,
+                    Ignore,
+                }
+
+                impl<'de> serde::Deserialize<'de> for __Field {
+                    #[inline]
+                    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                        struct __FieldVisitor;
+
+                        impl<'de> serde::de::Visitor<'de> for __FieldVisitor {
+                            type Value = __Field;
+
+                            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                                f.write_str("field identifier")
+                            }
+
+                            #[inline]
+                            fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                                match v {
+                                    "count1" => std::result::Result::Ok(__Field::F0),
+                                    "count2" => std::result::Result::Ok(__Field::F1),
+                                    "createdAt" => std::result::Result::Ok(__Field::F2),
+                                    "id" => std::result::Result::Ok(__Field::F3),
+                                    "status" => std::result::Result::Ok(__Field::F4),
+                                    "metaData" => std::result::Result::Ok(__Field::F5),
+                                    _ => std::result::Result::Ok(__Field::Ignore),
+                                }
+                            }
+
+
+                            #[inline]
+                            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {
+                                match std::str::from_utf8(v) {
+                                    std::result::Result::Ok(s) => self.visit_str(s),
+                                    std::result::Result::Err(_) => std::result::Result::Ok(__Field::Ignore),
+                                }
+                            }
+                        }
+
+                        serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
+                    }
+                }
+                let mut __f0: Option<i64> = std::option::Option::None;
+                let mut __f1: Option<i64> = std::option::Option::None;
+                let mut __f2: Option<String> = std::option::Option::None;
+                let mut __f3: Option<String> = std::option::Option::None;
+                let mut __f4: Option<String> = std::option::Option::None;
+                let mut __f5: Option<Option<super::Bar>> = std::option::Option::None;
+                while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
+                    match __field {
+                        __Field::F0 => {
+                            if __f0.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("count1"));
+                            }
+                            __f0 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F1 => {
+                            if __f1.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("count2"));
+                            }
+                            __f1 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F2 => {
+                            if __f2.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("createdAt"));
+                            }
+                            __f2 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F3 => {
+                            if __f3.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("id"));
+                            }
+                            __f3 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F4 => {
+                            if __f4.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("status"));
+                            }
+                            __f4 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::F5 => {
+                            if __f5.is_some() {
+                                return std::result::Result::Err(serde::de::Error::duplicate_field("metaData"));
+                            }
+                            __f5 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                        }
+                        __Field::Ignore => {
+                            let _ = serde::de::MapAccess::next_value::<serde::de::IgnoredAny>(&mut __map)?;
+                        }
+                    }
+                }
+                let __f0 = __f0.ok_or_else(|| serde::de::Error::missing_field("count1"))?;
+                let __f1 = __f1.ok_or_else(|| serde::de::Error::missing_field("count2"))?;
+                let __f2 = __f2.ok_or_else(|| serde::de::Error::missing_field("createdAt"))?;
+                let __f3 = __f3.ok_or_else(|| serde::de::Error::missing_field("id"))?;
+                let __f4 = __f4.ok_or_else(|| serde::de::Error::missing_field("status"))?;
+                let __f5 = __f5.flatten();
+                std::result::Result::Ok(Baz {
+                    foo: super::Foo {
+                        count1: __f0,
+                        count2: __f1,
+                        created_at: __f2,
+                        id: __f3,
+                        status: __f4,
+                    },
+                    baz_all_of2: super::BazAllOf2 {
+                        meta_data: __f5,
+                    },
+                })
+            }
+        }
+
+        serde::Deserializer::deserialize_struct(
+        deserializer, "Baz", &["count1", "count2", "createdAt", "id", "status", "metaData"], __Visitor,)
+    }
 }

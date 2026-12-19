@@ -12,3 +12,4 @@
 pub mod apis;
 pub mod models;
 pub mod runtime;
+mod serde_runtime;

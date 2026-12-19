@@ -312,6 +312,47 @@ fn rmp_serde_independent_oracle_interoperates_in_both_directions() {
         let client_bytes = encode_server_event(&client_event).unwrap();
         let decoded: ServerEvent = rmp_serde::from_slice(&client_bytes).unwrap();
         assert_eq!(decoded, server_event);
+
+        // Generated Serde impl on ClientEvent also round-trips over rmp-serde and JSON,
+        // including out-of-order (tag-last) maps with binary `serde_bytes` payloads.
+        let serde_mp = rmp_serde::to_vec_named(&client_event).unwrap();
+        assert_eq!(
+            rmp_serde::from_slice::<ClientEvent>(&serde_mp).unwrap(),
+            client_event
+        );
+        assert_eq!(
+            rmp_serde::from_slice::<ServerEvent>(&serde_mp).unwrap(),
+            server_event
+        );
+        let serde_json_bytes = serde_json::to_vec(&client_event).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<ClientEvent>(&serde_json_bytes).unwrap(),
+            client_event
+        );
+    }
+
+    // Explicitly verify cold-path (tag last) MessagePack deserialization preserves binary bytes
+    // and Option<Option<String>> presence inside nested ServerRecord.
+    for (label, revision) in [
+        (None, None),
+        (Some(None), None),
+        (Some(Some("cold-path")), Some(11)),
+    ] {
+        let (server_rec, client_rec) = sample_pair(label, revision);
+        #[derive(Serialize)]
+        struct TagLastEvent<'a> {
+            record: &'a ServerRecord,
+            kind: &'static str,
+        }
+        let cold_mp = rmp_serde::to_vec_named(&TagLastEvent {
+            record: &server_rec,
+            kind: "record-added",
+        })
+        .unwrap();
+        assert_eq!(
+            rmp_serde::from_slice::<ClientEvent>(&cold_mp).unwrap(),
+            ClientEvent::RecordAdded { record: client_rec }
+        );
     }
 }
 

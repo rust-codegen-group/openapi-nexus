@@ -4,34 +4,321 @@
 // Utoipa Mixed Types Test — 1.0.0
 // Test fixture covering all schema kinds with utoipa enabled
 
-use serde::{Deserialize, Serialize};
-
 /// A feed source configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Debug, Clone)]
 pub enum FeedSource {
-    #[serde(rename = "s3")]
     S3 {
         bucket: String,
         key: String,
     },
-    #[serde(rename = "http")]
     Http {
-        #[serde(skip_serializing_if = "Option::is_none", default)]
         headers: Option<std::collections::HashMap<String, String>>,
         url: String,
     },
 }
 
+impl serde::Serialize for FeedSource {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
+    S::Error> {
+        match self {
+            Self::S3 {
+                bucket: __f0,
+                key: __f1,
+            }
+            => {
+                let __len: usize = 3usize;
+                let mut __state = serde::Serializer::serialize_struct(serializer, "S3", __len)?;
+                serde::ser::SerializeStruct::serialize_field(&mut __state, "type", "s3")?;
+                serde::ser::SerializeStruct::serialize_field(&mut __state, "bucket", __f0)?;
+                serde::ser::SerializeStruct::serialize_field(&mut __state, "key", __f1)?;
+                serde::ser::SerializeStruct::end(__state)
+            }
+            Self::Http {
+                headers: __f0,
+                url: __f1,
+            }
+            => {
+                let mut __len: usize = 2usize;
+                if __f0.is_some() {
+                    __len += 1;
+                }
+                let mut __state = serde::Serializer::serialize_struct(serializer, "Http", __len)?;
+                serde::ser::SerializeStruct::serialize_field(&mut __state, "type", "http")?;
+                if let std::option::Option::Some(__v) = __f0 {
+                    serde::ser::SerializeStruct::serialize_field(&mut __state, "headers", __v)?;
+                }
+                serde::ser::SerializeStruct::serialize_field(&mut __state, "url", __f1)?;
+                serde::ser::SerializeStruct::end(__state)
+            }
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FeedSource {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
+    D::Error> {
+        #[derive(Clone, Copy)]
+        enum __Tag {
+            V0,
+            V1,
+        }
+
+        impl<'de> serde::Deserialize<'de> for __Tag {
+            #[inline]
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                struct __TagVisitor;
+
+                impl<'de> serde::de::Visitor<'de> for __TagVisitor {
+                    type Value = __Tag;
+
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("variant identifier")
+                    }
+
+                    #[inline]
+                    fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                        match v {
+                            "s3" => std::result::Result::Ok(__Tag::V0),
+                            "http" => std::result::Result::Ok(__Tag::V1),
+                            _ => std::result::Result::Err(serde::de::Error::unknown_variant(
+                            v, &["s3", "http"],)),
+                        }
+                    }
+
+                    #[inline]
+                    fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {
+                        match std::str::from_utf8(v) {
+                            std::result::Result::Ok(s) => self.visit_str(s),
+                            std::result::Result::Err(_) => std::result::Result::Err(serde::de::Error::invalid_value(
+                            serde::de::Unexpected::Bytes(v), &self,)),
+                        }
+                    }
+                }
+
+                serde::Deserializer::deserialize_identifier(deserializer, __TagVisitor)
+            }
+        }
+        fn __decode_v0 < 'de, A: serde::de::MapAccess<'de> >(
+        mut __map: A,) -> std::result::Result<FeedSource, A::Error> {
+            enum __Field {
+                F0,
+                F1,
+                Tag,
+                Ignore,
+            }
+
+            impl<'de> serde::Deserialize<'de> for __Field {
+                #[inline]
+                fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                    struct __FieldVisitor;
+
+                    impl<'de> serde::de::Visitor<'de> for __FieldVisitor {
+                        type Value = __Field;
+
+                        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                            f.write_str("field identifier")
+                        }
+
+                        #[inline]
+                        fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                            match v {
+                                "bucket" => std::result::Result::Ok(__Field::F0),
+                                "key" => std::result::Result::Ok(__Field::F1),
+                                "type" => std::result::Result::Ok(__Field::Tag),
+                                _ => std::result::Result::Ok(__Field::Ignore),
+                            }
+                        }
+
+
+                        #[inline]
+                        fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {
+                            match std::str::from_utf8(v) {
+                                std::result::Result::Ok(s) => self.visit_str(s),
+                                std::result::Result::Err(_) => std::result::Result::Ok(__Field::Ignore),
+                            }
+                        }
+                    }
+
+                    serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
+                }
+            }
+            let mut __f0: Option<String> = std::option::Option::None;
+            let mut __f1: Option<String> = std::option::Option::None;
+            while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
+                match __field {
+                    __Field::F0 => {
+                        if __f0.is_some() {
+                            return std::result::Result::Err(serde::de::Error::duplicate_field("bucket"));
+                        }
+                        __f0 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                    }
+                    __Field::F1 => {
+                        if __f1.is_some() {
+                            return std::result::Result::Err(serde::de::Error::duplicate_field("key"));
+                        }
+                        __f1 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                    }
+                    __Field::Tag => {
+                        return std::result::Result::Err(serde::de::Error::duplicate_field("type"));
+                    }
+                    __Field::Ignore => {
+                        let _ = serde::de::MapAccess::next_value::<serde::de::IgnoredAny>(&mut __map)?;
+                    }
+                }
+            }
+            let __f0 = __f0.ok_or_else(|| serde::de::Error::missing_field("bucket"))?;
+            let __f1 = __f1.ok_or_else(|| serde::de::Error::missing_field("key"))?;
+            std::result::Result::Ok(FeedSource::S3 {
+                bucket: __f0,
+                key: __f1,
+            })
+        }
+        fn __decode_v1 < 'de, A: serde::de::MapAccess<'de> >(
+        mut __map: A,) -> std::result::Result<FeedSource, A::Error> {
+            enum __Field {
+                F0,
+                F1,
+                Tag,
+                Ignore,
+            }
+
+            impl<'de> serde::Deserialize<'de> for __Field {
+                #[inline]
+                fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                    struct __FieldVisitor;
+
+                    impl<'de> serde::de::Visitor<'de> for __FieldVisitor {
+                        type Value = __Field;
+
+                        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                            f.write_str("field identifier")
+                        }
+
+                        #[inline]
+                        fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                            match v {
+                                "headers" => std::result::Result::Ok(__Field::F0),
+                                "url" => std::result::Result::Ok(__Field::F1),
+                                "type" => std::result::Result::Ok(__Field::Tag),
+                                _ => std::result::Result::Ok(__Field::Ignore),
+                            }
+                        }
+
+
+                        #[inline]
+                        fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {
+                            match std::str::from_utf8(v) {
+                                std::result::Result::Ok(s) => self.visit_str(s),
+                                std::result::Result::Err(_) => std::result::Result::Ok(__Field::Ignore),
+                            }
+                        }
+                    }
+
+                    serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
+                }
+            }
+            let mut __f0: Option<Option<std::collections::HashMap<String,
+            String>>> = std::option::Option::None;
+            let mut __f1: Option<String> = std::option::Option::None;
+            while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
+                match __field {
+                    __Field::F0 => {
+                        if __f0.is_some() {
+                            return std::result::Result::Err(serde::de::Error::duplicate_field("headers"));
+                        }
+                        __f0 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                    }
+                    __Field::F1 => {
+                        if __f1.is_some() {
+                            return std::result::Result::Err(serde::de::Error::duplicate_field("url"));
+                        }
+                        __f1 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                    }
+                    __Field::Tag => {
+                        return std::result::Result::Err(serde::de::Error::duplicate_field("type"));
+                    }
+                    __Field::Ignore => {
+                        let _ = serde::de::MapAccess::next_value::<serde::de::IgnoredAny>(&mut __map)?;
+                    }
+                }
+            }
+            let __f0 = __f0.flatten();
+            let __f1 = __f1.ok_or_else(|| serde::de::Error::missing_field("url"))?;
+            std::result::Result::Ok(FeedSource::Http {
+                headers: __f0,
+                url: __f1,
+            })
+        }
+
+        #[cold]
+        #[inline (never)]
+        fn __decode_cold<'de, A: serde::de::MapAccess<'de>>(
+        mut __map: A, __first_key: crate::serde_runtime::BufKey<'de>, __hr: bool,) -> std::result::Result<FeedSource, A::Error> {
+            let (__tag, __buffered) = crate::serde_runtime::read_until_tag::<_, __Tag>(
+            &mut __map, "type", __first_key,)?;
+            match __tag {
+                __Tag::V0 => __decode_v0(
+                crate::serde_runtime::ReplayMapAccess::new(__buffered, __map, __hr),),
+                __Tag::V1 => __decode_v1(
+                crate::serde_runtime::ReplayMapAccess::new(__buffered, __map, __hr),),
+            }
+        }
+
+        struct __Visitor(bool);
+
+        impl<'de> serde::de::Visitor<'de> for __Visitor {
+            type Value = FeedSource;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("internally tagged enum FeedSource")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+            self, mut __map: A,) -> std::result::Result<Self::Value, A::Error> {
+                match serde::de::MapAccess::next_key_seed(
+                &mut __map, crate::serde_runtime::TagOrKeySeed("type"),)? {
+                    std::option::Option::Some(crate::serde_runtime::TagOrKey::Tag) => {
+                        match serde::de::MapAccess::next_value::<__Tag>(&mut __map)? {
+                            __Tag::V0 => __decode_v0(__map),
+                            __Tag::V1 => __decode_v1(__map),
+                        }
+                    }
+                    std::option::Option::Some(crate::serde_runtime::TagOrKey::Other(__k)) => {
+                        __decode_cold(__map, __k, self.0)
+                    }
+                    std::option::Option::None => {
+                        std::result::Result::Err(serde::de::Error::missing_field("type"))
+                    }
+                }
+            }
+        }
+
+        let __hr = serde::Deserializer::is_human_readable(&deserializer);
+        serde::Deserializer::deserialize_map(deserializer, __Visitor(__hr))
+    }
+}
+
 impl utoipa::PartialSchema for FeedSource {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        utoipa::openapi::schema::Schema::OneOf(
+        utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::OneOf(
         utoipa::openapi::schema::OneOfBuilder::new()
-            .item(<super::S3Source as utoipa::PartialSchema >::schema()).item(<super::HttpSource as utoipa::PartialSchema >::schema()).build()).into()
+            .item(utoipa::openapi::RefOr::Ref(utoipa::openapi::Ref::from_schema_name("S3Source"))).item(utoipa::openapi::RefOr::Ref(utoipa::openapi::Ref::from_schema_name("HttpSource"))).build()))
     }
 }
 impl utoipa::ToSchema for FeedSource {
     fn name() -> std::borrow::Cow<'static, str> {
         std::borrow::Cow::Borrowed("FeedSource")
+    }
+    fn schemas(schemas: &mut std::vec::Vec<(std::string::String, utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>)>) {
+        if !schemas.iter().any(| (n, _)| n.as_str() == "S3Source") {
+            schemas.push((
+            std::string::String::from("S3Source"), <super::S3Source as utoipa::PartialSchema >::schema(),));
+            <super::S3Source as utoipa::ToSchema >::schemas(schemas);
+        }
+        if !schemas.iter().any(| (n, _)| n.as_str() == "HttpSource") {
+            schemas.push((
+            std::string::String::from("HttpSource"), <super::HttpSource as utoipa::PartialSchema >::schema(),));
+            <super::HttpSource as utoipa::ToSchema >::schemas(schemas);
+        }
     }
 }

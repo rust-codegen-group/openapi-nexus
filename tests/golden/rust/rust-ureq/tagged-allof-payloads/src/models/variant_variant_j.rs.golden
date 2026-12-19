@@ -3,12 +3,40 @@
 //
 // Tagged allOf payload preservation — 1.0.0
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct VariantVariantJ {
-    #[serde(flatten)]
     pub first_shape: super::FirstShape,
-    #[serde(flatten)]
     pub second_shape: super::SecondShape,
+}
+
+impl serde::Serialize for VariantVariantJ {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
+    S::Error> {
+        let mut __merger = crate::serde_runtime::BufMapMerger::new(
+        serde::Serializer::is_human_readable(&serializer),);
+        __merger.merge_member::<_, S::Error>(&self.first_shape)?;
+        __merger.merge_member::<_, S::Error>(&self.second_shape)?;
+        __merger.finish(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VariantVariantJ {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
+    D::Error> {
+        let __hr = serde::Deserializer::is_human_readable(&deserializer);
+        let __raw = < crate::serde_runtime::BufValue<'de> as serde::Deserialize<'de> >::deserialize(deserializer)?;
+        if !matches!(__raw, crate::serde_runtime::BufValue::Map(_)) {
+            return std::result::Result::Err(serde::de::Error::custom(
+            "expected an object for allOf intersection",));
+        }
+        let __m0: super::FirstShape = serde::Deserialize::deserialize(
+        crate::serde_runtime::BufRefDeserializer::<D::Error>::new(&__raw, __hr),)?;
+        let __m1: super::SecondShape = serde::Deserialize::deserialize(
+        crate::serde_runtime::BufDeserializer::<D::Error>::new(__raw, __hr),)?;
+        let __value = Self {
+            first_shape: __m0,
+            second_shape: __m1,
+        };
+        std::result::Result::Ok(__value)
+    }
 }

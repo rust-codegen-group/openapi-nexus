@@ -3,6 +3,7 @@ pub mod emit_api;
 pub mod emit_models;
 pub(super) mod field_names;
 mod matching;
+pub(crate) mod model_serde;
 pub mod project_files;
 mod record_shape;
 pub(crate) mod runtime;

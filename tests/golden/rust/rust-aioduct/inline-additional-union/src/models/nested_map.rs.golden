@@ -3,11 +3,24 @@
 //
 // Inline Additional Union — 1
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct NestedMap {
-    #[serde(flatten)]
     pub additional_properties: std::collections::HashMap<String,
     std::collections::HashMap<String, super::NestedMapAdditionalPropertyAdditionalProperty>>,
+}
+
+impl serde::Serialize for NestedMap {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
+    S::Error> {
+        serde::Serialize::serialize(&self.additional_properties, serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for NestedMap {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
+    D::Error> {
+        < std::collections::HashMap<String, std::collections::HashMap<String,
+        super::NestedMapAdditionalPropertyAdditionalProperty>> as serde::Deserialize >::deserialize(
+        deserializer,).map(| additional_properties | Self {additional_properties})
+    }
 }

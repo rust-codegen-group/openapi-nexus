@@ -102,8 +102,7 @@ fn extra_derives_on_unions() {
     ));
 
     let has_tagged_derive = files.values().any(|content| {
-        content.contains("#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]")
-            && content.contains("#[serde(tag")
+        content.contains("#[derive(Debug, Clone, PartialEq)]") && content.contains("TagOrKeySeed(")
     });
     assert!(
         has_tagged_derive,
