@@ -29,6 +29,8 @@ use crate::ir::types::{
 
 use super::config::ExtraDeriveConfig;
 use super::emit_models::{build_utoipa_one_of_impl, resolve_object, rust_model_type};
+use super::model_serde::union_object::{Keys, TaggedRecord};
+use super::model_serde::{ModelSerdeContext, SerdeSupportUsage};
 use super::wire_matching::{WireMatching, value_type};
 
 mod nullable_payload;
@@ -145,6 +147,7 @@ impl<'ir> TaggedWirePlans<'ir> {
 struct Variant<'a> {
     name: String,
     payload: TypeName,
+    direct: Option<TaggedRecord<'a>>,
     tag: Option<CaseTag<'a>>,
     adjacent: Option<AdjacentContent<'a>>,
     projected_decoder: Option<(TypeName, TagRead)>,
@@ -179,11 +182,13 @@ pub(super) fn emit(
     schema: &IrSchema,
     union: &IrTaggedUnion,
     plan: &UnionWirePlan<'_>,
-    wire_plans: &TaggedWirePlans<'_>,
     extra: Option<&ExtraDeriveConfig>,
-    ir: &IrSpec,
-    utoipa: bool,
+    ctx: &ModelSerdeContext<'_>,
+    usage: &mut SerdeSupportUsage,
 ) -> Result<FileSpec, SigilStitchError> {
+    let ir = ctx.ir;
+    let wire_plans = ctx.wire_plans;
+    let utoipa = ctx.config.utoipa.as_ref().is_some_and(|u| u.enabled);
     let strategy = wire_plans.strategy;
     let name = schema.name.to_pascal_case();
     let mut file = FileSpec::builder(&format!("{}.rs", schema.name.to_snake_case()));
@@ -216,12 +221,17 @@ pub(super) fn emit(
     // The generated member models have no fields for union-level constraints.
     // Preserve that scope without manufacturing fields on reusable models.
     let needs_common_projection = needs_common_projection(plan);
+    let domains: Vec<_> = (0..union.variants.len())
+        .map(|index| {
+            plan.tag_domain(index)
+                .expect("inferred discriminator domain")
+        })
+        .collect();
+    let object_only = (0..domains.len()).all(|index| !plan.possible_root_kinds(index).non_object);
     for (index, variant) in union.variants.iter().enumerate() {
         let case_name = tagged_variant_identifier(&variant.discriminator_value, index, &mut used);
         let binding = plan.binding(index).expect("inferred wire binding");
-        let domain = plan
-            .tag_domain(index)
-            .expect("inferred discriminator domain");
+        let domain = &domains[index];
         let deep_nulls = nullable_payload::plan(&variant.content_type, ir, wire_plans);
         if let WireBinding::Adjacent { field, content } = binding {
             let branch = &plan.branches()[index];
@@ -276,6 +286,7 @@ pub(super) fn emit(
             }
             variants.push(Variant {
                 name: case_name,
+                direct: None,
                 payload: if raw_payload {
                     value_type()
                 } else {
@@ -359,9 +370,19 @@ pub(super) fn emit(
                 allows_whole_value: root.non_object,
             })
         };
+        let direct = if object_only
+            && !raw_payload
+            && deep_nulls != DeepNulls::Restore
+            && required_nullable_keys.is_empty()
+        {
+            TaggedRecord::plan(&variant.content_type, plan, &domains, index, owner, ctx)?
+        } else {
+            None
+        };
         variants.push(Variant {
             name: case_name,
             payload,
+            direct,
             tag,
             adjacent: None,
             projected_decoder,
@@ -490,8 +511,49 @@ pub(super) fn emit(
             })
         }
     }).collect::<Result<Vec<_>, _>>()?;
+    let names = variants
+        .iter()
+        .filter_map(|v| v.direct.as_ref())
+        .flat_map(TaggedRecord::names)
+        .collect();
+    let read = if let Some(keys) = Keys::bounded(names) {
+        usage.union_fields = true;
+        let read = keys.read(
+            &unmatched,
+            sigil_quote!(RustLang { Some((&mut object, &mut order)) })?,
+        )?;
+        let direct = variants
+            .iter()
+            .filter_map(|variant| {
+                variant
+                    .direct
+                    .as_ref()
+                    .map(|record| record.decode(&keys, &variant.name, &variant.payload))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        sigil_quote!(RustLang {
+            let mut object = serde_json::Map::new();
+            let mut order = [usize::MAX; $L(keys.len().to_string())];
+            $C(read)
+            if object.is_empty() {
+                $C_each(direct)
+                let mut fields = fields;
+                for index in order {
+                    if index == usize::MAX { break; }
+                    if let Some(value) = fields[index].take() {
+                        object.insert(names[index].to_owned(), value);
+                    }
+                }
+            }
+            let candidate = serde_json::Value::Object(object);
+        })?
+    } else {
+        sigil_quote!(RustLang {
+            let candidate = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+        })?
+    };
     let deserialize = sigil_quote!(RustLang {
-        let candidate = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+        $C(read)
         $if(matcher.uses_memo()) { let memo = &mut std::collections::HashMap::new(); }
         $if(common.is_some()) {
             if $C(common.unwrap()) == 0 { return Err(serde::de::Error::custom($S(&unmatched))); }
@@ -519,6 +581,7 @@ pub(super) fn emit(
     let mut nulls = Restoration::new(ir, wire_plans);
     let encode = variants.iter().enumerate().map(|(index, variant)| {
         let name = &variant.name;
+        let direct = variant.direct.as_ref().map(TaggedRecord::encode).transpose()?;
         let source = sigil_quote!(RustLang { &value })?;
         let condition = matcher.evidence(&plan.branches()[index], source.clone())?;
         let common_check = plan.common_shape().map(|shape| matcher.evidence(shape, source)).transpose()?;
@@ -605,6 +668,7 @@ pub(super) fn emit(
             };
             sigil_quote!(RustLang {
                 Self::$N(name) { discriminator, payload } => {
+                    $if(direct.is_some()) { $C(direct.unwrap()) }
                     $C(make_payload)
                     $if(!allows_whole_value) {
                         let object = value.as_object_mut().ok_or_else(|| serde::ser::Error::custom("inferred tagged payload must be an object"))?;
@@ -627,6 +691,7 @@ pub(super) fn emit(
         } else {
             sigil_quote!(RustLang {
                 Self::$N(name)(payload) => {
+                    $if(direct.is_some()) { $C(direct.unwrap()) }
                     let value = serde_json::to_value(payload).map_err(serde::ser::Error::custom)?;
                     $C(check)
                 }

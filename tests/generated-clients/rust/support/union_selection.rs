@@ -16,6 +16,46 @@ fn numeric_wire() -> Value {
 }
 
 #[test]
+fn optional_record_requires_a_real_object() {
+    use rust_tagged_first_match::models::OptionalChoice;
+
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Envelope {
+        Record(OptionalChoice),
+        Other(Value),
+    }
+
+    assert!(serde_json::from_str::<OptionalChoice>("{}").is_ok());
+    let Envelope::Record(record) = serde_json::from_str(r#"{"$custom":42,"label":"x"}"#).unwrap()
+    else {
+        panic!("ordinary dollar-prefixed keys must still be accepted");
+    };
+    assert_eq!(serde_json::to_value(record).unwrap(), json!({"label":"x"}));
+    // A second decode of this subtree would sort the private key ahead of
+    // "z" and reclassify an ordinary object as an arbitrary-precision number.
+    for input in [
+        r#"{"$custom":{"z":1,"$serde_json::private::Number":false},"label":"x"}"#,
+        r#"{"label":"x","$custom":{"z":1,"$serde_json::private::Number":false}}"#,
+    ] {
+        let record: OptionalChoice = serde_json::from_str(input).unwrap();
+        assert_eq!(serde_json::to_value(record).unwrap(), json!({"label":"x"}));
+    }
+    // With serde_json/arbitrary_precision, deserialize_any exposes some
+    // numbers as a synthetic map. That must not count as an empty record.
+    for input in ["1.5", "18446744073709551616", "[]", "null", "false"] {
+        assert!(
+            serde_json::from_str::<OptionalChoice>(input).is_err(),
+            "{input}"
+        );
+        let Envelope::Other(value) = serde_json::from_str(input).unwrap() else {
+            panic!("buffered {input} was treated as an object");
+        };
+        assert_eq!(value, serde_json::from_str::<Value>(input).unwrap());
+    }
+}
+
+#[test]
 fn direct_variant_members_preserve_wire() {
     let payload_a: PayloadA = serde_json::from_value(payload_a_wire()).unwrap();
     let payload_b: PayloadB = serde_json::from_value(payload_b_wire()).unwrap();

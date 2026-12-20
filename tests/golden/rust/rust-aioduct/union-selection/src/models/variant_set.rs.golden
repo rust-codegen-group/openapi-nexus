@@ -14,69 +14,43 @@ pub enum VariantSet {
 
 impl<'de> serde::Deserialize<'de> for VariantSet {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let candidate = < serde_json::Value as serde::Deserialize >::deserialize(deserializer)?;
+        let names = &["kind", "label", "limit", "payload_schema"];
+        let fields = crate::serde_runtime::read_union_fields(
+        deserializer, names, "value does not match any member of untagged union VariantSet", | value | if let serde_json::Value::Object(map) = value {Some(map)} else {None}, None,)?;
         let mut selected = None;
-        if selected.is_none() && __nexus_matches_0(&candidate) {
+        if selected.is_none() && fields[1].as_ref().is_some_and(| _item | __nexus_matches_0(_item))
+         && fields[3].as_ref().is_some_and(| _item | __nexus_matches_1(_item)) {
             selected = Some(0);
         }
-        if selected.is_none() && __nexus_matches_3(&candidate) {
+        if selected.is_none() && fields[0].as_ref().is_some_and(| _item | __nexus_matches_2(_item))
+         && fields[1].as_ref().is_some_and(| _item | __nexus_matches_3(_item))
+         && fields[2].as_ref().is_none_or(| _item | __nexus_matches_4(_item)) {
             selected = Some(1);
         }
         match selected {
-            Some(0) => serde_json::from_value::<super::PayloadA>(candidate).map(Self::PayloadA).map_err(serde::de::Error::custom),
-            Some(1) => serde_json::from_value::<super::PayloadB>(candidate).map(Self::PayloadB).map_err(serde::de::Error::custom),
+            Some(0) => crate::serde_runtime::decode_union_fields(names, fields).map(Self::PayloadA).map_err(serde::de::Error::custom),
+            Some(1) => crate::serde_runtime::decode_union_fields(names, fields).map(Self::PayloadB).map_err(serde::de::Error::custom),
             _ => Err(serde::de::Error::custom("value does not match any member of untagged union VariantSet")),
         }
     }
 }
 
 fn __nexus_matches_0(candidate: &serde_json::Value) -> bool {
-    let object = match candidate.as_object() {
-        Some(object) => object,
-        None => return false,
-    };
-    if!object.get("label").is_some_and(|item | __nexus_matches_1(item)) {
-        return false;
-    }
-    if!object.get("payload_schema").is_some_and(|item | __nexus_matches_2(item)) {
-        return false;
-    }
-    true
-}
-
-fn __nexus_matches_1(candidate: &serde_json::Value) -> bool {
     candidate.is_string()
 }
 
-fn __nexus_matches_2(candidate: &serde_json::Value) -> bool {
+fn __nexus_matches_1(candidate: &serde_json::Value) -> bool {
     candidate.is_object()
 }
 
-fn __nexus_matches_3(candidate: &serde_json::Value) -> bool {
-    let object = match candidate.as_object() {
-        Some(object) => object,
-        None => return false,
-    };
-    if!object.get("kind").is_some_and(|item | __nexus_matches_4(item)) {
-        return false;
-    }
-    if!object.get("label").is_some_and(|item | __nexus_matches_5(item)) {
-        return false;
-    }
-    if object.get("limit").is_some_and(|item | !__nexus_matches_6(item)) {
-        return false;
-    }
-    true
-}
-
-fn __nexus_matches_4(candidate: &serde_json::Value) -> bool {
+fn __nexus_matches_2(candidate: &serde_json::Value) -> bool {
     candidate.as_str() == Some("variant_b")
 }
 
-fn __nexus_matches_5(candidate: &serde_json::Value) -> bool {
+fn __nexus_matches_3(candidate: &serde_json::Value) -> bool {
     candidate.as_str() == Some("payload_b")
 }
 
-fn __nexus_matches_6(candidate: &serde_json::Value) -> bool {
+fn __nexus_matches_4(candidate: &serde_json::Value) -> bool {
     candidate.is_i64() || candidate.is_u64()
 }

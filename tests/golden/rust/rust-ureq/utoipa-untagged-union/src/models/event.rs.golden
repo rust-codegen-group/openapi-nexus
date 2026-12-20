@@ -17,84 +17,43 @@ pub enum Event {
 
 impl<'de> serde::Deserialize<'de> for Event {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let candidate = < serde_json::Value as serde::Deserialize >::deserialize(deserializer)?;
+        let names = &["amount", "currency", "element_id", "item_id", "referrer", "url", "x", "y"];
+        let fields = crate::serde_runtime::read_union_fields(
+        deserializer, names, "value does not match any member of untagged union Event", | value | if let serde_json::Value::Object(map) = value {Some(map)} else {None}, None,)?;
         let mut selected = None;
-        if selected.is_none() && __nexus_matches_0(&candidate) {
+        if selected.is_none() && fields[2].as_ref().is_some_and(| _item | __nexus_matches_0(_item))
+         && fields[6].as_ref().is_some_and(| _item | __nexus_matches_1(_item))
+         && fields[7].as_ref().is_some_and(| _item | __nexus_matches_1(_item)) {
             selected = Some(0);
         }
-        if selected.is_none() && __nexus_matches_3(&candidate) {
+        if selected.is_none() && fields[0].as_ref().is_some_and(| _item | __nexus_matches_2(_item))
+         && fields[1].as_ref().is_some_and(| _item | __nexus_matches_0(_item))
+         && fields[3].as_ref().is_some_and(| _item | __nexus_matches_0(_item)) {
             selected = Some(1);
         }
-        if selected.is_none() && __nexus_matches_5(&candidate) {
+        if selected.is_none() && fields[4].as_ref().is_none_or(| _item | __nexus_matches_0(_item))
+         && fields[5].as_ref().is_some_and(| _item | __nexus_matches_0(_item)) {
             selected = Some(2);
         }
         match selected {
-            Some(0) => serde_json::from_value::<super::ClickEvent>(candidate).map(Self::ClickEvent).map_err(serde::de::Error::custom),
-            Some(1) => serde_json::from_value::<super::PurchaseEvent>(candidate).map(Self::PurchaseEvent).map_err(serde::de::Error::custom),
-            Some(2) => serde_json::from_value::<super::PageViewEvent>(candidate).map(Self::PageViewEvent).map_err(serde::de::Error::custom),
+            Some(0) => crate::serde_runtime::decode_union_fields(names, fields).map(Self::ClickEvent).map_err(serde::de::Error::custom),
+            Some(1) => crate::serde_runtime::decode_union_fields(names, fields).map(Self::PurchaseEvent).map_err(serde::de::Error::custom),
+            Some(2) => crate::serde_runtime::decode_union_fields(names, fields).map(Self::PageViewEvent).map_err(serde::de::Error::custom),
             _ => Err(serde::de::Error::custom("value does not match any member of untagged union Event")),
         }
     }
 }
 
 fn __nexus_matches_0(candidate: &serde_json::Value) -> bool {
-    let object = match candidate.as_object() {
-        Some(object) => object,
-        None => return false,
-    };
-    if!object.get("element_id").is_some_and(|item | __nexus_matches_1(item)) {
-        return false;
-    }
-    if!object.get("x").is_some_and(|item | __nexus_matches_2(item)) {
-        return false;
-    }
-    if!object.get("y").is_some_and(|item | __nexus_matches_2(item)) {
-        return false;
-    }
-    true
-}
-
-fn __nexus_matches_1(candidate: &serde_json::Value) -> bool {
     candidate.is_string()
 }
 
-fn __nexus_matches_2(candidate: &serde_json::Value) -> bool {
+fn __nexus_matches_1(candidate: &serde_json::Value) -> bool {
     candidate.is_i64() || candidate.is_u64()
 }
 
-fn __nexus_matches_3(candidate: &serde_json::Value) -> bool {
-    let object = match candidate.as_object() {
-        Some(object) => object,
-        None => return false,
-    };
-    if!object.get("amount").is_some_and(|item | __nexus_matches_4(item)) {
-        return false;
-    }
-    if!object.get("currency").is_some_and(|item | __nexus_matches_1(item)) {
-        return false;
-    }
-    if!object.get("item_id").is_some_and(|item | __nexus_matches_1(item)) {
-        return false;
-    }
-    true
-}
-
-fn __nexus_matches_4(candidate: &serde_json::Value) -> bool {
+fn __nexus_matches_2(candidate: &serde_json::Value) -> bool {
     candidate.is_number()
-}
-
-fn __nexus_matches_5(candidate: &serde_json::Value) -> bool {
-    let object = match candidate.as_object() {
-        Some(object) => object,
-        None => return false,
-    };
-    if object.get("referrer").is_some_and(|item | !__nexus_matches_1(item)) {
-        return false;
-    }
-    if!object.get("url").is_some_and(|item | __nexus_matches_1(item)) {
-        return false;
-    }
-    true
 }
 
 impl utoipa::PartialSchema for Event {

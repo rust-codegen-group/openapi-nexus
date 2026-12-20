@@ -83,6 +83,10 @@ Ordinary Rust unions recover a proven required string literal separately for
 each aligned authored branch when the model predicate retains only `String`.
 This supplements legacy selection without changing the model, raw passthrough,
 or the matching policy for other constraints.
+For [small record unions](rust_config.md#untagged_union_strategy), bounded
+field slots may replace the outer JSON object. Direct inferred-tag dispatch
+requires an exclusive label **and** proof of the remaining shape. Unproven
+inputs retain the general matcher, including its ambiguity and fallback rules.
 
 Python's httpx and requests adapters should use the same selection for direct
 model helpers and nested values. Java and Kotlin can retain their native model

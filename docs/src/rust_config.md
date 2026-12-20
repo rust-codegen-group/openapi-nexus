@@ -162,6 +162,12 @@ Typed decoding retains the selected member's declared payload, not arbitrary
 unknown fields. Dictionary/additional-property representation and multi-member
 `allOf` behavior are unchanged. Choose `raw` when the full JSON must be retained.
 
+For small unions of named records with a fixed set of fields, the decoder can
+match fields in bounded slots rather than allocating a JSON object and copying
+its keys. It still checks all relevant fields before decoding one member.
+Nested values may need buffering. Repeated JSON keys use the final value, just
+as in the general object matcher.
+
 ## Inferred Tagged Unions
 
 For inferred internal or adjacent tags that can be absent, have multiple
@@ -198,6 +204,12 @@ standalone payload preserve explicit `null` for required nullable fields.
 Additional-property restrictions are checked
 independently in each authored object, before projection. These checks are
 structural selection rules, not full JSON Schema validation.
+
+For an inferred internal tag, the generator can dispatch directly when a
+required string label excludes every other branch and the complete object
+shape is proven from the required scalar fields. This works in any key order.
+Extra keys or unproven constraints use the general matcher; a tag by itself
+never overrides the structural checks. No configuration change is needed.
 
 ## Full Example
 

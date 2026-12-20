@@ -14,86 +14,62 @@ pub enum Choice {
 
 impl<'de> serde::Deserialize<'de> for Choice {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let candidate = < serde_json::Value as serde::Deserialize >::deserialize(deserializer)?;
+        let names = &["first_value", "revision", "second_value"];
+        let fields = crate::serde_runtime::read_union_fields(
+        deserializer, names, "value does not match any member of untagged union Choice", | value | if let serde_json::Value::Object(map) = value {Some(map)} else {None}, None,)?;
         let mut selected = None;
-        if selected.is_none() && __nexus_matches_0(&candidate) {
+        if selected.is_none() && fields[0].as_ref().is_none_or(| _item | __nexus_matches_0(_item))
+         && fields[1].as_ref().is_some_and(| _item | __nexus_matches_1(_item)) {
             selected = Some(0);
         }
-        if selected.is_none() && __nexus_matches_5(&candidate) {
+        if selected.is_none() && fields[1].as_ref().is_some_and(| _item | __nexus_matches_4(_item))
+         && fields[2].as_ref().is_none_or(| _item | __nexus_matches_0(_item)) {
             selected = Some(1);
         }
         match selected {
-            Some(0) => serde_json::from_value::<super::NumericOne>(candidate).map(Self::NumericOne).map_err(serde::de::Error::custom),
-            Some(1) => serde_json::from_value::<super::NumericTwo>(candidate).map(Self::NumericTwo).map_err(serde::de::Error::custom),
+            Some(0) => crate::serde_runtime::decode_union_fields(names, fields).map(Self::NumericOne).map_err(serde::de::Error::custom),
+            Some(1) => crate::serde_runtime::decode_union_fields(names, fields).map(Self::NumericTwo).map_err(serde::de::Error::custom),
             _ => Err(serde::de::Error::custom("value does not match any member of untagged union Choice")),
         }
     }
 }
 
 fn __nexus_matches_0(candidate: &serde_json::Value) -> bool {
-    let object = match candidate.as_object() {
-        Some(object) => object,
-        None => return false,
-    };
-    if object.get("first_value").is_some_and(|item | !__nexus_matches_1(item)) {
-        return false;
-    }
-    if!object.get("revision").is_some_and(|item | __nexus_matches_2(item)) {
-        return false;
-    }
-    true
-}
-
-fn __nexus_matches_1(candidate: &serde_json::Value) -> bool {
     candidate.is_string()
 }
 
-fn __nexus_matches_2(candidate: &serde_json::Value) -> bool {
-    if !__nexus_matches_3(candidate) {
+fn __nexus_matches_1(candidate: &serde_json::Value) -> bool {
+    if !__nexus_matches_2(candidate) {
         return false;
     }
-    if !__nexus_matches_4(candidate) {
+    if !__nexus_matches_3(candidate) {
         return false;
     }
     true
 }
 
-fn __nexus_matches_3(candidate: &serde_json::Value) -> bool {
+fn __nexus_matches_2(candidate: &serde_json::Value) -> bool {
     candidate.is_i64() || candidate.is_u64()
 }
 
-fn __nexus_matches_4(candidate: &serde_json::Value) -> bool {
+fn __nexus_matches_3(candidate: &serde_json::Value) -> bool {
     if!candidate.is_f64() {
         return candidate.as_i64() == Some(1_i64);
     }
     candidate.as_f64().is_some_and(| number | {number.fract() == 0.0 && number >= i64::MIN as f64 && number < -(i64::MIN as f64) &&number as i64 == 1_i64})
 }
 
+fn __nexus_matches_4(candidate: &serde_json::Value) -> bool {
+    if !__nexus_matches_2(candidate) {
+        return false;
+    }
+    if !__nexus_matches_5(candidate) {
+        return false;
+    }
+    true
+}
+
 fn __nexus_matches_5(candidate: &serde_json::Value) -> bool {
-    let object = match candidate.as_object() {
-        Some(object) => object,
-        None => return false,
-    };
-    if!object.get("revision").is_some_and(|item | __nexus_matches_6(item)) {
-        return false;
-    }
-    if object.get("second_value").is_some_and(|item | !__nexus_matches_1(item)) {
-        return false;
-    }
-    true
-}
-
-fn __nexus_matches_6(candidate: &serde_json::Value) -> bool {
-    if !__nexus_matches_3(candidate) {
-        return false;
-    }
-    if !__nexus_matches_7(candidate) {
-        return false;
-    }
-    true
-}
-
-fn __nexus_matches_7(candidate: &serde_json::Value) -> bool {
     if!candidate.is_f64() {
         return candidate.as_i64() == Some(2_i64);
     }

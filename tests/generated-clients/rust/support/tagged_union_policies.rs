@@ -7,6 +7,65 @@ macro_rules! typed_cases {
             use $client::models::*;
 
             #[test]
+            fn option_model_keeps_boolean_fields_and_label_aliases() {
+                for input in [
+                    r#"{"enabled":false,"kind":"toggle"}"#,
+                    r#"{"kind":"flag","enabled":true}"#,
+                    r#"{"kind":"limit","count":-1}"#,
+                ] {
+                    let model: $client::models::Option = serde_json::from_str(input).unwrap();
+                    let wire: Value = serde_json::from_str(input).unwrap();
+                    assert_eq!(serde_json::to_value(model).unwrap(), wire);
+                }
+                for input in [
+                    r#"{"kind":"flag","enabled":0}"#,
+                    r#"{"kind":"limit","count":2147483648}"#,
+                ] {
+                    assert!(serde_json::from_str::<$client::models::Option>(input).is_err());
+                }
+            }
+
+            #[test]
+            fn composed_selection_checks_the_whole_object_in_any_key_order() {
+                for input in [
+                    r#"{"count":1,"label":"a","kind":"alpha"}"#,
+                    r#"{"kind":"alpha_alt","kind":"alpha","label":"a","count":1}"#,
+                    r#"{"kind":"alpha","label":false,"label":"a","count":1,"extra":[1]}"#,
+                ] {
+                    let selected = serde_json::from_str::<ComposedTagged>(input).unwrap();
+                    assert!(matches!(selected, ComposedTagged::Alpha(_)));
+                    assert_eq!(serde_json::to_value(selected).unwrap(),json!({"kind":"alpha","label":"a","count":1}));
+                }
+                let other = r#"{"kind":"alpha","kind":"beta","label":"b","count_extra":2}"#;
+                let selected = serde_json::from_str::<ComposedTagged>(other).unwrap();
+                assert!(matches!(selected, ComposedTagged::Beta { .. }));
+                assert_eq!(serde_json::to_value(selected).unwrap(), json!({"kind":"beta","label":"b","count_extra":2}));
+                // Projection must not move an extension ahead of the original
+                // first key when serde_json preserves insertion order.
+                for input in [
+                    r#"{"label":"a","count":1,"kind":"alpha_alt","extra":0}"#,
+                    r#"{"label":"a","count":1,"kind":"alpha_alt"}"#,
+                    r#"{"label":"a","count":0,"extra":1,"count":1,"kind":"alpha_alt"}"#,
+                ] {
+                    let mut wire: Value = serde_json::from_str(input).unwrap();
+                    wire.as_object_mut().unwrap().remove("kind");
+                    let selected = serde_json::from_str::<ComposedTagged>(input).unwrap();
+                    let ComposedTagged::AlphaAlt { payload, .. } = selected else {
+                        panic!("expected the projected branch");
+                    };
+                    assert_eq!(payload.to_string(), wire.to_string());
+                }
+                for invalid in [
+                    r#"{"kind":"alpha","count":1}"#,
+                    r#"{"kind":"alpha","count":1,"label":null}"#,
+                    r#"{"kind":"alpha","count":18446744073709551615,"label":"a"}"#,
+                    r#"{"kind":"alpha","count":1,"label":"a","kind":"alpha_other"}"#,
+                ] {
+                    assert!(serde_json::from_str::<ComposedTagged>(invalid).is_err(), "{invalid}");
+                }
+            }
+
+            #[test]
             fn inferred_tagged_union_preserves_original_tag_spelling_and_presence() {
                 for wire in [
                     json!({"label": "a"}),

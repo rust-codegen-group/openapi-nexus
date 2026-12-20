@@ -60,6 +60,55 @@ fn ordinary_union_predicates_keep_authored_string_constants_in_both_openapi_vers
 }
 
 #[test]
+fn direct_inferred_record_codecs_require_exclusive_labels_and_proven_fields() {
+    use openapi_nexus::codegen::traits::code_generator::CodeGenerator;
+    use openapi_nexus::ir::lower::lower;
+    use openapi_nexus::parser::parse_content_yaml;
+
+    let fixture = include_str!("../fixtures/valid/rust-inferred-tagged-wire.yaml");
+    let constrained = fixture.replacen(
+        "count: {type: integer}",
+        "count: {type: integer, enum: [1]}",
+        1,
+    );
+    let overlapping = fixture.replacen("enum: [beta, null]", "enum: [alpha, beta, null]", 1);
+    for (input, expected) in [
+        (fixture, true),
+        (constrained.as_str(), false),
+        (overlapping.as_str(), false),
+    ] {
+        let ir = lower(parse_content_yaml(input).unwrap()).unwrap();
+        for strategy in ["firstMatch", "strict", "raw"] {
+            let files =
+                RustReqwestCodeGenerator::new(toml::toml! { tagged_union_strategy = strategy })
+                    .generate(&ir)
+                    .unwrap();
+            let model = |filename| {
+                files
+                    .iter()
+                    .find(|file| file.filename == filename)
+                    .unwrap()
+                    .content
+                    .as_str()
+            };
+            let composed = model("composed_tagged.rs");
+            let direct = expected && strategy != "raw";
+            assert_eq!(
+                composed.contains("read_union_fields"),
+                direct,
+                "{strategy}: {input}"
+            );
+            assert_eq!(composed.contains("SerializeMap::serialize_entry"), direct);
+            assert_eq!(
+                model("nested_inner.rs").contains("read_union_fields"),
+                strategy != "raw"
+            );
+            assert!(!model("ambiguous_tagged.rs").contains("read_union_fields"));
+        }
+    }
+}
+
+#[test]
 fn inferred_tagged_wire_projects_only_the_fields_that_need_it() {
     use openapi_nexus::codegen::traits::code_generator::CodeGenerator;
     use std::collections::HashSet;

@@ -1,6 +1,6 @@
 //! Crate-local pure-`serde` runtime module emitted at `src/serde_runtime.rs`
-//! only when at least one model needs cold-path buffering, prefix replay, or
-//! overlapping-intersection map merging.
+//! only when at least one model needs cold-path buffering, prefix replay,
+//! overlapping-intersection map merging or bounded union field storage.
 
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::ir::types::{IrObject, IrTypeExpr};
@@ -12,6 +12,7 @@ const BUF_CORE: &str = include_str!("buf_core.rs.txt");
 const BUF_INTERNAL_TAG: &str = include_str!("buf_internal_tag.rs.txt");
 const BUF_REJECT_TAG: &str = include_str!("buf_reject_tag.rs.txt");
 const BUF_MERGE: &str = include_str!("buf_merge.rs.txt");
+const UNION_FIELDS: &str = include_str!("union_fields.rs.txt");
 
 /// Tracks dependencies and private runtime helpers used by emitted models.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -21,6 +22,7 @@ pub(crate) struct SerdeSupportUsage {
     pub(crate) internal_tag: bool,
     pub(crate) reject_tag: bool,
     pub(crate) buf_merge: bool,
+    pub(crate) union_fields: bool,
 }
 
 impl SerdeSupportUsage {
@@ -72,7 +74,7 @@ impl SerdeSupportUsage {
     }
 
     pub(crate) fn needs_runtime(&self) -> bool {
-        self.buf_value || self.internal_tag || self.reject_tag || self.buf_merge
+        self.buf_value || self.union_fields
     }
 
     /// Render `src/serde_runtime.rs` if any helper was requested.
@@ -81,7 +83,9 @@ impl SerdeSupportUsage {
             return None;
         }
         let mut content = String::from(header);
-        content.push_str(BUF_CORE);
+        if self.buf_value {
+            content.push_str(BUF_CORE);
+        }
         if self.internal_tag {
             content.push('\n');
             content.push_str(BUF_INTERNAL_TAG);
@@ -93,6 +97,10 @@ impl SerdeSupportUsage {
         if self.buf_merge {
             content.push('\n');
             content.push_str(BUF_MERGE);
+        }
+        if self.union_fields {
+            content.push('\n');
+            content.push_str(UNION_FIELDS);
         }
         Some(FileInfo::project(SERDE_RUNTIME_PATH.to_owned(), content))
     }
