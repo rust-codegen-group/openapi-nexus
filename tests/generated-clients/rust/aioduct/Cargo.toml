@@ -41,6 +41,26 @@ path = "../support/union_policies.rs"
 name = "union_selection"
 path = "../support/union_selection.rs"
 
+[[test]]
+name = "messagepack_exports"
+path = "../support/messagepack_exports.rs"
+
+[[test]]
+name = "messagepack_exports_reject_unknown"
+path = "../support/messagepack_exports_reject_unknown.rs"
+
+[[test]]
+name = "http_messagepack"
+path = "../support/http_messagepack/aioduct.rs"
+
+[[test]]
+name = "http_websocket"
+path = "../support/http_websocket/aioduct.rs"
+
+[[test]]
+name = "utoipa_messagepack_interop"
+path = "../support/utoipa_messagepack_interop/aioduct.rs"
+
 [dev-dependencies]
 typed-error-responses-api = { path = "generated/typed-error-responses" }
 rust-error-payload-shapes-api = { path = "generated/rust-error-payload-shapes" }

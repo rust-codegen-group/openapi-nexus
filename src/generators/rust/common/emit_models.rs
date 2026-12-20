@@ -48,6 +48,7 @@ pub(crate) enum ModelScope<'a> {
     /// schemas reached by `messagepack`.
     All {
         messagepack: Option<&'a crate::generators::messagepack::Plan<'a>>,
+        channels: &'a [crate::generators::websocket::Channel<'a>],
     },
     /// Emit only the models selected by the MessagePack schema plan (no `IrSpec` clone).
     Selected(&'a crate::generators::messagepack::Plan<'a>),
@@ -65,23 +66,35 @@ pub fn generate_model_files(
         header,
         config,
         request_inputs,
-        ModelScope::All { messagepack: None },
+        ModelScope::All {
+            messagepack: None,
+            channels: &[],
+        },
     )
+    .map(|models| models.files)
 }
 
-pub(crate) fn generate_model_files_with_messagepack(
+pub(super) struct GeneratedModels {
+    pub(super) files: Vec<FileInfo>,
+    pub(super) serde: SerdeSupportUsage,
+}
+
+pub(super) fn generate_model_files_with_messagepack(
     ir: &IrSpec,
     header: &str,
     config: &RustGeneratorConfig,
     request_inputs: &RequestInputPlan,
     scope: ModelScope<'_>,
-) -> Result<Vec<FileInfo>, GeneratorError> {
+) -> Result<GeneratedModels, GeneratorError> {
     let mut files = Vec::new();
     let mut mod_entries = Vec::new();
 
-    let (messagepack, selected_only) = match scope {
-        ModelScope::All { messagepack } => (messagepack, false),
-        ModelScope::Selected(plan) => (Some(plan), true),
+    let (messagepack, selected_only, channels) = match scope {
+        ModelScope::All {
+            messagepack,
+            channels,
+        } => (messagepack, false, channels),
+        ModelScope::Selected(plan) => (Some(plan), true, &[][..]),
     };
     let utoipa_enabled = config.utoipa.as_ref().is_some_and(|u| u.enabled);
     let wire_plans = TaggedWirePlans::build(ir, config.tagged_union_strategy.into());
@@ -132,6 +145,13 @@ pub(crate) fn generate_model_files_with_messagepack(
                     || messagepack.is_some_and(|plan| plan.uses_schema(&s.name, utoipa_enabled))
             })
             .flat_map(|s| collect_named_type_refs(s, &wire_plans))
+            // Channel method signatures name the component even when its only
+            // schema use is an inlined tagged-union case.
+            .chain(
+                channels
+                    .iter()
+                    .flat_map(|c| c.sends.into_iter().chain(c.receives)),
+            )
             .collect();
 
         inlined_candidates
@@ -185,6 +205,11 @@ pub(crate) fn generate_model_files_with_messagepack(
     }
 
     for model in request_inputs.models() {
+        for field in &model.fields {
+            if matches!(field.kind, RequestInputFieldKind::SchemaValue) {
+                serde_usage.note_type(&field.type_expr);
+            }
+        }
         let stem = model.name.to_snake_case();
         let file = request_input_model_file(model, header, &stem)
             .map_err(|source| GeneratorError::emission(ArtifactKind::Model, &model.name, source))?;
@@ -202,7 +227,10 @@ pub(crate) fn generate_model_files_with_messagepack(
     }
     files.push(FileInfo::model("mod.rs".to_string(), mod_content));
 
-    Ok(files)
+    Ok(GeneratedModels {
+        files,
+        serde: serde_usage,
+    })
 }
 
 fn request_input_model_file(
@@ -270,6 +298,7 @@ fn emit_model_file(
         .and_then(|m| m.get(&schema.name));
     Ok(match &schema.kind {
         IrSchemaKind::Object(obj) => {
+            serde_usage.note_record(obj);
             let derives = merge_utoipa(
                 per_type_cfg.or_else(|| extra.and_then(|e| e.structs.as_ref())),
                 utoipa_enabled,
@@ -292,10 +321,14 @@ fn emit_model_file(
                 per_type_cfg.or_else(|| extra.and_then(|e| e.enums.as_ref())),
                 utoipa_enabled,
             );
-            emit_enum(schema, en, derives.as_ref())
+            emit_enum(schema, en, derives.as_ref(), serde_usage)
         }
-        IrSchemaKind::Alias(expr) => emit_alias(schema, expr, config),
+        IrSchemaKind::Alias(expr) => {
+            emit_alias(schema, expr, config).inspect(|_| serde_usage.note_type(expr))
+        }
         IrSchemaKind::Union(u) => {
+            // Both the typed matcher and the raw fallback consume JSON values.
+            serde_usage.needs_serde_json = true;
             return super::union::emit_union(
                 schema,
                 u,
@@ -312,6 +345,7 @@ fn emit_model_file(
                 utoipa_enabled,
             );
             if let Some(record) = shared_nullable_record(i, ir) {
+                serde_usage.note_record(&record);
                 if let Some(additional_expr) = &record.additional_properties {
                     return model_serde::emit_object_with_additional(
                         schema,
@@ -326,6 +360,9 @@ fn emit_model_file(
                 return emit_object(schema, &record, derives.as_ref(), ir, wire_plans, presence)
                     .map(Some);
             }
+            for member in &i.members {
+                serde_usage.note_type(member);
+            }
             return model_serde::emit_intersection(
                 schema,
                 i,
@@ -338,6 +375,7 @@ fn emit_model_file(
         IrSchemaKind::TaggedUnion(tu) => {
             let derives = per_type_cfg.or_else(|| extra.and_then(|e| e.unions.as_ref()));
             if let Some(plan) = wire_plans.get(&schema.name) {
+                serde_usage.needs_serde_json = true;
                 return super::tagged_wire::emit(
                     schema,
                     tu,
@@ -373,6 +411,9 @@ fn emit_model_file(
                     );
                 }
                 TaggingStyle::External => {
+                    for variant in &tu.variants {
+                        serde_usage.note_type(&variant.content_type);
+                    }
                     return emit_external_tagged_union(schema, tu, derives, utoipa_enabled);
                 }
             }
@@ -571,11 +612,13 @@ fn emit_enum(
     schema: &IrSchema,
     en: &IrEnum,
     extra: Option<&ExtraDeriveConfig>,
+    serde_usage: &mut SerdeSupportUsage,
 ) -> Option<FileSpec> {
     let name = schema.name.to_pascal_case();
 
     match en.value_type {
         IrEnumValueType::Mixed | IrEnumValueType::Number => {
+            serde_usage.needs_serde_json = true;
             return emit_type_alias_file(schema, "serde_json::Value");
         }
         IrEnumValueType::Integer => {

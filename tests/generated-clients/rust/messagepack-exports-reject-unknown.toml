@@ -7,3 +7,9 @@ unknown_fields = "reject"
 
 [rust-aioduct]
 crate_name = "message-pack-exports-reject-unknown"
+
+[rust-reqwest]
+crate_name = "message-pack-exports-reject-unknown"
+
+[rust-ureq]
+crate_name = "message-pack-exports-reject-unknown"

@@ -10,6 +10,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::codegen::traits::file_writer::FileInfo;
+use crate::generators::messagepack::{
+    HttpOperation, is_bodyless_status, is_messagepack_media_type,
+};
 use crate::generators::multipart::multipart_parts_for_request_body;
 pub use crate::generators::multipart::{MultipartPart, MultipartValueEncoding};
 use crate::generators::request_inputs::{RequestInputPlan, request_input_for_operation};
@@ -42,6 +45,8 @@ use sigil_stitch::type_name::TypeName;
 use super::config::ExtraDeriveConfig;
 use super::emit_models::{rust_type_str, rust_type_str_qualified};
 use super::field_names::FieldNames;
+use super::messagepack;
+use super::transport::TransportPlan;
 
 // ---------------------------------------------------------------------------
 // Backend configuration
@@ -63,7 +68,7 @@ pub struct RustBackendConfig {
     pub client_type_args: Option<String>,
 }
 
-/// How HTTP operations handle MessagePack request representations.
+/// How HTTP operations select request and response representations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HttpFormatMode {
     /// Standard JSON-first request selection; no MessagePack sibling methods.
@@ -71,7 +76,7 @@ pub(crate) enum HttpFormatMode {
     /// Keep the JSON default method and emit a `<method>_msgpack` sibling when
     /// an operation also declares MessagePack.
     JsonAndMessagePack,
-    /// Use the MessagePack request representation directly on the primary method.
+    /// Use only MessagePack for the primary request and all response payloads.
     MessagePackOnly,
 }
 
@@ -94,26 +99,42 @@ pub fn generate_api_files(
         config,
         response_extra_derives,
         request_inputs,
-        HttpFormatMode::JsonOnly,
-        &|_| false,
-        &|plan, _| Ok(body_emitter(plan)),
+        None,
+        &|plan, _, _| Ok(body_emitter(plan)),
     )
 }
 
 pub(crate) type MethodBodyEmitter<'a> =
     dyn Fn(&OpPlan<'_>, Option<&BodyBinding>) -> Result<CodeBlock, SigilStitchError> + 'a;
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn generate_api_files_fallible(
+/// The configured HTTP policy also applies to methods without codec roots.
+#[derive(Clone, Copy)]
+pub(in crate::generators::rust) struct HttpDispatch<'a> {
+    pub mode: HttpFormatMode,
+    pub messagepack: Option<&'a HttpOperation<'a>>,
+}
+
+impl HttpDispatch<'_> {
+    pub const JSON: Self = Self {
+        mode: HttpFormatMode::JsonOnly,
+        messagepack: None,
+    };
+}
+
+pub(in crate::generators::rust) fn generate_api_files_fallible(
     ir: &IrSpec,
     header: &str,
     config: &RustBackendConfig,
     response_extra_derives: Option<&ExtraDeriveConfig>,
     request_inputs: &RequestInputPlan,
-    format_mode: HttpFormatMode,
-    has_response_format_choice: &dyn Fn(&IrOperation) -> bool,
-    body_emitter: &MethodBodyEmitter<'_>,
+    transport: Option<&TransportPlan<'_>>,
+    body_emitter: &impl Fn(
+        &OpPlan<'_>,
+        Option<&BodyBinding>,
+        HttpDispatch<'_>,
+    ) -> Result<CodeBlock, SigilStitchError>,
 ) -> Result<Vec<FileInfo>, crate::generators::GeneratorError> {
+    let format_mode = transport.map_or(HttpFormatMode::JsonOnly, TransportPlan::http_format_mode);
     let by_tag = group_by_tag(&ir.operations);
     let mut files = Vec::with_capacity(by_tag.len());
     let mut mod_entries = Vec::new();
@@ -122,7 +143,11 @@ pub(crate) fn generate_api_files_fallible(
         let stem = tag.to_snake_case();
         let filename = format!("{stem}.rs");
         mod_entries.push(stem);
-        let tag_has_response_format = ops.iter().any(|op| has_response_format_choice(op));
+        let tag_has_response_format = ops.iter().any(|op| {
+            transport
+                .and_then(|t| t.http_operation(op))
+                .is_some_and(HttpOperation::has_response_format_choice)
+        });
         let body = emit_api_file(
             tag,
             ops,
@@ -132,7 +157,16 @@ pub(crate) fn generate_api_files_fallible(
             request_inputs,
             format_mode,
             tag_has_response_format,
-            body_emitter,
+            &|plan, body| {
+                body_emitter(
+                    plan,
+                    body,
+                    HttpDispatch {
+                        mode: format_mode,
+                        messagepack: transport.and_then(|t| t.http_operation(plan.op)),
+                    },
+                )
+            },
         )
         .map_err(|error| {
             crate::generators::GeneratorError::emission(
@@ -191,10 +225,19 @@ fn emit_api_file(
     body_emitter: &MethodBodyEmitter<'_>,
 ) -> Result<String, SigilStitchError> {
     let struct_name = format!("{}Api", tag.to_pascal_case());
-    let plans: Vec<OpPlan> = ops
+    let mut plans: Vec<OpPlan> = ops
         .iter()
-        .map(|op| plan_operation(op, ir, request_inputs))
+        .map(|op| plan_operation_with_format(op, ir, request_inputs, format_mode))
         .collect();
+    let mut used_method_names: HashSet<String> =
+        plans.iter().map(|plan| plan.method_name.clone()).collect();
+    if has_response_format {
+        for plan in &mut plans {
+            if plan.method_name == "with_response_format" {
+                plan.method_name = unique_name(&plan.method_name, &mut used_method_names);
+            }
+        }
+    }
 
     let stem = tag.to_snake_case();
     let mut fsb = FileSpec::builder(&format!("{stem}.rs"));
@@ -287,8 +330,6 @@ fn emit_api_file(
     }
 
     // Methods
-    let mut used_method_names: HashSet<String> =
-        plans.iter().map(|plan| plan.method_name.clone()).collect();
     for plan in &plans {
         body.add_line();
         let primary_override = if format_mode == HttpFormatMode::MessagePackOnly {
@@ -322,7 +363,7 @@ fn emit_api_file(
 
     body.end_control_flow(); // close impl
 
-    fsb = fsb.add_code(body.build().expect("body builds"));
+    fsb = fsb.add_code(body.build()?);
 
     // Response structs -- add as TypeSpec members
     for plan in &plans {
@@ -441,6 +482,15 @@ pub fn plan_operation<'a>(
     ir: &'a IrSpec,
     request_inputs: &RequestInputPlan,
 ) -> OpPlan<'a> {
+    plan_operation_with_format(op, ir, request_inputs, HttpFormatMode::JsonOnly)
+}
+
+fn plan_operation_with_format<'a>(
+    op: &'a IrOperation,
+    ir: &'a IrSpec,
+    request_inputs: &RequestInputPlan,
+    format_mode: HttpFormatMode,
+) -> OpPlan<'a> {
     let op_id = sanitize_operation_id(&op.operation_id, &op.method, &op.path);
     let method_name = op_id.to_snake_case();
     let response_type = format!("{}Response", op_id.to_pascal_case());
@@ -478,14 +528,14 @@ pub fn plan_operation<'a>(
         .responses
         .iter()
         .filter(|r| is_success_status(&r.status))
-        .filter_map(|r| plan_response(r, ir))
+        .filter_map(|r| plan_response_with_format(r, ir, format_mode))
         .collect();
     typed_responses.sort_by_key(|r| response_match_rank(&r.status));
     let error_responses = op
         .responses
         .iter()
         .filter(|r| !is_success_status(&r.status))
-        .map(|r| plan_error_response(r, ir))
+        .map(|r| plan_error_response_with_format(r, ir, format_mode))
         .collect();
     let success_headers = collect_response_headers(
         op.responses
@@ -553,12 +603,20 @@ pub fn plan_body(
 }
 
 pub fn plan_response(r: &IrResponse, ir: &IrSpec) -> Option<TypedResponse> {
-    let (media_type, t) = pick_response_content(r)?;
-    let decoding = response_decoding(&media_type);
+    plan_response_with_format(r, ir, HttpFormatMode::JsonOnly)
+}
+
+fn plan_response_with_format(
+    r: &IrResponse,
+    ir: &IrSpec,
+    mode: HttpFormatMode,
+) -> Option<TypedResponse> {
+    let (media_type, t) = pick_response_content(r, mode)?;
+    let decoding = response_decoding(media_type);
     let rust_type = match decoding {
         ResponseDecoding::OctetStream => "Vec<u8>".to_string(),
         ResponseDecoding::TextPlain => "String".to_string(),
-        _ => rust_type_str_qualified(&t, ir),
+        _ => rust_type_str_qualified(t, ir),
     };
     Some(TypedResponse {
         status: r.status.clone(),
@@ -569,13 +627,21 @@ pub fn plan_response(r: &IrResponse, ir: &IrSpec) -> Option<TypedResponse> {
 }
 
 pub fn plan_error_response(r: &IrResponse, ir: &IrSpec) -> ErrorResponse {
-    let (rust_type, decoding) = match pick_response_content(r) {
+    plan_error_response_with_format(r, ir, HttpFormatMode::JsonOnly)
+}
+
+fn plan_error_response_with_format(
+    r: &IrResponse,
+    ir: &IrSpec,
+    mode: HttpFormatMode,
+) -> ErrorResponse {
+    let (rust_type, decoding) = match pick_response_content(r, mode) {
         Some((media_type, t)) => {
-            let decoding = response_decoding(&media_type);
+            let decoding = response_decoding(media_type);
             let rust_type = match decoding {
                 ResponseDecoding::OctetStream => TypeName::array(TypeName::primitive("u8")),
                 ResponseDecoding::TextPlain => TypeName::primitive("String"),
-                _ => rust_type_name_qualified(&t, ir),
+                _ => rust_type_name_qualified(t, ir),
             };
             (rust_type, Some(decoding))
         }
@@ -592,8 +658,6 @@ pub fn plan_error_response(r: &IrResponse, ir: &IrSpec) -> ErrorResponse {
 /// Replace the primary request body with its MessagePack representation when
 /// `[http].formats` selects MessagePack without JSON.
 fn messagepack_request_body_only(plan: &OpPlan<'_>, ir: &IrSpec) -> Option<OpSibling> {
-    use crate::generators::messagepack::is_messagepack_media_type;
-
     let default = plan.body.as_ref()?;
     if is_messagepack_media_type(&default.media_type) {
         return None;
@@ -626,31 +690,13 @@ fn messagepack_request_alternative(
     ir: &IrSpec,
     used_method_names: &mut HashSet<String>,
 ) -> Option<OpSibling> {
-    use crate::generators::messagepack::is_messagepack_media_type;
-
     let default = plan.body.as_ref()?;
-    if is_messagepack_media_type(&default.media_type) {
-        return None;
-    }
-    let request = plan.op.request_body.as_ref()?;
-    let (media_type, ty) = request
-        .content
-        .iter()
-        .find(|(media_type, _)| is_messagepack_media_type(media_type))?;
+    let body = messagepack_request_body_only(plan, ir)?.body;
     let method_name = unique_name(&format!("{}_msgpack", plan.method_name), used_method_names);
     let doc_note = format!(
-        "Sends the request body as `{media_type}`; `{}` sends `{}`.",
-        plan.method_name, default.media_type
+        "Sends the request body as `{}`; `{}` sends `{}`.",
+        body.media_type, plan.method_name, default.media_type
     );
-    let body = BodyBinding {
-        var_name: default.var_name.clone(),
-        rust_type: rust_type_str_qualified(ty, ir),
-        media_type: media_type.clone(),
-        required: request.required,
-        encoding: BodyEncoding::Other(media_type.clone()),
-        multipart_supported: true,
-        multipart_parts: Vec::new(),
-    };
     Some(OpSibling {
         method_name,
         doc_note,
@@ -1236,7 +1282,7 @@ pub fn pick_body_type(b: &IrRequestBody) -> Option<IrTypeExpr> {
 }
 
 pub fn pick_response_type(r: &IrResponse) -> Option<IrTypeExpr> {
-    pick_response_content(r).map(|(_, t)| t)
+    pick_response_content(r, HttpFormatMode::JsonOnly).map(|(_, t)| t.clone())
 }
 
 fn pick_body_content(b: &IrRequestBody) -> Option<(String, IrTypeExpr)> {
@@ -1268,23 +1314,21 @@ fn pick_body_content(b: &IrRequestBody) -> Option<(String, IrTypeExpr)> {
     .or_else(|| pick_first_content(&b.content))
 }
 
-fn pick_response_content(r: &IrResponse) -> Option<(String, IrTypeExpr)> {
-    pick_media_type(&r.content, |media_type| {
-        media_type_base(media_type) == "application/json"
-    })
-    .or_else(|| pick_media_type(&r.content, is_json_media_type))
-    .or_else(|| {
-        pick_media_type(&r.content, |media_type| {
-            media_type_base(media_type) == "application/octet-stream"
-        })
-    })
-    .or_else(|| {
-        pick_media_type(&r.content, |media_type| {
-            media_type_base(media_type) == "text/plain"
-        })
-    })
-    .or_else(|| pick_media_type(&r.content, is_xml_media_type))
-    .or_else(|| pick_first_content(&r.content))
+fn pick_response_content(r: &IrResponse, mode: HttpFormatMode) -> Option<(&str, &IrTypeExpr)> {
+    if mode != HttpFormatMode::JsonOnly && is_bodyless_status(&r.status) {
+        return None;
+    }
+    let pick = |predicate: fn(&str) -> bool| r.content.iter().find(|(media, _)| predicate(media));
+    if mode == HttpFormatMode::MessagePackOnly {
+        return pick(is_messagepack_media_type).map(|(media, ty)| (media.as_str(), ty));
+    }
+    pick(|media_type| media_type_base(media_type) == "application/json")
+        .or_else(|| pick(is_json_media_type))
+        .or_else(|| pick(|media_type| media_type_base(media_type) == "application/octet-stream"))
+        .or_else(|| pick(|media_type| media_type_base(media_type) == "text/plain"))
+        .or_else(|| pick(is_xml_media_type))
+        .or_else(|| r.content.first())
+        .map(|(media, ty)| (media.as_str(), ty))
 }
 
 fn pick_media_type(
@@ -1622,6 +1666,70 @@ pub(in crate::generators::rust) enum ResponseBodyBytes {
 }
 
 impl ResponseBodyBytes {
+    /// Keep status precedence, bodyless handling, and media dispatch identical
+    /// across clients; only the transport's body read and byte type differ.
+    pub(in crate::generators::rust) fn emit_dispatch(
+        self,
+        b: &mut CodeBlockBuilder,
+        plan: &OpPlan<'_>,
+        dispatch: HttpDispatch<'_>,
+        read_body: CodeBlock,
+    ) -> Result<(), SigilStitchError> {
+        b.add_code(sigil_quote!(Rust { let status_code = resp.status().as_u16(); })?);
+        b.add_code(response_headers_init());
+        let negotiated = dispatch
+            .messagepack
+            .filter(|http| !http.responses.is_empty());
+        let bodyless = if dispatch.mode == HttpFormatMode::JsonOnly {
+            BodylessPolicy::KeepExisting
+        } else if plan.op.method.eq_ignore_ascii_case("head") {
+            BodylessPolicy::HeadMethod
+        } else {
+            if negotiated.is_some() {
+                b.add_code(messagepack::http_content_type()?);
+            }
+            BodylessPolicy::SkipBodylessStatuses
+        };
+        let decode = |status: &str, default: CodeBlock| match negotiated
+            .and_then(|http| http.responses.get(status))
+        {
+            Some(representations) => messagepack::http_response_body(representations),
+            None => Ok(default),
+        };
+
+        let responses = &plan.typed_responses;
+        if responses.is_empty() {
+            emit_empty_result_init(b, &plan.response_type);
+            b.begin_control_flow("if !(200..300).contains(&status_code)", ());
+            b.add_code(read_body);
+        } else {
+            b.add_code(read_body);
+            let binding = if bodyless == BodylessPolicy::HeadMethod {
+                ResultBinding::Immutable
+            } else {
+                ResultBinding::Mutable
+            };
+            emit_result_init_with_binding(b, &plan.response_type, responses, binding);
+            b.add_code(self.success_match_with(
+                responses,
+                &plan.op.responses,
+                bodyless,
+                &decode,
+            )?);
+        }
+        b.add_code(self.error_match_with(
+            &plan.error_type,
+            &plan.error_responses,
+            bodyless,
+            &decode,
+        )?);
+        if responses.is_empty() {
+            b.end_control_flow();
+        }
+        b.add_code(sigil_quote!(Rust { Ok(result) })?);
+        Ok(())
+    }
+
     fn decode(self, decoding: Option<&ResponseDecoding>) -> CodeBlock {
         let borrowed = match self {
             Self::Borrowed => sigil_quote!(RustLang { &body_bytes }),
@@ -1635,21 +1743,12 @@ impl ResponseBodyBytes {
         decode_response_value(decoding, borrowed, for_vec)
     }
 
-    pub(in crate::generators::rust) fn success_match(
-        self,
-        responses: &[TypedResponse],
-    ) -> CodeBlock {
-        self.success_match_with(responses, BodylessPolicy::KeepExisting, &|_, default| {
-            Ok(default)
-        })
-        .expect("success response status dispatch builds")
-    }
-
-    /// Like [`Self::success_match`], with `decode(status, default)` choosing
+    /// Emit success status dispatch, with `decode(status, default)` choosing
     /// each status's `Result`-valued decoding expression.
     pub(in crate::generators::rust) fn success_match_with(
         self,
         responses: &[TypedResponse],
+        declared: &[IrResponse],
         bodyless: BodylessPolicy,
         decode: &dyn Fn(&str, CodeBlock) -> Result<CodeBlock, SigilStitchError>,
     ) -> Result<CodeBlock, SigilStitchError> {
@@ -1666,15 +1765,21 @@ impl ResponseBodyBytes {
         let has_2xx = responses
             .iter()
             .any(|tr| tr.status.eq_ignore_ascii_case("2XX"));
-        let skip_bodyless_2xx = bodyless == BodylessPolicy::SkipBodylessStatuses && has_2xx;
-        let skip_204 = skip_bodyless_2xx && !responses.iter().any(|tr| tr.status == "204");
-        let skip_205 = skip_bodyless_2xx && !responses.iter().any(|tr| tr.status == "205");
         let mut arms = Vec::with_capacity(responses.len() + 1);
-        match (skip_204, skip_205) {
-            (true, true) => arms.push(sigil_quote!(Rust { 204 | 205 => $L("{}") })?),
-            (true, false) => arms.push(sigil_quote!(Rust { 204 => $L("{}") })?),
-            (false, true) => arms.push(sigil_quote!(Rust { 205 => $L("{}") })?),
-            (false, false) => {}
+        // Exact bodyless statuses have no typed payload in the operation plan.
+        // They must not fall through to a wildcard decoder either.
+        if bodyless == BodylessPolicy::SkipBodylessStatuses && has_2xx {
+            arms.push(sigil_quote!(Rust { 204 | 205 => $L("{}") })?);
+            // An exact success with no content takes precedence over 2XX.
+            for response in declared {
+                if response.content.is_empty()
+                    && let Ok(code @ 200..=299) = response.status.parse::<u16>()
+                    && !is_bodyless_status(&response.status)
+                {
+                    let pattern = exact_status_pattern(code);
+                    arms.push(sigil_quote!(Rust { $C(pattern) => $L("{}") })?);
+                }
+            }
         }
         for tr in responses {
             let pattern = success_status_pattern(&tr.status);
@@ -1695,21 +1800,7 @@ impl ResponseBodyBytes {
         })
     }
 
-    pub(in crate::generators::rust) fn error_match(
-        self,
-        error_type: &str,
-        responses: &[ErrorResponse],
-    ) -> CodeBlock {
-        self.error_match_with(
-            error_type,
-            responses,
-            BodylessPolicy::KeepExisting,
-            &|_, default| Ok(default),
-        )
-        .expect("error response status dispatch builds")
-    }
-
-    /// Like [`Self::error_match`], with `decode(status, default)` choosing
+    /// Emit error status dispatch, with `decode(status, default)` choosing
     /// each declared status's `Result`-valued body expression.
     pub(in crate::generators::rust) fn error_match_with(
         self,
@@ -2133,23 +2224,16 @@ if let Some(value) = &body.r#try {
 
     #[test]
     fn bodyless_policy_skip_bodyless_handles_head_and_wildcard_ranges() {
-        let success_responses = vec![
-            TypedResponse {
-                status: "204".to_string(),
-                field_name: "no_content".to_string(),
-                rust_type: "String".to_string(),
-                decoding: ResponseDecoding::Json,
-            },
-            TypedResponse {
-                status: "2XX".to_string(),
-                field_name: "ok".to_string(),
-                rust_type: "String".to_string(),
-                decoding: ResponseDecoding::Json,
-            },
-        ];
+        let success_responses = vec![TypedResponse {
+            status: "2XX".to_string(),
+            field_name: "ok".to_string(),
+            rust_type: "String".to_string(),
+            decoding: ResponseDecoding::Json,
+        }];
         let success = ResponseBodyBytes::Borrowed
             .success_match_with(
                 &success_responses,
+                &[],
                 BodylessPolicy::SkipBodylessStatuses,
                 &|_, _| Ok(sigil_quote!(Rust { decode() }).unwrap()),
             )
@@ -2159,10 +2243,7 @@ if let Some(value) = &body.r#try {
             width = 120,
             success,
             r#"match status_code {
-    205 => {}
-    204 => {
-        result.no_content = Some(decode()?);
-    }
+    204 | 205 => {}
     200..=299 => {
         result.ok = Some(decode()?);
     }
@@ -2172,9 +2253,12 @@ if let Some(value) = &body.r#try {
         );
 
         let head_success = ResponseBodyBytes::Borrowed
-            .success_match_with(&success_responses, BodylessPolicy::HeadMethod, &|_, _| {
-                Ok(sigil_quote!(Rust { decode() }).unwrap())
-            })
+            .success_match_with(
+                &success_responses,
+                &[],
+                BodylessPolicy::HeadMethod,
+                &|_, _| Ok(sigil_quote!(Rust { decode() }).unwrap()),
+            )
             .expect("head success builds");
         assert_rendered!(
             Rust::new(),

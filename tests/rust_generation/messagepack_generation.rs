@@ -5,20 +5,40 @@ use openapi_nexus::config::{Config, ConfigFile, GlobalConfig};
 use openapi_nexus::generators::GeneratorError;
 use openapi_nexus::generators::OpenApiCodeGenerator;
 use openapi_nexus::generators::rust::aioduct::RustAioductCodeGenerator;
+use openapi_nexus::generators::rust::reqwest::RustReqwestCodeGenerator;
+use openapi_nexus::generators::rust::ureq::RustUreqCodeGenerator;
 use openapi_nexus::ir::lower::lower;
 use openapi_nexus::ir::types::IrSpec;
 use openapi_nexus::parser::parse_content_yaml;
 
 fn generate_from_toml(ir: &IrSpec, toml_src: &str) -> Result<Vec<FileInfo>, GeneratorError> {
+    generate_for_backend(GeneratorType::RustAioduct, ir, toml_src)
+}
+
+fn generate_for_backend(
+    backend: GeneratorType,
+    ir: &IrSpec,
+    toml_src: &str,
+) -> Result<Vec<FileInfo>, GeneratorError> {
     let parsed: ConfigFile = toml::from_str(toml_src).expect("valid ConfigFile TOML");
-    let table = parsed
-        .generators
-        .get(&GeneratorType::RustAioduct)
-        .cloned()
-        .unwrap_or_default();
-    RustAioductCodeGenerator::new(table)
-        .with_transport(parsed.transport)
-        .generate(ir)
+    let table = parsed.generators.get(&backend).cloned().unwrap_or_default();
+    match backend {
+        GeneratorType::RustAioduct => RustAioductCodeGenerator::new(table)
+            .with_transport(parsed.transport)
+            .generate(ir),
+        GeneratorType::RustReqwest => RustReqwestCodeGenerator::new(table)
+            .with_transport(parsed.transport)
+            .generate(ir),
+        GeneratorType::RustUreq => RustUreqCodeGenerator::new(table)
+            .with_transport(parsed.transport)
+            .generate(ir),
+        GeneratorType::TypeScriptFetch
+        | GeneratorType::GoHttp
+        | GeneratorType::PythonHttpx
+        | GeneratorType::PythonRequests
+        | GeneratorType::KotlinOkhttp
+        | GeneratorType::JavaOkhttp => panic!("unexpected Rust backend in test: {backend}"),
+    }
 }
 
 #[test]
@@ -631,8 +651,8 @@ fn workspace_deps_modes_emit_expected_messagepack_and_websocket_manifests() {
         (
             "workspace_version",
             "rmp.workspace = true",
-            r#"tokio-tungstenite = { workspace = true, default-features = false, features = ["handshake"] }"#,
-            r#"futures-util = { workspace = true, default-features = false, features = ["sink"] }"#,
+            r#"tokio-tungstenite = { workspace = true, features = ["handshake"] }"#,
+            r#"futures-util = { workspace = true, features = ["sink"] }"#,
         ),
         (
             "explicit",
@@ -962,6 +982,7 @@ components:
     assert!(api.contains("304 => {"), "{api}");
     let accept_default = api.find(r#"header_str("Accept", __nexus_accept)"#).unwrap();
     let accept_param = api.find(r#"if let Some(v) = &accept"#).unwrap();
+    assert_eq!(api.matches("if accept.is_none() {").count(), 2, "{api}");
     assert!(accept_default < accept_param, "{api}");
 }
 
@@ -1535,6 +1556,388 @@ components:
 }
 
 #[test]
+fn messagepack_only_selects_enabled_payload_types_for_success_and_error() {
+    let spec = r#"
+openapi: 3.1.0
+info: {title: Distinct representations, version: 1.0.0}
+paths:
+  /records:
+    get:
+      operationId: list_records
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json: {schema: {type: string}}
+            application/msgpack: {schema: {$ref: '#/components/schemas/Record'}}
+        '400':
+          description: Bad Request
+          content:
+            application/json: {schema: {type: boolean}}
+            application/problem+msgpack: {schema: {$ref: '#/components/schemas/Issue'}}
+components:
+  schemas:
+    Record: {type: object, properties: {id: {type: integer}}}
+    Issue: {type: object, properties: {reason: {type: string}}}
+"#;
+    let ir = lower(parse_content_yaml(spec).unwrap()).unwrap();
+    for backend in [
+        GeneratorType::RustAioduct,
+        GeneratorType::RustReqwest,
+        GeneratorType::RustUreq,
+    ] {
+        let files =
+            generate_for_backend(backend, &ir, "[http]\nformats = [\"messagepack\"]").unwrap();
+        let api = &files
+            .iter()
+            .find(|f| f.filename == "default.rs")
+            .unwrap()
+            .content;
+        for expected in [
+            "pub data: Option<crate::models::Record>",
+            "BadRequest(ApiError<crate::models::Issue>)",
+            "crate::messagepack::decode_record_from",
+            "crate::messagepack::decode_issue_from",
+        ] {
+            assert!(
+                api.contains(expected),
+                "{backend}: missing {expected}\n{api}"
+            );
+        }
+        assert!(!api.contains("application/json"), "{backend}: {api}");
+    }
+}
+
+#[test]
+fn exact_bodyless_statuses_ignore_content_and_preempt_range_decoders() {
+    let spec = r#"
+openapi: 3.1.0
+info: {title: Bodyless responses, version: 1.0.0}
+paths:
+  /records:
+    get:
+      operationId: list_records
+      responses:
+        '204':
+          description: No content
+          content:
+            application/msgpack: {schema: {type: string}}
+        '205':
+          description: Reset content
+          content:
+            application/json: {schema: {type: boolean}}
+        '304':
+          description: Not modified
+          content:
+            application/msgpack: {schema: {type: integer}}
+        '2XX':
+          description: Success
+          content:
+            application/msgpack: {schema: {type: integer}}
+        default:
+          description: Error
+          content:
+            application/msgpack: {schema: {type: string}}
+"#;
+    let ir = lower(parse_content_yaml(spec).unwrap()).unwrap();
+    for backend in [
+        GeneratorType::RustAioduct,
+        GeneratorType::RustReqwest,
+        GeneratorType::RustUreq,
+    ] {
+        for formats in [r#"["messagepack"]"#, r#"["json", "messagepack"]"#] {
+            let files = generate_for_backend(backend, &ir, &format!("[http]\nformats = {formats}"))
+                .unwrap();
+            let api = &files
+                .iter()
+                .find(|f| f.filename == "default.rs")
+                .unwrap()
+                .content;
+            assert!(!api.contains("pub no_content:"), "{backend}: {api}");
+            assert!(!api.contains("pub status_205:"), "{backend}: {api}");
+            assert!(
+                api.find("204 | 205 => {}").unwrap() < api.find("200..=299 =>").unwrap(),
+                "{backend}: {api}"
+            );
+            let not_modified = api
+                .split_once("304 => {")
+                .unwrap()
+                .1
+                .split_once("_ => {")
+                .unwrap()
+                .0;
+            assert!(
+                not_modified.contains("Ok::<(), Error>(())"),
+                "{backend}: {api}"
+            );
+            assert_eq!(
+                api.matches("crate::messagepack_runtime::decode(").count(),
+                2,
+                "{backend}: {api}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bodyless_only_http_keeps_the_format_policy_without_codec_dependencies() {
+    let spec = r#"
+openapi: 3.1.0
+info: {title: Bodyless only, version: 1.0.0}
+paths:
+  /records:
+    head:
+      operationId: probe
+      responses:
+        '200':
+          description: Metadata
+          content:
+            application/json: {schema: {type: string}}
+    get:
+      operationId: list_records
+      responses:
+        '204':
+          description: No content
+          content:
+            application/json: {schema: {type: string}}
+        '304':
+          description: Not modified
+          content:
+            application/msgpack: {schema: {type: integer}}
+"#;
+    let ir = lower(parse_content_yaml(spec).unwrap()).unwrap();
+    for backend in [
+        GeneratorType::RustAioduct,
+        GeneratorType::RustReqwest,
+        GeneratorType::RustUreq,
+    ] {
+        let files =
+            generate_for_backend(backend, &ir, "[http]\nformats = [\"messagepack\"]").unwrap();
+        let manifest: toml::Table = files
+            .iter()
+            .find(|file| file.filename == "Cargo.toml")
+            .unwrap()
+            .content
+            .parse()
+            .unwrap();
+        assert!(manifest["dependencies"].get("rmp").is_none(), "{backend}");
+        assert!(
+            !files
+                .iter()
+                .any(|file| file.filename == "src/messagepack_runtime.rs"),
+            "{backend}"
+        );
+        let api = &files
+            .iter()
+            .find(|f| f.filename == "default.rs")
+            .unwrap()
+            .content;
+        assert!(!api.contains("pub no_content:"), "{backend}: {api}");
+        assert!(!api.contains("serde_json::from_slice"), "{backend}: {api}");
+        assert!(!api.contains("crate::messagepack"), "{backend}: {api}");
+        assert!(api.contains("Ok::<(), Error>(())"), "{backend}: {api}");
+    }
+}
+
+#[test]
+fn bodyless_policy_does_not_require_a_messagepack_codec_root() {
+    let spec = r#"
+openapi: 3.1.0
+info: {title: Metadata, version: 1.0.0}
+paths:
+  /items:
+    get:
+      operationId: get_items
+      responses:
+        '204':
+          description: No content
+          content:
+            application/msgpack: {schema: {type: integer}}
+        '2XX':
+          description: Success
+          content:
+            application/json: {schema: {type: integer}}
+    head:
+      operationId: head_items
+      responses:
+        '200':
+          description: Metadata
+          content:
+            application/json: {schema: {type: integer}}
+"#;
+    let ir = lower(parse_content_yaml(spec).unwrap()).unwrap();
+    for backend in [
+        GeneratorType::RustAioduct,
+        GeneratorType::RustReqwest,
+        GeneratorType::RustUreq,
+    ] {
+        let files = generate_for_backend(
+            backend,
+            &ir,
+            "[http]\nformats = [\"json\", \"messagepack\"]",
+        )
+        .unwrap();
+        let api = &files
+            .iter()
+            .find(|file| file.filename == "default.rs")
+            .unwrap()
+            .content;
+        assert!(api.contains("204 | 205 => {}"), "{backend}: {api}");
+        assert_eq!(
+            api.matches("serde_json::from_slice").count(),
+            1,
+            "{backend}: {api}"
+        );
+        assert!(!api.contains("messagepack_runtime"), "{backend}: {api}");
+    }
+}
+
+#[test]
+fn response_preference_falls_back_to_errors_after_bodyless_success() {
+    let spec = r#"
+openapi: 3.1.0
+info: {title: Errors, version: 1.0.0}
+paths:
+  /items:
+    delete:
+      operationId: delete_items
+      responses:
+        '204': {description: No content}
+        '400':
+          description: Bad Request
+          content:
+            application/json: {schema: {type: string}}
+            application/msgpack: {schema: {type: string}}
+"#;
+    let ir = lower(parse_content_yaml(spec).unwrap()).unwrap();
+    let files = generate_from_toml(&ir, "[http]\nformats = [\"json\", \"messagepack\"]").unwrap();
+    let api = &files
+        .iter()
+        .find(|file| file.filename == "default.rs")
+        .unwrap()
+        .content;
+    assert!(api.contains("pub fn with_response_format("), "{api}");
+    assert!(
+        api.contains("application/msgpack, application/json"),
+        "{api}"
+    );
+    assert!(
+        api.contains("application/json, application/msgpack"),
+        "{api}"
+    );
+}
+
+#[test]
+fn json_websocket_retains_directly_bound_tagged_cases() {
+    let spec = r#"
+openapi: 3.1.0
+info: {title: Events, version: 1.0.0}
+paths: {}
+components:
+  schemas:
+    Event:
+      oneOf:
+        - $ref: '#/components/schemas/Ping'
+        - $ref: '#/components/schemas/Pong'
+      discriminator:
+        propertyName: kind
+        mapping:
+          ping: '#/components/schemas/Ping'
+          pong: '#/components/schemas/Pong'
+    Ping:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string, const: ping}
+    Pong:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string, const: pong}
+"#;
+    let ir = lower(parse_content_yaml(spec).unwrap()).unwrap();
+    let config = r#"
+        [http]
+        enabled = false
+        [websocket.channels.events]
+        path = "/events"
+        sends = "Ping"
+        receives = "Pong"
+        subprotocols = { json = "events.v1" }
+    "#;
+    for backend in [
+        GeneratorType::RustAioduct,
+        GeneratorType::RustReqwest,
+        GeneratorType::RustUreq,
+    ] {
+        let files = generate_for_backend(backend, &ir, config).unwrap();
+        for filename in ["ping.rs", "pong.rs", "event.rs"] {
+            assert!(
+                files.iter().any(|file| file.filename == filename),
+                "{backend}: missing {filename}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ureq_sends_required_and_optional_messagepack_delete_bodies() {
+    let spec = r#"
+openapi: 3.1.0
+info: {title: Delete requests, version: 1.0.0}
+paths:
+  /records:
+    delete:
+      operationId: remove_records
+      requestBody:
+        required: true
+        content:
+          application/msgpack: {schema: {type: integer}}
+      responses:
+        '204': {description: Deleted}
+  /drafts:
+    delete:
+      operationId: remove_drafts
+      requestBody:
+        content:
+          application/json: {schema: {type: integer}}
+          application/msgpack: {schema: {type: integer}}
+      responses:
+        '204': {description: Deleted}
+"#;
+    let ir = lower(parse_content_yaml(spec).unwrap()).unwrap();
+    let files = generate_for_backend(
+        GeneratorType::RustUreq,
+        &ir,
+        "[http]\nformats = [\"json\", \"messagepack\"]",
+    )
+    .unwrap();
+    let api = &files
+        .iter()
+        .find(|f| f.filename == "default.rs")
+        .unwrap()
+        .content;
+    assert_eq!(
+        api.matches("self.client.delete(&path).force_send_body()")
+            .count(),
+        3,
+        "{api}"
+    );
+    assert!(
+        api.contains("let resp = req.send(request_payload).map_err(Error::Http)?;"),
+        "{api}"
+    );
+    assert_eq!(
+        api.matches("resp = req.send(request_payload)").count(),
+        2,
+        "{api}"
+    );
+    assert!(api.contains("resp = req.send_json(&body)"), "{api}");
+    assert_eq!(api.matches("resp = req.send_empty()").count(), 2, "{api}");
+    assert!(!api.contains("req.call()"), "{api}");
+}
+
+#[test]
 fn head_and_wildcard_response_dispatch_details() {
     let spec = r#"
 openapi: 3.1.0
@@ -1762,9 +2165,9 @@ fn orchestrator_rejects_non_default_transport_config_on_unadopted_generators() {
     ] {
         let parsed: ConfigFile = toml::from_str(toml_src).unwrap();
         for generator in [
-            GeneratorType::RustReqwest,
-            GeneratorType::RustUreq,
             GeneratorType::TypeScriptFetch,
+            GeneratorType::GoHttp,
+            GeneratorType::PythonHttpx,
         ] {
             let config = Config {
                 input: fixture.to_string_lossy().into_owned(),
@@ -1782,10 +2185,361 @@ fn orchestrator_rejects_non_default_transport_config_on_unadopted_generators() {
             assert_eq!(report.failures.len(), 1);
             let msg = report.failures[0].to_string();
             assert!(
-                msg.contains(&format!("[{section}]")) && msg.contains("rust-aioduct"),
+                msg.contains(&format!("[{section}]"))
+                    && msg.contains("rust-aioduct")
+                    && msg.contains("rust-reqwest")
+                    && msg.contains("rust-ureq"),
                 "{generator} / {section}: {msg}"
             );
         }
+    }
+}
+
+#[test]
+fn reqwest_and_ureq_support_orthogonal_http_websocket_and_messagepack_layouts() {
+    let mp_ir =
+        lower(parse_content_yaml(include_str!("../fixtures/valid/http-messagepack.yaml")).unwrap())
+            .unwrap();
+
+    // 1. Standalone MessagePack exports (`[http] enabled = false`) drop HTTP client deps on both.
+    for backend in [GeneratorType::RustReqwest, GeneratorType::RustUreq] {
+        let files = generate_for_backend(
+            backend,
+            &mp_ir,
+            r#"
+            [http]
+            enabled = false
+
+            [messagepack]
+            exports = ["Record"]
+            "#,
+        )
+        .unwrap();
+        let manifest: toml::Table = files
+            .iter()
+            .find(|f| f.filename == "Cargo.toml")
+            .unwrap()
+            .content
+            .parse()
+            .unwrap();
+        let deps = manifest["dependencies"].as_table().unwrap();
+        assert!(deps.contains_key("serde"), "{backend}: {deps:?}");
+        assert!(deps.contains_key("rmp"), "{backend}: {deps:?}");
+        assert!(!deps.contains_key("reqwest"), "{backend}: {deps:?}");
+        assert!(!deps.contains_key("ureq"), "{backend}: {deps:?}");
+        assert!(!deps.contains_key("serde_json"), "{backend}: {deps:?}");
+        assert!(files.iter().any(|f| f.filename == "src/messagepack.rs"));
+        assert!(!files.iter().any(|f| f.filename == "default.rs"));
+    }
+
+    // 2. HTTP MessagePack-only mode uses MessagePack directly on the primary method for both.
+    let mp_only_spec = r#"
+openapi: 3.1.0
+info:
+  title: MsgPack Only HTTP
+  version: 1.0.0
+paths:
+  /records:
+    post:
+      operationId: create_record
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Item'
+          application/msgpack:
+            schema:
+              $ref: '#/components/schemas/Item'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+            application/msgpack:
+              schema:
+                $ref: '#/components/schemas/Item'
+components:
+  schemas:
+    Item:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: integer
+"#;
+    let mp_only_ir = lower(parse_content_yaml(mp_only_spec).unwrap()).unwrap();
+    for (backend, expected_fn) in [
+        (GeneratorType::RustReqwest, "pub async fn create_record("),
+        (GeneratorType::RustUreq, "pub fn create_record("),
+    ] {
+        let files = generate_for_backend(
+            backend,
+            &mp_only_ir,
+            "[http]\nformats = [\"messagepack\"]\n",
+        )
+        .unwrap();
+        let api = files
+            .iter()
+            .find(|f| f.filename == "default.rs")
+            .unwrap()
+            .content
+            .as_str();
+        assert!(api.contains(expected_fn), "{backend}:\n{api}");
+        assert!(!api.contains("create_record_msgpack"), "{backend}:\n{api}");
+        assert!(!api.contains("with_response_format"), "{backend}:\n{api}");
+        assert!(
+            api.contains(r#"req = req.header("Content-Type", "application/msgpack");"#),
+            "{backend}:\n{api}"
+        );
+        assert!(
+            api.contains(r#"req = req.header("Accept", "application/msgpack");"#),
+            "{backend}:\n{api}"
+        );
+    }
+
+    // 3. HTTP JSON+MessagePack + WebSocket: async on reqwest, sync on ureq.
+    let full_toml = r#"
+        [http]
+        formats = ["json", "messagepack"]
+
+        [messagepack]
+        exports = ["Record"]
+
+        [websocket]
+        enabled = true
+
+        [websocket.channels.hybrid]
+        path = "/ws/hybrid"
+        sends = "Record"
+        receives = "Record"
+        formats = ["messagepack", "json"]
+        subprotocols = { messagepack = "nexus.hybrid.mp.v1", json = "nexus.hybrid.json.v1" }
+    "#;
+    let reqwest_full = generate_for_backend(GeneratorType::RustReqwest, &mp_ir, full_toml).unwrap();
+    let reqwest_ws = reqwest_full
+        .iter()
+        .find(|f| f.filename == "src/websocket.rs")
+        .unwrap()
+        .content
+        .as_str();
+    assert!(
+        reqwest_ws.contains("pub async fn connect(client: &Client)"),
+        "{reqwest_ws}"
+    );
+    assert!(
+        reqwest_ws.contains("pub async fn connect_with_format("),
+        "{reqwest_ws}"
+    );
+    let reqwest_client = reqwest_full
+        .iter()
+        .find(|f| f.filename == "client.rs")
+        .unwrap()
+        .content
+        .as_str();
+    assert!(reqwest_client.contains("http1_only()"), "{reqwest_client}");
+    assert!(
+        reqwest_client.contains("pub fn with_websocket_client("),
+        "{reqwest_client}"
+    );
+
+    let ureq_full = generate_for_backend(GeneratorType::RustUreq, &mp_ir, full_toml).unwrap();
+    let ureq_ws = ureq_full
+        .iter()
+        .find(|f| f.filename == "src/websocket.rs")
+        .unwrap()
+        .content
+        .as_str();
+    assert!(
+        ureq_ws.contains("pub fn connect(client: &Client)"),
+        "{ureq_ws}"
+    );
+    assert!(!ureq_ws.contains("async fn"), "{ureq_ws}");
+    assert!(!ureq_ws.contains(".await"), "{ureq_ws}");
+    let ureq_manifest: toml::Table = ureq_full
+        .iter()
+        .find(|f| f.filename == "Cargo.toml")
+        .unwrap()
+        .content
+        .parse()
+        .unwrap();
+    let ureq_deps = ureq_manifest["dependencies"].as_table().unwrap();
+    assert!(ureq_deps.contains_key("ureq"));
+    assert!(ureq_deps.contains_key("tungstenite"));
+    assert!(ureq_deps.contains_key("rustls"));
+    assert!(ureq_deps.contains_key("webpki-roots"));
+    assert!(!ureq_deps.contains_key("tokio-tungstenite"));
+
+    // 4. WebSocket-only (`[http] enabled = false`) strips HTTP-only deps cleanly on both.
+    let ws_only_toml = r#"
+        [http]
+        enabled = false
+
+        [websocket.channels.records]
+        path = "/ws/records"
+        sends = "Record"
+        receives = "Record"
+        formats = ["messagepack"]
+        subprotocols = { messagepack = "records.v1" }
+    "#;
+    let reqwest_ws_only =
+        generate_for_backend(GeneratorType::RustReqwest, &mp_ir, ws_only_toml).unwrap();
+    let reqwest_ws_manifest = reqwest_ws_only
+        .iter()
+        .find(|f| f.filename == "Cargo.toml")
+        .unwrap()
+        .content
+        .as_str();
+    assert!(
+        reqwest_ws_manifest.contains(r#"reqwest = "0.12""#),
+        "{reqwest_ws_manifest}"
+    );
+    assert!(
+        !reqwest_ws_manifest.contains("serde_json"),
+        "{reqwest_ws_manifest}"
+    );
+    assert!(
+        !reqwest_ws_manifest.contains("serde-xml-rs"),
+        "{reqwest_ws_manifest}"
+    );
+
+    let ureq_ws_only = generate_for_backend(GeneratorType::RustUreq, &mp_ir, ws_only_toml).unwrap();
+    let ureq_ws_manifest: toml::Table = ureq_ws_only
+        .iter()
+        .find(|f| f.filename == "Cargo.toml")
+        .unwrap()
+        .content
+        .parse()
+        .unwrap();
+    let ureq_ws_deps = ureq_ws_manifest["dependencies"].as_table().unwrap();
+    assert!(!ureq_ws_deps.contains_key("ureq"), "{ureq_ws_deps:?}");
+    assert!(ureq_ws_deps.contains_key("tungstenite"));
+    assert!(ureq_ws_deps.contains_key("rustls"));
+    assert!(ureq_ws_deps.contains_key("webpki-roots"));
+    assert!(!ureq_ws_deps.contains_key("serde_json"));
+    assert!(!ureq_ws_only.iter().any(|f| f.filename == "error.rs"));
+}
+
+#[test]
+fn workspace_deps_modes_emit_expected_manifests_for_reqwest_and_ureq() {
+    let ir =
+        lower(parse_content_yaml(include_str!("../fixtures/valid/http-messagepack.yaml")).unwrap())
+            .unwrap();
+
+    for (mode, expect_rmp, expect_ws, expect_futures) in [
+        (
+            "full",
+            "rmp.workspace = true",
+            "tokio-tungstenite.workspace = true",
+            "futures-util.workspace = true",
+        ),
+        (
+            "workspace_version",
+            "rmp.workspace = true",
+            r#"tokio-tungstenite = { workspace = true, features = ["handshake"] }"#,
+            r#"futures-util = { workspace = true, features = ["sink"] }"#,
+        ),
+        (
+            "explicit",
+            r#"rmp = "0.8""#,
+            r#"tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }"#,
+            r#"futures-util = { version = "0.3", default-features = false, features = ["sink"] }"#,
+        ),
+    ] {
+        let files = generate_for_backend(
+            GeneratorType::RustReqwest,
+            &ir,
+            &format!(
+                r#"
+                [http]
+                formats = ["json", "messagepack"]
+
+                [websocket.channels.records]
+                path = "/ws/records"
+                sends = "Record"
+                formats = ["messagepack"]
+                subprotocols = {{ messagepack = "records.v1" }}
+
+                [rust-reqwest]
+                workspace_mode = true
+                workspace_deps = "{mode}"
+                "#
+            ),
+        )
+        .unwrap();
+        let manifest = files
+            .iter()
+            .find(|f| f.filename == "Cargo.toml")
+            .unwrap()
+            .content
+            .as_str();
+        assert!(manifest.contains(expect_rmp), "reqwest {mode}:\n{manifest}");
+        assert!(manifest.contains(expect_ws), "reqwest {mode}:\n{manifest}");
+        assert!(
+            manifest.contains(expect_futures),
+            "reqwest {mode}:\n{manifest}"
+        );
+    }
+
+    for (mode, expect_rmp, expect_tungstenite, expect_rustls, expect_roots) in [
+        (
+            "full",
+            "rmp.workspace = true",
+            "tungstenite.workspace = true",
+            "rustls.workspace = true",
+            "webpki-roots.workspace = true",
+        ),
+        (
+            "workspace_version",
+            "rmp.workspace = true",
+            r#"tungstenite = { workspace = true, features = ["handshake", "rustls-tls-webpki-roots"] }"#,
+            r#"rustls = { workspace = true, features = ["ring", "std", "tls12"] }"#,
+            "webpki-roots.workspace = true",
+        ),
+        (
+            "explicit",
+            r#"rmp = "0.8""#,
+            r#"tungstenite = { version = "0.29", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }"#,
+            r#"rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }"#,
+            r#"webpki-roots = "1""#,
+        ),
+    ] {
+        let files = generate_for_backend(
+            GeneratorType::RustUreq,
+            &ir,
+            &format!(
+                r#"
+                [http]
+                formats = ["json", "messagepack"]
+
+                [websocket.channels.records]
+                path = "/ws/records"
+                sends = "Record"
+                formats = ["messagepack"]
+                subprotocols = {{ messagepack = "records.v1" }}
+
+                [rust-ureq]
+                workspace_mode = true
+                workspace_deps = "{mode}"
+                "#
+            ),
+        )
+        .unwrap();
+        let manifest = files
+            .iter()
+            .find(|f| f.filename == "Cargo.toml")
+            .unwrap()
+            .content
+            .as_str();
+        assert!(manifest.contains(expect_rmp), "ureq {mode}:\n{manifest}");
+        assert!(
+            manifest.contains(expect_tungstenite),
+            "ureq {mode}:\n{manifest}"
+        );
+        assert!(manifest.contains(expect_rustls), "ureq {mode}:\n{manifest}");
+        assert!(manifest.contains(expect_roots), "ureq {mode}:\n{manifest}");
     }
 }
 
@@ -1853,6 +2607,8 @@ info:
 paths: {}
 components:
   schemas:
+    ItemInto: {type: string}
+    ItemFrom: {type: string}
     Item:
       type: object
       required: [id]
@@ -1981,6 +2737,16 @@ components:
             "non-native tagged wire union (shared outer properties)",
             "[messagepack]\nexports = [\"InferredTagged\"]\n",
             "tagged wire adapter, which is outside the MessagePack profile",
+        ),
+        (
+            "public encoder collides with streaming encoder",
+            "[messagepack]\nexports = [\"Item\", \"ItemInto\"]\n",
+            "encode_item_into",
+        ),
+        (
+            "public decoder collides with streaming decoder",
+            "[messagepack]\nexports = [\"ItemFrom\", \"Item\"]\n",
+            "decode_item_from",
         ),
         (
             "duplicate snake_case MessagePack function name",

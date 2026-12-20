@@ -109,6 +109,7 @@ pub(in super::super) fn emit_tagged_union(
                 if strip_tag && wire == tag_wire {
                     continue;
                 }
+                usage.note_type(&prop.type_expr);
                 let plan = plan_property(prop, variant_presence, ctx.ir, ctx.wire_plans);
                 case = case.record_payload_field(
                     FieldSpec::builder(&rust_name, plan.field_type.clone())
@@ -124,6 +125,7 @@ pub(in super::super) fn emit_tagged_union(
                 });
             }
             let additional = if let Some(add_expr) = &obj.additional_properties {
+                usage.note_type(add_expr);
                 let val_ty = rust_model_type(add_expr);
                 let map_ty = type_application(
                     TypeName::importable("std::collections", "HashMap"),
@@ -148,6 +150,7 @@ pub(in super::super) fn emit_tagged_union(
                 }
             }
         } else {
+            usage.note_type(&variant.content_type);
             let payload_type = rust_model_type(&variant.content_type);
             case = case.positional_payload(payload_type.clone());
             let flat_plan = match tagging {

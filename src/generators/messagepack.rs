@@ -62,6 +62,11 @@ fn is_success_status(status: &str) -> bool {
             .is_ok_and(|code| (200..300).contains(&code))
 }
 
+/// These exact statuses cannot carry a response body, even if `content` is declared.
+pub(crate) fn is_bodyless_status(status: &str) -> bool {
+    matches!(status, "204" | "205" | "304")
+}
+
 /// A response body format that an operation using MessagePack negotiates.
 pub(crate) enum Representation<'a> {
     Json,
@@ -75,11 +80,9 @@ pub(crate) struct HttpOperation<'a> {
     /// For each negotiated response status, its declared representations
     /// keyed by media type base, in declaration order.
     pub(crate) responses: BTreeMap<&'a str, Vec<(String, Representation<'a>)>>,
-    /// Distinct response media types declared by success statuses (falling
-    /// back to `default` only when no success status declares content).
-    success_media_types: Vec<String>,
-    /// Whether at least one success status (or `default` when no success status
-    /// declares content) offers both JSON and MessagePack on that same status.
+    /// Prefer success representations, then `default`, then typed errors.
+    accept_media_types: Vec<String>,
+    /// Whether a status contributing to `Accept` offers both formats.
     has_response_format_choice: bool,
 }
 
@@ -93,11 +96,7 @@ pub(crate) enum AcceptPreference {
 impl HttpOperation<'_> {
     /// Media types to list in `Accept`, ordering either MessagePack or JSON first.
     pub(crate) fn accept(&self, preference: AcceptPreference) -> Vec<&str> {
-        let mut media: Vec<&str> = self
-            .success_media_types
-            .iter()
-            .map(String::as_str)
-            .collect();
+        let mut media: Vec<&str> = self.accept_media_types.iter().map(String::as_str).collect();
         match preference {
             AcceptPreference::MessagePackFirst => {
                 media.sort_by_key(|base| !is_messagepack_media_type(base));
@@ -333,6 +332,7 @@ pub(crate) fn plan_http_with_policy<'a>(
     }
     let mut planned = BTreeMap::new();
     for op in operations {
+        let is_head = op.method.eq_ignore_ascii_case("head");
         let has_messagepack_request = op
             .request_body
             .iter()
@@ -341,6 +341,7 @@ pub(crate) fn plan_http_with_policy<'a>(
         let has_messagepack_response = op
             .responses
             .iter()
+            .filter(|response| !is_bodyless_status(&response.status))
             .flat_map(|response| response.content.keys())
             .any(|media| is_messagepack_media_type(media));
         let has_any_request = op
@@ -350,7 +351,7 @@ pub(crate) fn plan_http_with_policy<'a>(
         let has_any_response = op
             .responses
             .iter()
-            .any(|response| !response.content.is_empty());
+            .any(|response| !response.content.is_empty() && !is_bodyless_status(&response.status));
         if !policy.json {
             let op_label = format!("{} {}", op.method.to_uppercase(), op.path);
             if has_any_request && !has_messagepack_request {
@@ -359,7 +360,7 @@ pub(crate) fn plan_http_with_policy<'a>(
                 ));
             }
             if !has_messagepack_request && !has_messagepack_response {
-                if has_any_response {
+                if has_any_response && !is_head {
                     return Err(format!(
                         "{op_label}: declares no MessagePack representation while `[http].formats` excludes \"json\""
                     ));
@@ -374,8 +375,10 @@ pub(crate) fn plan_http_with_policy<'a>(
         let mut responses = BTreeMap::new();
         let mut success_media_types: Vec<String> = Vec::new();
         let mut default_media_types: Vec<String> = Vec::new();
+        let mut error_media_types: Vec<String> = Vec::new();
         let mut success_has_choice = false;
         let mut default_has_choice = false;
+        let mut error_has_choice = false;
         let push_unique = |target: &mut Vec<String>, media_types: Vec<String>| {
             for base in media_types {
                 if !target.contains(&base) {
@@ -384,7 +387,18 @@ pub(crate) fn plan_http_with_policy<'a>(
             }
         };
         for response in &op.responses {
-            if response.content.is_empty() {
+            if response.content.is_empty() || is_bodyless_status(&response.status) {
+                continue;
+            }
+            // HEAD may describe the corresponding GET representation without
+            // requiring a response decoder for a disabled format.
+            if is_head
+                && !policy.json
+                && !response
+                    .content
+                    .keys()
+                    .any(|m| is_messagepack_media_type(m))
+            {
                 continue;
             }
             let status_plan = plan_http_response(plan, response, &op_label, policy.json)?;
@@ -394,22 +408,27 @@ pub(crate) fn plan_http_with_policy<'a>(
             } else if response.status.eq_ignore_ascii_case("default") {
                 default_has_choice |= status_plan.has_format_choice;
                 push_unique(&mut default_media_types, status_plan.advertised_media_types);
+            } else {
+                error_has_choice |= status_plan.has_format_choice;
+                push_unique(&mut error_media_types, status_plan.advertised_media_types);
             }
             if let Some(representations) = status_plan.negotiated {
                 responses.insert(response.status.as_str(), representations);
             }
         }
-        let (success_media_types, has_response_format_choice) = if success_media_types.is_empty() {
+        let (accept_media_types, has_response_format_choice) = if !success_media_types.is_empty() {
+            (success_media_types, success_has_choice)
+        } else if !default_media_types.is_empty() {
             (default_media_types, default_has_choice)
         } else {
-            (success_media_types, success_has_choice)
+            (error_media_types, error_has_choice)
         };
         planned.insert(
             (op.method.as_str(), op.path.as_str()),
             HttpOperation {
                 request,
                 responses,
-                success_media_types,
+                accept_media_types,
                 has_response_format_choice,
             },
         );

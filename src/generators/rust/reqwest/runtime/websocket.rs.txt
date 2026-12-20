@@ -1,0 +1,36 @@
+impl Socket {
+    /// Upgrade `GET path` on the client's base URL, offering `offered_subprotocols`
+    /// in preference order and returning the index of the subprotocol selected by the server.
+    pub(crate) async fn connect(
+        client: &Client,
+        path: &str,
+        offered_subprotocols: &[&str],
+    ) -> Result<(Self, usize), Error> {
+        let key = generate_key();
+        let header_value = offered_subprotocols.join(", ");
+        let req = client
+            .upgrade_get(path)
+            .map_err(Error::Http)?
+            .header("Connection", "Upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", &key)
+            .header("Sec-WebSocket-Protocol", &header_value);
+        let resp = req.send().await.map_err(http)?;
+        let selected = validate_handshake_response(
+            resp.status().as_u16(),
+            resp.headers(),
+            &key,
+            offered_subprotocols,
+        )?;
+        let upgraded = resp.upgrade().await.map_err(http)?;
+        let stream = WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await;
+        Ok((
+            Self {
+                inner: Box::new(stream),
+                closed: false,
+            },
+            selected,
+        ))
+    }
+}

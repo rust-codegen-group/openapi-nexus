@@ -41,6 +41,26 @@ path = "../support/union_policies.rs"
 name = "union_selection"
 path = "../support/union_selection.rs"
 
+[[test]]
+name = "messagepack_exports"
+path = "../support/messagepack_exports.rs"
+
+[[test]]
+name = "messagepack_exports_reject_unknown"
+path = "../support/messagepack_exports_reject_unknown.rs"
+
+[[test]]
+name = "http_messagepack"
+path = "../support/http_messagepack/reqwest.rs"
+
+[[test]]
+name = "http_websocket"
+path = "../support/http_websocket/reqwest.rs"
+
+[[test]]
+name = "utoipa_messagepack_interop"
+path = "../support/utoipa_messagepack_interop/reqwest.rs"
+
 [dev-dependencies]
 typed-error-responses-api = { path = "generated/typed-error-responses" }
 rust-error-payload-shapes-api = { path = "generated/rust-error-payload-shapes" }
@@ -56,9 +76,19 @@ rust-tagged-strict = { path = "generated/tagged-strict" }
 rust-tagged-raw = { path = "generated/tagged-raw" }
 rust-tagged-wire-boundaries-strict = { path = "generated/tagged-wire-boundaries-strict" }
 rust-tagged-wire-boundaries-raw = { path = "generated/tagged-wire-boundaries-raw" }
+message-pack-exports-fixture = { path = "generated/messagepack-exports" }
+message-pack-exports-reject-unknown = { path = "generated/messagepack-exports-reject-unknown" }
+http-message-pack-fixture = { path = "generated/http-messagepack" }
+http-websocket-fixture = { path = "generated/http-websocket" }
+utoipa-messagepack-fixture = { path = "generated/utoipa-messagepack" }
 utoipa = "6"
-serde = "1"
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+rmp-serde = "1.3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+reqwest = "0.12"
 thiserror = "2"
 snafu = "0.9.1"

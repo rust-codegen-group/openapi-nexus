@@ -5,10 +5,15 @@ OpenAPI Nexus generates a JSON HTTP SDK by default. Top-level `[http]`,
 you enable MessagePack over HTTP, configure typed WebSocket channels (JSON,
 MessagePack, or both on one endpoint), or export standalone MessagePack
 `encode_*` / `decode_*` functions — independently of target-specific sections
-such as `[rust-aioduct]`.
+such as `[rust-reqwest]`, `[rust-ureq]`, or `[rust-aioduct]`.
 
 Every section composes orthogonally, and the generated crate includes only the
 modules and dependencies needed by your active configuration.
+
+The Rust examples use async calls (`rust-reqwest` or `rust-aioduct`). With
+`rust-ureq`, omit `.await` on HTTP operations and WebSocket methods. For
+example, `let mut records = RecordsChannel::connect(&client)?;` opens a
+synchronous channel.
 
 ## Configuration
 
@@ -96,14 +101,22 @@ support:
   - When an operation accepts only MessagePack, the primary method encodes
     MessagePack directly.
   - When an operation accepts both JSON and MessagePack, the primary method
-    sends JSON and a typed `<method>_msgpack` sibling sends MessagePack.
+    sends JSON and a typed `<method>_msgpack` sibling sends MessagePack if
+    both formats are enabled. With `formats = ["messagepack"]`, the primary
+    method uses the MessagePack schema for both requests and responses.
 - **Response preference and dispatch:**
-  - When a response status offers both JSON and MessagePack, callers choose
-    the preferred `Accept` order independently of the request method via
-    `with_response_format(ResponseFormat::...)`.
+  - `Accept` lists the success representations. If no success response
+    declares content, it uses `default`, then typed error responses as a
+    last resort. When a contributing status offers both formats, use
+    `with_response_format(ResponseFormat::...)` to change their order
+    independently of the request body. A colliding operation name receives
+    a numeric suffix, starting with `with_response_format_2`.
+  - A caller-supplied `Accept` header parameter overrides the generated
+    preference rather than adding a second `Accept` value.
   - Both success and typed error bodies dispatch strictly on the response
-    `Content-Type`, while bodyless responses (`204`, `205`, `304`, `HEAD`)
-    complete cleanly.
+    `Content-Type`. Repeated `Content-Type` fields are rejected. Bodyless
+    responses (`204`, `205`, `304`, `HEAD`) skip decoding, as do exact
+    success statuses without content even when `2XX` declares a body.
 
 ```rust
 use my_sdk::apis::DefaultApi;
@@ -133,13 +146,17 @@ and `close`.
 - **Strict subprotocol handshake:** `connect` sends `Sec-WebSocket-Protocol` in
   `formats` order and verifies HTTP `101`, `Upgrade`, `Connection`,
   `Sec-WebSocket-Accept`, and that the server selects one of the offered
-  tokens.
+  tokens. No extensions are offered, so any server-selected extension fails
+  the handshake.
 - **Frame types and lifecycle:** JSON travels in UTF-8 text frames and
   MessagePack travels in binary frames; mismatched frame kinds return
   `Error::UnexpectedText` or `Error::UnexpectedBinary`. Fragmented RFC 6455
   frames, automatic `Ping`/`Pong` replies, closing handshakes, and TLS
   preservation across `http://`, `https://`, `ws://`, and `wss://` base URLs
   are handled by the generated runtime.
+- **Client-initiated close:** `close()` sends the close frame without waiting
+  for the peer. On channels with `receive()`, continue reading until `None`
+  to observe the peer's reply or detect an abrupt disconnect.
 
 ```rust
 use my_sdk::websocket::{HybridChannel, NotificationsChannel, RecordsChannel, WireFormat};
@@ -166,6 +183,24 @@ match hybrid.format() {
 
 let mut json_only = HybridChannel::connect_with_format(&client, WireFormat::Json).await?;
 ```
+
+### Custom HTTP clients and TLS
+
+`rust-reqwest` uses HTTP/1.1 for WebSocket upgrades. `Client::new` creates a
+separate HTTP/1.1 client so normal HTTP requests can still use HTTP/2.
+`Client::with_client` reuses your custom client for both transports. If your
+server negotiates HTTP/2 over TLS, configure a separate client for upgrades
+with the same trust and proxy settings:
+
+```rust
+let upgrades = reqwest::Client::builder().http1_only().build()?;
+let client = Client::with_client(http_client, base_url).with_websocket_client(upgrades);
+```
+
+For a WebSocket-only crate, pass the HTTP/1.1 client directly to
+`Client::with_client`. With `rust-ureq`, WebSocket connections use the base URL
+and authenticator but not the HTTP agent. Secure connections use rustls with
+WebPKI roots and do not change the process-wide crypto provider.
 
 ## Standalone MessagePack Exports
 
@@ -228,5 +263,7 @@ MessagePack WebSocket channels:
 
 | Generator | `[http] formats` | `[websocket]` | `[messagepack] exports` | Notes |
 | --- | --- | --- | --- | --- |
-| `rust-aioduct` | `["json"]`, `["json", "messagepack"]`, `["messagepack"]` | JSON, MessagePack, and multi-format channels | Supported | WebSocket channels use `aioduct.runtime = "tokio"` (default); streaming MessagePack uses `rmp` |
+| `rust-aioduct` | `["json"]`, `["json", "messagepack"]`, `["messagepack"]` | Async JSON, MessagePack, and multi-format channels | Supported | WebSocket upgrades run over `aioduct` with `aioduct.runtime = "tokio"` (default); streaming MessagePack uses `rmp` |
+| `rust-reqwest` | `["json"]`, `["json", "messagepack"]`, `["messagepack"]` | Async JSON, MessagePack, and multi-format channels | Supported | WebSocket upgrades run over `reqwest` HTTP/1.1 (`Client::new` configures an HTTP/1.1 WebSocket client; custom clients can override via `with_websocket_client`); streaming MessagePack uses `rmp` |
+| `rust-ureq` | `["json"]`, `["json", "messagepack"]`, `["messagepack"]` | Synchronous JSON, MessagePack, and multi-format channels | Supported | WebSocket channels run synchronously over `tungstenite` + `rustls` (reusing `Client` base URL and `Authenticator`, without requiring `ureq` when `[http] enabled = false`); streaming MessagePack uses `rmp` |
 | Other generators | `["json"]` (default) | — | — | Shared top-level `[http]`, `[websocket]`, and `[messagepack]` config contract for upcoming backend and language adoption |

@@ -1,8 +1,39 @@
 //! Shared project file helpers for all Rust generators.
 
-use crate::codegen::traits::file_writer::FileInfo;
-use crate::ir::types::IrInfo;
+use std::fmt::Write as _;
+
 use heck::ToKebabCase as _;
+use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::prelude::sigil_quote;
+use sigil_stitch::spec::file_spec::FileSpec;
+
+use super::config::{RustGeneratorConfig, WorkspaceDepsMode};
+use crate::codegen::traits::file_writer::FileInfo;
+use crate::generators::{ArtifactKind, GeneratorError};
+use crate::ir::types::IrInfo;
+
+/// Orthogonal generated crate layout derived from `[http]`, `[websocket]`, and
+/// `[messagepack]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::generators::rust) struct CrateLayout {
+    pub(in crate::generators::rust) http: bool,
+    pub(in crate::generators::rust) websocket: bool,
+    pub(in crate::generators::rust) websocket_json: bool,
+    pub(in crate::generators::rust) messagepack: bool,
+    pub(in crate::generators::rust) serde_runtime: bool,
+    pub(in crate::generators::rust) needs_serde_repr: bool,
+    pub(in crate::generators::rust) needs_serde_json_in_models: bool,
+}
+
+impl CrateLayout {
+    pub(in crate::generators::rust) fn needs_runtime(self) -> bool {
+        self.http || self.websocket
+    }
+
+    pub(in crate::generators::rust) fn is_baseline_http_only(self) -> bool {
+        self.http && !self.websocket && !self.messagepack
+    }
+}
 
 /// Render the standard file header comment block.
 pub fn render_file_header(info: &IrInfo) -> String {
@@ -31,6 +62,179 @@ pub fn lib_rs_file(header: &str, serde_runtime: bool) -> FileInfo {
         "{header}#![allow(clippy::all)]\n\npub mod apis;\npub mod models;\npub mod runtime;\n{serde_mod}"
     );
     FileInfo::project("src/lib.rs".to_string(), content)
+}
+
+/// Generate `src/lib.rs` matching `layout`, preserving the baseline HTTP-only
+/// format byte-for-byte when no non-default transports or wire formats are active.
+pub(in crate::generators::rust) fn crate_lib_file(
+    header: &str,
+    layout: CrateLayout,
+) -> Result<FileInfo, GeneratorError> {
+    if layout.is_baseline_http_only() {
+        return Ok(lib_rs_file(header, layout.serde_runtime));
+    }
+    let has_apis = layout.http;
+    let has_runtime = layout.needs_runtime();
+    let has_serde_runtime = layout.serde_runtime;
+    let has_messagepack = layout.messagepack;
+    let has_websocket = layout.websocket;
+    let render = || -> Result<String, SigilStitchError> {
+        FileSpec::builder("lib.rs")
+            .add_code(sigil_quote!(Rust {
+                #![allow(clippy::all)]
+                #![allow(unused_imports)]
+
+                $if(has_apis) {
+                    pub mod apis;
+                }
+                pub mod models;
+                $if(has_runtime) {
+                    pub mod runtime;
+                }
+                $if(has_serde_runtime) {
+                    mod serde_runtime;
+                }
+                $if(has_messagepack) {
+                    pub mod messagepack;
+                    mod messagepack_runtime;
+                }
+                $if(has_websocket) {
+                    pub mod websocket;
+                    mod websocket_runtime;
+                }
+            })?)
+            .build()?
+            .render(100)
+    };
+    let body = render()
+        .map_err(|source| GeneratorError::emission(ArtifactKind::Project, "crate root", source))?;
+    Ok(FileInfo::project(
+        "src/lib.rs".into(),
+        with_header(header, &body),
+    ))
+}
+
+/// Append one dependency entry to a generated `Cargo.toml` buffer according to
+/// the active `WorkspaceDepsMode`.
+pub(in crate::generators::rust) fn push_dep(
+    content: &mut String,
+    mode: &WorkspaceDepsMode,
+    name: &str,
+    explicit_spec: &str,
+    workspace_version_spec: Option<&str>,
+) {
+    match mode {
+        WorkspaceDepsMode::Full => {
+            let _ = writeln!(content, "{name}.workspace = true");
+        }
+        WorkspaceDepsMode::WorkspaceVersion => match workspace_version_spec {
+            Some(spec) => {
+                let _ = writeln!(content, "{name} = {spec}");
+            }
+            None => {
+                let _ = writeln!(content, "{name}.workspace = true");
+            }
+        },
+        WorkspaceDepsMode::Explicit => {
+            let _ = writeln!(content, "{name} = {explicit_spec}");
+        }
+    }
+}
+
+/// Both async backends upgrade an existing HTTP connection rather than opening
+/// one with tokio-tungstenite. The workspace root controls inherited defaults.
+pub(in crate::generators::rust) fn append_async_websocket_deps(
+    content: &mut String,
+    mode: &WorkspaceDepsMode,
+) {
+    push_dep(
+        content,
+        mode,
+        "tokio-tungstenite",
+        r#"{ version = "0.29", default-features = false, features = ["handshake"] }"#,
+        Some(r#"{ workspace = true, features = ["handshake"] }"#),
+    );
+    push_dep(
+        content,
+        mode,
+        "futures-util",
+        r#"{ version = "0.3", default-features = false, features = ["sink"] }"#,
+        Some(r#"{ workspace = true, features = ["sink"] }"#),
+    );
+}
+
+/// Render the `[package]` section and `[dependencies]` header of a generated
+/// `Cargo.toml`.
+pub(in crate::generators::rust) fn cargo_package_header(
+    crate_name: &str,
+    info: &IrInfo,
+    config: &RustGeneratorConfig,
+    layout: CrateLayout,
+) -> String {
+    let default_desc = if layout.needs_runtime() {
+        "Generated Rust SDK."
+    } else if layout.messagepack {
+        "Generated Rust MessagePack models."
+    } else {
+        "Generated Rust models."
+    };
+    let description = info
+        .description
+        .as_deref()
+        .unwrap_or(default_desc)
+        .lines()
+        .next()
+        .unwrap_or(default_desc)
+        .replace('"', r#"\""#);
+    if config.workspace_mode.unwrap_or(false) {
+        format!(
+            r#"[package]
+name = "{crate_name}"
+version.workspace = true
+edition.workspace = true
+description = "{description}"
+
+[dependencies]
+"#,
+        )
+    } else {
+        format!(
+            r#"[package]
+name = "{crate_name}"
+version = "0.1.0"
+edition = "2024"
+description = "{description}"
+
+[dependencies]
+"#,
+        )
+    }
+}
+
+/// Append `extra_derives`, `utoipa`, and optional `[lints]` sections to a
+/// generated `Cargo.toml`.
+pub(in crate::generators::rust) fn append_common_manifest_tail(
+    content: &mut String,
+    config: &RustGeneratorConfig,
+    deps_mode: &WorkspaceDepsMode,
+) {
+    if let Some(extra) = &config.extra_derives {
+        extra.warn_missing_dependencies();
+        for (name, spec) in extra.all_dependencies() {
+            push_dep(content, deps_mode, &name, &spec, None);
+        }
+    }
+
+    if let Some(utoipa_cfg) = &config.utoipa
+        && utoipa_cfg.enabled
+    {
+        let spec = utoipa_cfg.dependency.as_deref().unwrap_or("\"*\"");
+        push_dep(content, deps_mode, "utoipa", spec, None);
+    }
+
+    if config.workspace_mode.unwrap_or(false) {
+        content.push_str("\n[lints]\nworkspace = true\n");
+    }
 }
 
 /// Generate `README.md` from IR info.

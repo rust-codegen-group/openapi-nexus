@@ -16,7 +16,7 @@ use sigil_stitch::type_name::TypeName;
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::generators::rust::aioduct::config::{AioductFeatureConfig, AioductTls};
 use crate::generators::rust::common::project_files::with_header;
-use crate::generators::rust::common::runtime::render_api_call_error;
+use crate::generators::rust::common::runtime::{RuntimeOptions, render_api_call_error};
 use crate::generators::{ArtifactKind, GeneratorError, type_application};
 
 const CLIENT_RS_TEMPLATE: &str = include_str!("runtime/client.rs.txt");
@@ -25,16 +25,6 @@ const API_ERROR_RS: &str = include_str!("runtime/api_error.rs.txt");
 const AUTH_RS: &str = include_str!("runtime/auth.rs.txt");
 const MOD_RS: &str = include_str!("runtime/mod.rs.txt");
 const UPLOAD_FILE_RS: &str = include_str!("runtime/upload_file.rs.txt");
-
-/// Optional runtime extensions selected for one generated crate.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct RuntimeOptions {
-    pub(super) http: bool,
-    pub(super) api_call_error: bool,
-    pub(super) upload_file: bool,
-    pub(super) messagepack: bool,
-    pub(super) websocket: bool,
-}
 
 /// Returns baseline HTTP runtime files ready to write.
 pub fn runtime_files(
@@ -46,13 +36,7 @@ pub fn runtime_files(
     runtime_files_with(
         header,
         aioduct_cfg,
-        RuntimeOptions {
-            http: true,
-            api_call_error: include_api_call_error,
-            upload_file: include_upload_file,
-            messagepack: false,
-            websocket: false,
-        },
+        RuntimeOptions::baseline(include_api_call_error, include_upload_file),
     )
     .expect("baseline aioduct runtime renders")
 }

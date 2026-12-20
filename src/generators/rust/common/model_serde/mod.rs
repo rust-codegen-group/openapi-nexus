@@ -39,7 +39,7 @@ use record_codec::{
 };
 use utoipa_schema::{build_utoipa_all_of_impl, build_utoipa_object_impl};
 
-pub(crate) use support::{SerdeSupportUsage, has_serde_runtime};
+pub(crate) use support::SerdeSupportUsage;
 pub(super) use tagged_union::emit_tagged_union;
 
 /// Shared immutable context threaded through Rust model Serde emitters.

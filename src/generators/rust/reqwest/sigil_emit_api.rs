@@ -1,13 +1,16 @@
 //! Reqwest-specific API method body emission.
 
 use sigil_stitch::code_block::CodeBlock;
+use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::prelude::sigil_quote;
 
+use crate::generators::messagepack::HttpOperation;
 use crate::generators::rust::common::emit_api::{
-    BodyEncoding, MultipartPart, MultipartValue, OpPlan, ResponseBodyBytes, RustBackendConfig,
-    emit_empty_result_init, emit_multipart_parts, emit_request_path, emit_result_init,
-    render_to_string, response_headers_init, rust_string_literal,
+    BodyBinding, BodyEncoding, HttpDispatch, MultipartPart, MultipartValue, OpPlan,
+    ResponseBodyBytes, RustBackendConfig, emit_multipart_parts, emit_request_path,
+    render_to_string, rust_string_literal,
 };
+use crate::generators::rust::common::messagepack::{self, HttpHeaderStyle};
 
 /// Backend configuration for reqwest (async, no extra generics).
 pub fn reqwest_backend_config() -> RustBackendConfig {
@@ -22,18 +25,23 @@ pub fn reqwest_backend_config() -> RustBackendConfig {
 
 /// Emit the reqwest-specific method body for an operation.
 pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
+    emit_method_body_with(plan, None, HttpDispatch::JSON).expect("reqwest method body builds")
+}
+
+pub(super) fn emit_method_body_with(
+    plan: &OpPlan<'_>,
+    body_override: Option<&BodyBinding>,
+    dispatch: HttpDispatch<'_>,
+) -> Result<CodeBlock, SigilStitchError> {
+    let messagepack = dispatch.messagepack;
     let OpPlan {
         op,
-        response_type,
-        error_type,
         path_params,
         query_params,
         header_params,
-        body,
-        typed_responses,
-        error_responses,
         ..
     } = plan;
+    let body = body_override.or(plan.body.as_ref());
 
     let mut b = CodeBlock::builder();
 
@@ -43,7 +51,7 @@ pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
     {
         if body.required {
             b.add_code(unsupported_multipart_body(&body.var_name));
-            return b.build().unwrap();
+            return b.build();
         }
         b.begin_control_flow(&format!("if {}.is_some()", body.var_name), ());
         b.add_code(unsupported_multipart_body(&body.var_name));
@@ -87,8 +95,18 @@ pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
 
     // Build request
     let method = op.method.to_uppercase();
-    let needs_mut_req = !header_params.is_empty() || body.is_some();
+    let accept_block = messagepack::http_accept_header(
+        messagepack,
+        body,
+        header_params,
+        HttpHeaderStyle::InfallibleHeader,
+    )?;
+    let needs_mut_req = !header_params.is_empty() || body.is_some() || accept_block.is_some();
     b.add_code(reqwest_request(needs_mut_req, &method));
+
+    if let Some(accept) = accept_block {
+        b.add_code(accept);
+    }
 
     // Headers
     for p in header_params {
@@ -117,7 +135,7 @@ pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
                     (),
                 );
             }
-            emit_body(&mut b, body);
+            emit_body(&mut b, body, messagepack)?;
             if !body.required {
                 b.end_control_flow();
             }
@@ -126,27 +144,9 @@ pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
 
     // Send
     b.add_code(reqwest_send());
-    b.add_code(status_code_init());
-    b.add_code(response_headers_init());
+    ResponseBodyBytes::Borrowed.emit_dispatch(&mut b, plan, dispatch, reqwest_body_bytes_init())?;
 
-    let response_bytes = ResponseBodyBytes::Borrowed;
-    if typed_responses.is_empty() {
-        emit_empty_result_init(&mut b, response_type);
-        b.begin_control_flow("if !(200..300).contains(&status_code)", ());
-        b.add_code(reqwest_body_bytes_init());
-        b.add_code(response_bytes.error_match(error_type, error_responses));
-        b.end_control_flow();
-        b.add_code(ok_result());
-    } else {
-        // Parse response
-        b.add_code(reqwest_body_bytes_init());
-        emit_result_init(&mut b, response_type, typed_responses);
-        b.add_code(response_bytes.success_match(typed_responses));
-        b.add_code(response_bytes.error_match(error_type, error_responses));
-        b.add_code(ok_result());
-    }
-
-    b.build().unwrap()
+    b.build()
 }
 
 fn reqwest_request(needs_mut_req: bool, method: &str) -> CodeBlock {
@@ -209,13 +209,6 @@ fn reqwest_send() -> CodeBlock {
     .expect("reqwest send builds")
 }
 
-fn status_code_init() -> CodeBlock {
-    sigil_quote!(RustLang {
-        let status_code = resp.status().as_u16();
-    })
-    .expect("status code init builds")
-}
-
 fn reqwest_body_bytes_init() -> CodeBlock {
     let body_bytes_stmt = "let body_bytes = resp.bytes().await.map_err(Error::Network)?;";
     sigil_quote!(RustLang {
@@ -224,17 +217,11 @@ fn reqwest_body_bytes_init() -> CodeBlock {
     .expect("reqwest body bytes init builds")
 }
 
-fn ok_result() -> CodeBlock {
-    sigil_quote!(RustLang {
-        Ok(result)
-    })
-    .expect("ok result builds")
-}
-
 fn emit_body(
     b: &mut sigil_stitch::code_block::CodeBlockBuilder,
-    body: &crate::generators::rust::common::emit_api::BodyBinding,
-) {
+    body: &BodyBinding,
+    messagepack: Option<&HttpOperation<'_>>,
+) -> Result<(), SigilStitchError> {
     match &body.encoding {
         BodyEncoding::Json => {
             b.add_code(json_body(&body.var_name));
@@ -255,9 +242,22 @@ fn emit_body(
             emit_multipart_body(b, &body.var_name, &body.multipart_parts);
         }
         BodyEncoding::Other(media_type) => {
-            b.add_code(unsupported_media_type_body(media_type));
+            match messagepack.and_then(|http| http.request.as_ref()) {
+                Some((declared, value)) if declared == media_type => {
+                    b.add_code(messagepack::http_request_body(
+                        value,
+                        &body.var_name,
+                        media_type,
+                        HttpHeaderStyle::InfallibleHeader,
+                    )?);
+                }
+                _ => {
+                    b.add_code(unsupported_media_type_body(media_type));
+                }
+            }
         }
     }
+    Ok(())
 }
 
 fn unsupported_multipart_body(body_var: &str) -> CodeBlock {

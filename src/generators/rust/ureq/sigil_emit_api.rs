@@ -1,13 +1,16 @@
 //! Ureq-specific API method body emission (synchronous, ureq 3.x).
 
 use sigil_stitch::code_block::CodeBlock;
+use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::prelude::sigil_quote;
 
+use crate::generators::messagepack::HttpOperation;
 use crate::generators::rust::common::emit_api::{
-    BodyEncoding, MultipartPart, MultipartValue, OpPlan, ResponseBodyBytes, RustBackendConfig,
-    emit_empty_result_init, emit_multipart_parts, emit_request_path, emit_result_init,
-    render_to_string, response_headers_init, rust_string_literal,
+    BodyBinding, BodyEncoding, HttpDispatch, HttpFormatMode, MultipartPart, MultipartValue, OpPlan,
+    ResponseBodyBytes, RustBackendConfig, emit_multipart_parts, emit_request_path,
+    render_to_string,
 };
+use crate::generators::rust::common::messagepack::{self, HttpHeaderStyle};
 use crate::ir::types::IrTypeExpr;
 
 /// Backend configuration for ureq (synchronous, no extra generics).
@@ -23,21 +26,29 @@ pub fn ureq_backend_config() -> RustBackendConfig {
 
 /// Emit the ureq-specific method body for an operation.
 pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
+    emit_method_body_with(plan, None, HttpDispatch::JSON).expect("ureq method body builds")
+}
+
+pub(super) fn emit_method_body_with(
+    plan: &OpPlan<'_>,
+    body_override: Option<&BodyBinding>,
+    dispatch: HttpDispatch<'_>,
+) -> Result<CodeBlock, SigilStitchError> {
+    let messagepack = dispatch.messagepack;
     let OpPlan {
         op,
-        response_type,
-        error_type,
         path_params,
         query_params,
         header_params,
-        body,
-        typed_responses,
-        error_responses,
         ..
     } = plan;
+    let body = body_override.or(plan.body.as_ref());
 
     let method = op.method.to_lowercase();
     let is_body_method = matches!(method.as_str(), "post" | "put" | "patch");
+    // A JSON request can negotiate a MessagePack response. The builder's
+    // body state must follow the request binding, not the response codec.
+    let force_body = !is_body_method && body.is_some() && dispatch.mode != HttpFormatMode::JsonOnly;
 
     let mut b = CodeBlock::builder();
 
@@ -47,7 +58,7 @@ pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
     {
         if body.required {
             b.add_code(unsupported_multipart_body(&body.var_name));
-            return b.build().unwrap();
+            return b.build();
         }
         b.begin_control_flow(&format!("if {}.is_some()", body.var_name), ());
         b.add_code(unsupported_multipart_body(&body.var_name));
@@ -57,19 +68,33 @@ pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
     // Ureq applies query parameters to the request builder rather than the path.
     b.add_code(emit_request_path(&op.path, path_params, false));
 
+    let accept_block = messagepack::http_accept_header(
+        messagepack,
+        body,
+        header_params,
+        HttpHeaderStyle::InfallibleHeader,
+    )?;
+
     // Create request via typed client method
-    let body_requires_mut_req = body.as_ref().is_some_and(|body| {
+    let body_requires_mut_req = body.is_some_and(|body| {
         matches!(
             &body.encoding,
             BodyEncoding::Xml
                 | BodyEncoding::TextPlain
                 | BodyEncoding::OctetStream
                 | BodyEncoding::Multipart
+        ) || matches!(
+            (&body.encoding, messagepack.and_then(|http| http.request.as_ref())),
+            (BodyEncoding::Other(media_type), Some((declared, _))) if declared == media_type
         )
     });
-    let needs_mut_req =
-        !query_params.is_empty() || !header_params.is_empty() || body_requires_mut_req;
-    b.add_code(ureq_request(needs_mut_req, &method));
+    let needs_mut_req = !query_params.is_empty()
+        || !header_params.is_empty()
+        || body_requires_mut_req
+        || accept_block.is_some();
+    b.add_code(sigil_quote!(Rust {
+        let $if(needs_mut_req) { mut req } $else { req } = self.client.$N(method.as_str())(&path)$if(force_body) { .force_send_body() };
+    })?);
 
     // Query params via ureq's built-in .query()
     for p in query_params {
@@ -109,6 +134,10 @@ pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
         }
     }
 
+    if let Some(accept) = accept_block {
+        b.add_code(accept);
+    }
+
     // Headers
     for p in header_params {
         if p.is_optional {
@@ -129,20 +158,20 @@ pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
     }
 
     // Send
-    if is_body_method {
+    if is_body_method || force_body {
         if let Some(body) = body {
             let can_emit_body =
                 !matches!(&body.encoding, BodyEncoding::Multipart) || body.multipart_supported;
             if can_emit_body {
                 if body.required {
-                    emit_body_send(&mut b, body, "let resp =");
+                    emit_body_send(&mut b, body, messagepack)?;
                 } else {
                     b.add_code(resp_decl());
                     b.begin_control_flow(
                         &format!("if let Some({}) = {}", body.var_name, body.var_name),
                         (),
                     );
-                    emit_body_send(&mut b, body, "resp =");
+                    emit_body_send(&mut b, body, messagepack)?;
                     b.end_control_flow();
                     b.begin_control_flow("else", ());
                     b.add_code(assign_send_empty());
@@ -157,76 +186,70 @@ pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
     } else {
         b.add_code(let_call());
     }
-    b.add_code(status_code_init());
-    b.add_code(response_headers_init());
+    ResponseBodyBytes::Slice.emit_dispatch(&mut b, plan, dispatch, body_bytes_init())?;
 
-    let response_bytes = ResponseBodyBytes::Slice;
-    if typed_responses.is_empty() {
-        emit_empty_result_init(&mut b, response_type);
-        b.begin_control_flow("if !(200..300).contains(&status_code)", ());
-        b.add_code(body_bytes_init());
-        b.add_code(response_bytes.error_match(error_type, error_responses));
-        b.end_control_flow();
-        b.add_code(ok_result());
-    } else {
-        // Parse response
-        b.add_code(body_bytes_init());
-        emit_result_init(&mut b, response_type, typed_responses);
-        b.add_code(response_bytes.success_match(typed_responses));
-        b.add_code(response_bytes.error_match(error_type, error_responses));
-        b.add_code(ok_result());
-    }
-
-    b.build().unwrap()
+    b.build()
 }
 
 fn emit_body_send(
     b: &mut sigil_stitch::code_block::CodeBlockBuilder,
-    body: &crate::generators::rust::common::emit_api::BodyBinding,
-    resp_prefix: &str,
-) {
-    match &body.encoding {
-        BodyEncoding::Json => {
-            b.add_code(json_send(&body.var_name, resp_prefix));
-        }
+    body: &BodyBinding,
+    messagepack: Option<&HttpOperation<'_>>,
+) -> Result<(), SigilStitchError> {
+    let name = body.var_name.as_str();
+    let media = body.media_type.as_str();
+    let send = match &body.encoding {
+        BodyEncoding::Json => sigil_quote!(Rust { req.send_json(&$N(name)) })?,
         BodyEncoding::FormUrlEncoded => {
-            emit_form_body(b, &body.var_name);
-            b.add_code(form_send(resp_prefix));
+            emit_form_body(b, name);
+            // The Rust renderer adds a space between the opening pipe and tuple pattern.
+            sigil_quote!(Rust { req.send_form(form_pairs.iter().map($L("|(key, value)| ")(key.as_str(), value.as_str()))) })?
         }
         BodyEncoding::Xml => {
-            b.add_code(xml_send(&body.var_name, &body.media_type, resp_prefix));
+            b.add_code(sigil_quote!(Rust {
+                let body_xml = serde_xml_rs::to_string($N(name)).map_err(Error::Xml)?;
+                req = req.header("Content-Type", $S(media));
+            })?);
+            sigil_quote!(Rust { req.send(body_xml) })?
         }
         BodyEncoding::TextPlain => {
-            b.add_code(text_send(&body.var_name, &body.media_type, resp_prefix));
+            b.add_code(sigil_quote!(Rust { req = req.header("Content-Type", $S(media)); })?);
+            sigil_quote!(Rust { req.send($N(name).as_str()) })?
         }
         BodyEncoding::OctetStream => {
-            b.add_code(octet_stream_send(
-                &body.var_name,
-                &body.media_type,
-                resp_prefix,
-            ));
+            b.add_code(sigil_quote!(Rust { req = req.header("Content-Type", $S(media)); })?);
+            sigil_quote!(Rust { req.send($N(name).clone()) })?
         }
         BodyEncoding::Multipart => {
-            emit_multipart_body(b, &body.var_name, &body.multipart_parts);
-            b.add_code(multipart_send(resp_prefix));
+            emit_multipart_body(b, name, &body.multipart_parts);
+            sigil_quote!(Rust { req.send(multipart_body) })?
         }
         BodyEncoding::Other(media_type) => {
-            b.add_code(unsupported_media_type_body(media_type));
+            match messagepack.and_then(|http| http.request.as_ref()) {
+                Some((declared, value)) if declared == media_type => {
+                    b.add_code(messagepack::http_request_payload(
+                        value,
+                        name,
+                        media_type,
+                        HttpHeaderStyle::InfallibleHeader,
+                    )?);
+                    sigil_quote!(Rust { req.send(request_payload) })?
+                }
+                _ => {
+                    b.add_code(unsupported_media_type_body(media_type));
+                    return Ok(());
+                }
+            }
         }
-    }
-}
-
-fn ureq_request(needs_mut_req: bool, method: &str) -> CodeBlock {
-    let mutable_request_stmt = format!("let mut req = self.client.{method}(&path);");
-    let request_stmt = format!("let req = self.client.{method}(&path);");
-    sigil_quote!(RustLang {
-        $if(needs_mut_req) {
-            $L(mutable_request_stmt.as_str())
+    };
+    b.add_code(sigil_quote!(Rust {
+        $if(body.required) {
+            let resp = $C(send).map_err(Error::Http)?;
         } $else {
-            $L(request_stmt.as_str())
+            resp = $C(send).map_err(Error::Http)?;
         }
-    })
-    .expect("ureq request builds")
+    })?);
+    Ok(())
 }
 
 fn unsupported_multipart_body(body_var: &str) -> CodeBlock {
@@ -244,53 +267,6 @@ fn unsupported_media_type_body(media_type: &str) -> CodeBlock {
         return Err(Error::Unsupported($S(&message)).into());
     })
     .expect("unsupported media type body builds")
-}
-
-fn json_send(body_var: &str, resp_prefix: &str) -> CodeBlock {
-    sigil_quote!(RustLang {
-        $L(resp_prefix) req.send_json(&$L(body_var)).map_err(Error::Http)?;
-    })
-    .expect("json send builds")
-}
-
-fn form_send(resp_prefix: &str) -> CodeBlock {
-    let pairs_iter = "form_pairs.iter().map(|(key, value)| (key.as_str(), value.as_str()))";
-    sigil_quote!(RustLang {
-        $L(resp_prefix) req.send_form($L(pairs_iter)).map_err(Error::Http)?;
-    })
-    .expect("form send builds")
-}
-
-fn xml_send(body_var: &str, media_type: &str, resp_prefix: &str) -> CodeBlock {
-    sigil_quote!(RustLang {
-        let body_xml = serde_xml_rs::to_string($L(body_var)).map_err(Error::Xml)?;
-        req = req.header("Content-Type", $L(rust_string_literal(media_type)));
-        $L(resp_prefix) req.send(body_xml).map_err(Error::Http)?;
-    })
-    .expect("xml send builds")
-}
-
-fn text_send(body_var: &str, media_type: &str, resp_prefix: &str) -> CodeBlock {
-    sigil_quote!(RustLang {
-        req = req.header("Content-Type", $L(rust_string_literal(media_type)));
-        $L(resp_prefix) req.send($L(body_var).as_str()).map_err(Error::Http)?;
-    })
-    .expect("text send builds")
-}
-
-fn octet_stream_send(body_var: &str, media_type: &str, resp_prefix: &str) -> CodeBlock {
-    sigil_quote!(RustLang {
-        req = req.header("Content-Type", $L(rust_string_literal(media_type)));
-        $L(resp_prefix) req.send($L(body_var).clone()).map_err(Error::Http)?;
-    })
-    .expect("octet-stream send builds")
-}
-
-fn multipart_send(resp_prefix: &str) -> CodeBlock {
-    sigil_quote!(RustLang {
-        $L(resp_prefix) req.send(multipart_body).map_err(Error::Http)?;
-    })
-    .expect("multipart send builds")
 }
 
 fn emit_multipart_body(
@@ -344,25 +320,11 @@ fn let_call() -> CodeBlock {
     .expect("let call builds")
 }
 
-fn status_code_init() -> CodeBlock {
-    sigil_quote!(RustLang {
-        let status_code = resp.status().as_u16();
-    })
-    .expect("status code init builds")
-}
-
 fn body_bytes_init() -> CodeBlock {
     sigil_quote!(RustLang {
         let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
     })
     .expect("body bytes init builds")
-}
-
-fn ok_result() -> CodeBlock {
-    sigil_quote!(RustLang {
-        Ok(result)
-    })
-    .expect("ok result builds")
 }
 
 fn form_value_to_string() -> CodeBlock {

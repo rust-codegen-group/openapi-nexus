@@ -1,0 +1,72 @@
+fn validate_handshake_response(
+    status: u16,
+    headers: &HeaderMap,
+    key: &str,
+    offered_subprotocols: &[&str],
+) -> Result<usize, Error> {
+    if status != 101 {
+        return Err(Error::Handshake(format!(
+            "expected status 101, got {status}"
+        )));
+    }
+    let has_token = |name: &str, expected: &str| {
+        headers.get_all(name).iter().any(|value| {
+            value.to_str().is_ok_and(|text| {
+                text.split(',')
+                    .any(|token| token.trim().eq_ignore_ascii_case(expected))
+            })
+        })
+    };
+    if !has_token("upgrade", "websocket") {
+        return Err(Error::Handshake("missing Upgrade: websocket header".into()));
+    }
+    if !has_token("connection", "upgrade") {
+        return Err(Error::Handshake("missing Connection: Upgrade header".into()));
+    }
+    if headers.contains_key("sec-websocket-extensions") {
+        return Err(Error::Handshake("unsolicited Sec-WebSocket-Extensions".into()));
+    }
+    let expected_accept = derive_accept_key(key.as_bytes());
+    let accept_values: Vec<Option<&str>> = headers
+        .get_all("sec-websocket-accept")
+        .iter()
+        .map(|value| value.to_str().ok())
+        .collect();
+    if accept_values.as_slice() != [Some(expected_accept.as_str())] {
+        return Err(Error::Handshake("invalid Sec-WebSocket-Accept".into()));
+    }
+    let selected_values: Vec<Option<&str>> = headers
+        .get_all("sec-websocket-protocol")
+        .iter()
+        .map(|value| value.to_str().ok())
+        .collect();
+    if let [Some(selected)] = selected_values.as_slice()
+        && let Some(index) = offered_subprotocols
+            .iter()
+            .position(|offered| offered == selected)
+    {
+        return Ok(index);
+    }
+    let expected_label = offered_subprotocols
+        .iter()
+        .map(|protocol| format!("{protocol:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let selected_label = if selected_values.is_empty() {
+        "none".to_owned()
+    } else {
+        selected_values
+            .iter()
+            .map(|value| {
+                value.map_or_else(
+                    || "<non-utf8>".to_owned(),
+                    |protocol| format!("{protocol:?}"),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    Err(Error::Handshake(format!(
+        "expected subprotocol in [{expected_label}], server selected {selected_label}"
+    )))
+}
