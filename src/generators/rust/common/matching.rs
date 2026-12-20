@@ -147,7 +147,7 @@ impl<'plans> MatchPlan<'plans> {
             .any(|shape| matches!(shape, JsonShape::Reference { .. }))
     }
 
-    fn recursive(shape: &JsonShape) -> bool {
+    pub(super) fn recursive(shape: &JsonShape) -> bool {
         if Self::constant(shape).is_some() {
             return false;
         }

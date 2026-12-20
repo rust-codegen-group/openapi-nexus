@@ -3,6 +3,24 @@ info: {title: Inferred tagged union wire contract, version: '1.0.0'}
 paths: {}
 components:
   schemas:
+    OptionalChoice:
+      anyOf:
+        - type: object
+          properties:
+            label: {type: string}
+        - {$ref: '#/components/schemas/TaggedExtra'}
+    Option:
+      oneOf:
+        - type: object
+          required: [kind, enabled]
+          properties:
+            kind: {type: string, enum: [flag, toggle]}
+            enabled: {type: boolean}
+        - type: object
+          required: [kind, count]
+          properties:
+            kind: {type: string, enum: [limit]}
+            count: {type: integer, format: int32}
     PayloadA:
       type: object
       required: [label]

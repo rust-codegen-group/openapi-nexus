@@ -24,6 +24,7 @@ use crate::ir::types::{IrSchema, IrSpec, IrUnion};
 use super::config::{ExtraDeriveConfig, RustGeneratorConfig, UntaggedUnionStrategy};
 use super::emit_models::{build_utoipa_one_of_impl, rust_model_type, union_variant_name};
 use super::matching::MatchPlan;
+use super::model_serde::{SerdeSupportUsage, union_object};
 use super::tagged_wire::TaggedWirePlans;
 
 pub(super) fn emit_union(
@@ -33,6 +34,7 @@ pub(super) fn emit_union(
     config: &RustGeneratorConfig,
     ir: &IrSpec,
     wire_plans: &TaggedWirePlans<'_>,
+    usage: &mut SerdeSupportUsage,
 ) -> Result<FileSpec, SigilStitchError> {
     let name = schema.name.to_pascal_case();
     let raw = config.untagged_union_strategy == UntaggedUnionStrategy::Raw;
@@ -92,16 +94,28 @@ pub(super) fn emit_union(
                 refine_required_string_literals(plan, member);
             }
         }
+        let keys = union_object::Keys::for_members(&members, ir);
         for member in &members {
-            matching.register(&member.shape, ir);
+            if keys.is_some()
+                && let JsonShape::Object(properties) = &member.shape
+            {
+                for property in properties {
+                    matching.register(&property.shape, ir);
+                }
+            } else {
+                matching.register(&member.shape, ir);
+            }
         }
         let strict = config.untagged_union_strategy == UntaggedUnionStrategy::Strict;
         let ambiguous = format!("ambiguous untagged union {name}: multiple concrete members match");
         let unmatched = format!("value does not match any member of untagged union {name}");
         let mut selection = Vec::new();
         for member in &members {
-            let condition =
-                matching.condition(&member.shape, sigil_quote!(RustLang { &candidate })?)?;
+            let condition = if let Some(keys) = &keys {
+                keys.condition(member, &matching)?
+            } else {
+                matching.condition(&member.shape, sigil_quote!(RustLang { &candidate })?)?
+            };
             let index = member.source_index;
             selection.push(if strict && !member.fallback {
                 sigil_quote!(RustLang {
@@ -118,8 +132,16 @@ pub(super) fn emit_union(
                 })?
             });
         }
+        let read = if let Some(keys) = &keys {
+            usage.union_fields = true;
+            keys.read(&unmatched, sigil_quote!(RustLang { None })?)?
+        } else {
+            sigil_quote!(RustLang {
+                let candidate = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+            })?
+        };
         let body = sigil_quote!(RustLang {
-            let candidate = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+            $C(read)
             $if(matching.is_recursive()) {
                 let memo = &mut std::collections::HashMap::new();
             }
@@ -127,7 +149,9 @@ pub(super) fn emit_union(
             $C_each(selection)
             match selected {
                 $for((index, (variant, payload)) in variants.iter().enumerate()) {
-                    Some($L(index.to_string())) => serde_json::from_value::<$T(payload.clone())>(candidate)
+                    Some($L(index.to_string())) => $if(keys.is_some()) {
+                        crate::serde_runtime::decode_union_fields(names, fields)
+                    } $else { serde_json::from_value::<$T(payload.clone())>(candidate) }
                         .map(Self::$N(variant))
                         .map_err(serde::de::Error::custom),
                 }

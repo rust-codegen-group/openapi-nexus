@@ -336,6 +336,7 @@ fn emit_model_file(
                 config,
                 ir,
                 wire_plans,
+                serde_usage,
             )
             .map(Some);
         }
@@ -380,10 +381,9 @@ fn emit_model_file(
                     schema,
                     tu,
                     plan,
-                    wire_plans,
                     derives,
-                    ir,
-                    utoipa_enabled,
+                    &serde_ctx,
+                    serde_usage,
                 )
                 .map(Some);
             }

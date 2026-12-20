@@ -14,58 +14,34 @@ pub enum Ambiguous {
 
 impl<'de> serde::Deserialize<'de> for Ambiguous {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let candidate = < serde_json::Value as serde::Deserialize >::deserialize(deserializer)?;
+        let names = &["first_value", "second_value", "wire_name"];
+        let fields = crate::serde_runtime::read_union_fields(
+        deserializer, names, "value does not match any member of untagged union Ambiguous", | value | if let serde_json::Value::Object(map) = value {Some(map)} else {None}, None,)?;
         let mut selected = None;
-        if __nexus_matches_0(&candidate) {
+        if fields[0].as_ref().is_none_or(| _item | __nexus_matches_0(_item))
+         && fields[2].as_ref().is_some_and(| _item | __nexus_matches_0(_item)) {
             if selected.is_some() {
                 return Err(serde::de::Error::custom("ambiguous untagged union Ambiguous: multiple concrete members match"));
             }
             selected = Some(0);
         }
-        if __nexus_matches_2(&candidate) {
+        if fields[1].as_ref().is_none_or(| _item | __nexus_matches_0(_item))
+         && fields[2].as_ref().is_some_and(| _item | __nexus_matches_0(_item)) {
             if selected.is_some() {
                 return Err(serde::de::Error::custom("ambiguous untagged union Ambiguous: multiple concrete members match"));
             }
             selected = Some(1);
         }
         match selected {
-            Some(0) => serde_json::from_value::<super::Alpha>(candidate).map(Self::Alpha).map_err(serde::de::Error::custom),
-            Some(1) => serde_json::from_value::<super::Beta>(candidate).map(Self::Beta).map_err(serde::de::Error::custom),
+            Some(0) => crate::serde_runtime::decode_union_fields(names, fields).map(Self::Alpha).map_err(serde::de::Error::custom),
+            Some(1) => crate::serde_runtime::decode_union_fields(names, fields).map(Self::Beta).map_err(serde::de::Error::custom),
             _ => Err(serde::de::Error::custom("value does not match any member of untagged union Ambiguous")),
         }
     }
 }
 
 fn __nexus_matches_0(candidate: &serde_json::Value) -> bool {
-    let object = match candidate.as_object() {
-        Some(object) => object,
-        None => return false,
-    };
-    if object.get("first_value").is_some_and(|item | !__nexus_matches_1(item)) {
-        return false;
-    }
-    if!object.get("wire_name").is_some_and(|item | __nexus_matches_1(item)) {
-        return false;
-    }
-    true
-}
-
-fn __nexus_matches_1(candidate: &serde_json::Value) -> bool {
     candidate.is_string()
-}
-
-fn __nexus_matches_2(candidate: &serde_json::Value) -> bool {
-    let object = match candidate.as_object() {
-        Some(object) => object,
-        None => return false,
-    };
-    if object.get("second_value").is_some_and(|item | !__nexus_matches_1(item)) {
-        return false;
-    }
-    if!object.get("wire_name").is_some_and(|item | __nexus_matches_1(item)) {
-        return false;
-    }
-    true
 }
 
 impl utoipa::PartialSchema for Ambiguous {

@@ -13,6 +13,24 @@ macro_rules! typed_cases {
             use $client::models::*;
 
             #[test]
+            fn object_selection_uses_final_values_before_decoding_one_member() {
+                // A malformed optional field excludes Alpha. Beta ignores that field,
+                // but still has to validate its own optional field and the shared key.
+                let input = br#"{"wire_name":1,"other":{"nested":[]},"second_value":"ok","wire\u005fname":"x","first_value":false}"#;
+                let selected: Ambiguous = serde_json::from_slice(input).unwrap();
+                assert!(matches!(selected, Ambiguous::Beta(_)));
+                assert_eq!(serde_json::to_value(selected).unwrap(), json!({"wire_name":"x","second_value":"ok"}));
+                for invalid in [
+                    r#"{"wire_name":"x","wire_name":null}"#,
+                    r#"{"wire_name":"x","first_value":false,"second_value":false}"#,
+                    r#"{"first_value":"missing required key"}"#,
+                    r#"["x"]"#,
+                ] {
+                    assert!(serde_json::from_str::<Ambiguous>(invalid).is_err(), "{invalid}");
+                }
+            }
+
+            #[test]
             fn finite_scalar_array_map_facts_select_and_preserve_the_member() {
                 let value: FiniteChoice = serde_json::from_value(finite_wire()).unwrap();
                 assert!(matches!(value, FiniteChoice::FiniteTwo(_)));
