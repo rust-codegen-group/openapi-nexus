@@ -1,6 +1,10 @@
 //! Shared structured runtime emission for Rust generators.
 
+use super::project_files::CrateLayout;
+use super::transport::TransportPlan;
+use crate::generators::request_inputs::RequestInputPlan;
 use crate::generators::type_application;
+use crate::ir::types::IrSpec;
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::prelude::sigil_quote;
@@ -14,6 +18,44 @@ use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
 use sigil_stitch::spec::where_spec::GenericParamSpec;
 use sigil_stitch::type_name::TypeName;
+
+/// The HTTP runtime needs MessagePack support only when an operation uses it,
+/// not when the crate merely exports codecs or has a binary WebSocket channel.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::generators::rust) struct RuntimeOptions {
+    pub(in crate::generators::rust) http: bool,
+    pub(in crate::generators::rust) api_call_error: bool,
+    pub(in crate::generators::rust) upload_file: bool,
+    pub(in crate::generators::rust) messagepack: bool,
+    pub(in crate::generators::rust) websocket: bool,
+}
+
+impl RuntimeOptions {
+    pub(in crate::generators::rust) fn baseline(api_call_error: bool, upload_file: bool) -> Self {
+        Self {
+            http: true,
+            api_call_error,
+            upload_file,
+            messagepack: false,
+            websocket: false,
+        }
+    }
+
+    pub(in crate::generators::rust) fn for_crate(
+        layout: CrateLayout,
+        plan: &TransportPlan<'_>,
+        ir: &IrSpec,
+        inputs: &RequestInputPlan,
+    ) -> Self {
+        Self {
+            http: layout.http,
+            api_call_error: layout.http && !ir.operations.is_empty(),
+            upload_file: layout.http && inputs.has_uploads(),
+            messagepack: plan.has_http_messagepack(),
+            websocket: layout.websocket,
+        }
+    }
+}
 
 pub(crate) fn render_api_call_error(
     response_headers_type: TypeName,

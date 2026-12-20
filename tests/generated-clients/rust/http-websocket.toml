@@ -35,3 +35,9 @@ subprotocols = { messagepack = "nexus.hybrid.msgpack.v1", json = "nexus.hybrid.j
 
 [rust-aioduct]
 crate_name = "http-websocket-fixture"
+
+[rust-reqwest]
+crate_name = "http-websocket-fixture"
+
+[rust-ureq]
+crate_name = "http-websocket-fixture"

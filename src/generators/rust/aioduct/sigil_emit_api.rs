@@ -4,14 +4,13 @@ use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::prelude::sigil_quote;
 
-use super::messagepack;
-use crate::generators::messagepack::{AcceptPreference, HttpOperation, is_messagepack_media_type};
+use crate::generators::messagepack::HttpOperation;
+use crate::generators::rust::common::messagepack::{self, HttpHeaderStyle};
 
 use crate::generators::rust::common::emit_api::{
-    BodyBinding, BodyEncoding, BodylessPolicy, MultipartPart, MultipartValue, OpPlan,
-    ResponseBodyBytes, ResultBinding, RustBackendConfig, emit_empty_result_init,
-    emit_multipart_parts, emit_request_path, emit_result_init_with_binding, render_to_string,
-    response_headers_init, rust_string_literal,
+    BodyBinding, BodyEncoding, HttpDispatch, MultipartPart, MultipartValue, OpPlan,
+    ResponseBodyBytes, RustBackendConfig, emit_multipart_parts, emit_request_path,
+    render_to_string, rust_string_literal,
 };
 
 /// Backend configuration for aioduct (async, with generic runtime parameter).
@@ -27,23 +26,20 @@ pub fn aioduct_backend_config() -> RustBackendConfig {
 
 /// Emit the aioduct-specific method body for an operation.
 pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
-    emit_method_body_with(plan, None, None).expect("aioduct method body builds")
+    emit_method_body_with(plan, None, HttpDispatch::JSON).expect("aioduct method body builds")
 }
 
 pub(super) fn emit_method_body_with(
     plan: &OpPlan<'_>,
     body_override: Option<&BodyBinding>,
-    messagepack: Option<&HttpOperation<'_>>,
+    dispatch: HttpDispatch<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
+    let messagepack = dispatch.messagepack;
     let OpPlan {
         op,
-        response_type,
-        error_type,
         path_params,
         query_params,
         header_params,
-        typed_responses,
-        error_responses,
         ..
     } = plan;
     let body = body_override.or(plan.body.as_ref());
@@ -100,21 +96,15 @@ pub(super) fn emit_method_body_with(
 
     // Build request (aioduct uses method helpers that return Result)
     let method = op.method.to_lowercase();
-    let negotiated = messagepack.filter(|http| !http.responses.is_empty());
-    let default_accept = if body.is_some_and(|body| is_messagepack_media_type(&body.media_type)) {
-        AcceptPreference::MessagePackFirst
-    } else {
-        AcceptPreference::JsonFirst
-    };
-    let accept_block = negotiated
-        .map(|http| messagepack::http_accept_for_operation(http, default_accept))
-        .transpose()?
-        .flatten();
+    let accept_block = messagepack::http_accept_header(
+        messagepack,
+        body,
+        header_params,
+        HttpHeaderStyle::FallibleHeaderStr,
+    )?;
     let needs_mut_req = !header_params.is_empty() || body.is_some() || accept_block.is_some();
     b.add_code(aioduct_request(needs_mut_req, &method));
 
-    // Default negotiated Accept before explicit header parameters so an
-    // operation-declared Accept parameter can still override it.
     if let Some(accept) = accept_block {
         b.add_code(accept);
     }
@@ -155,57 +145,7 @@ pub(super) fn emit_method_body_with(
 
     // Send
     b.add_code(aioduct_send());
-    b.add_code(status_code_init());
-    b.add_code(response_headers_init());
-    let is_head = op.method.eq_ignore_ascii_case("head");
-    let bodyless = if negotiated.is_none() {
-        BodylessPolicy::KeepExisting
-    } else if is_head {
-        BodylessPolicy::HeadMethod
-    } else {
-        BodylessPolicy::SkipBodylessStatuses
-    };
-    if bodyless == BodylessPolicy::SkipBodylessStatuses {
-        b.add_code(messagepack::http_content_type()?);
-    }
-    let decode = |status: &str, default: CodeBlock| match negotiated
-        .and_then(|http| http.responses.get(status))
-    {
-        Some(representations) => messagepack::http_response_body(representations),
-        None => Ok(default),
-    };
-
-    let response_bytes = ResponseBodyBytes::Borrowed;
-    if typed_responses.is_empty() {
-        emit_empty_result_init(&mut b, response_type);
-        b.begin_control_flow("if !(200..300).contains(&status_code)", ());
-        b.add_code(aioduct_body_bytes_init());
-        b.add_code(response_bytes.error_match_with(
-            error_type,
-            error_responses,
-            bodyless,
-            &decode,
-        )?);
-        b.end_control_flow();
-        b.add_code(ok_result());
-    } else {
-        // Parse response
-        b.add_code(aioduct_body_bytes_init());
-        let result_binding = if bodyless == BodylessPolicy::HeadMethod {
-            ResultBinding::Immutable
-        } else {
-            ResultBinding::Mutable
-        };
-        emit_result_init_with_binding(&mut b, response_type, typed_responses, result_binding);
-        b.add_code(response_bytes.success_match_with(typed_responses, bodyless, &decode)?);
-        b.add_code(response_bytes.error_match_with(
-            error_type,
-            error_responses,
-            bodyless,
-            &decode,
-        )?);
-        b.add_code(ok_result());
-    }
+    ResponseBodyBytes::Borrowed.emit_dispatch(&mut b, plan, dispatch, aioduct_body_bytes_init())?;
 
     b.build()
 }
@@ -268,26 +208,12 @@ fn aioduct_send() -> CodeBlock {
     .expect("aioduct send builds")
 }
 
-fn status_code_init() -> CodeBlock {
-    sigil_quote!(RustLang {
-        let status_code = resp.status().as_u16();
-    })
-    .expect("status code init builds")
-}
-
 fn aioduct_body_bytes_init() -> CodeBlock {
     let body_bytes_stmt = "let body_bytes = resp.bytes().await.map_err(Error::from)?;";
     sigil_quote!(RustLang {
         $L(body_bytes_stmt)
     })
     .expect("aioduct body bytes init builds")
-}
-
-fn ok_result() -> CodeBlock {
-    sigil_quote!(RustLang {
-        Ok(result)
-    })
-    .expect("ok result builds")
 }
 
 fn emit_body(
@@ -321,6 +247,7 @@ fn emit_body(
                         value,
                         &body.var_name,
                         media_type,
+                        HttpHeaderStyle::FallibleHeaderStr,
                     )?);
                 }
                 _ => {

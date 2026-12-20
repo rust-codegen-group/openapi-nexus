@@ -1,0 +1,10 @@
+[package]
+name = "message-pack-exports-fixture"
+version = "0.1.0"
+edition = "2024"
+description = "Generated Rust MessagePack models."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_repr = "0.1"
+rmp = "0.8"

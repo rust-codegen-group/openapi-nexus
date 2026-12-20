@@ -58,7 +58,8 @@ impl OpenApiCodeGenerator {
                     .get(&GeneratorType::RustReqwest)
                     .cloned()
                     .unwrap_or_default(),
-            ),
+            )
+            .with_transport(config.transport.clone()),
         );
         generator_registry.register_generator(
             GeneratorType::RustUreq,
@@ -68,7 +69,8 @@ impl OpenApiCodeGenerator {
                     .get(&GeneratorType::RustUreq)
                     .cloned()
                     .unwrap_or_default(),
-            ),
+            )
+            .with_transport(config.transport.clone()),
         );
         generator_registry.register_generator(
             GeneratorType::RustAioduct,
@@ -198,15 +200,24 @@ impl OpenApiCodeGenerator {
                 }
             };
 
-            if generator_type != GeneratorType::RustAioduct
-                && let Some(section) = config.transport.first_non_default_section()
-            {
+            let unsupported_section = match generator_type {
+                GeneratorType::RustAioduct
+                | GeneratorType::RustReqwest
+                | GeneratorType::RustUreq => None,
+                GeneratorType::GoHttp
+                | GeneratorType::JavaOkhttp
+                | GeneratorType::KotlinOkhttp
+                | GeneratorType::PythonHttpx
+                | GeneratorType::PythonRequests
+                | GeneratorType::TypeScriptFetch => config.transport.first_non_default_section(),
+            };
+            if let Some(section) = unsupported_section {
                 let err = GeneratorError::Invalid {
                     artifact: ArtifactKind::Project,
                     name: format!("{generator_type} configuration"),
                     reason: format!(
                         "top-level `[{section}]` configuration is not yet supported by \
-                         `{generator_type}` (currently supported by `rust-aioduct`)"
+                         `{generator_type}` (currently supported by `rust-aioduct`, `rust-reqwest`, `rust-ureq`)"
                     ),
                 };
                 error!(

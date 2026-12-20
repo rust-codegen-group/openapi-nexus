@@ -7,11 +7,13 @@
 
 use std::fmt;
 
-use futures_util::{Sink, SinkExt as _, Stream, StreamExt as _};
-use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::handshake::{client::generate_key, derive_accept_key};
-use tokio_tungstenite::tungstenite::protocol::Role;
-use tokio_tungstenite::tungstenite::{self, Message};
+use aioduct::HeaderMap;
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use tokio_tungstenite::{WebSocketStream, tungstenite};
+use tokio_tungstenite::tungstenite::handshake::client::generate_key;
+use tungstenite::Message;
+use tungstenite::handshake::derive_accept_key;
+use tungstenite::protocol::Role;
 
 use crate::runtime::client::Client;
 
@@ -77,44 +79,9 @@ impl From<crate::messagepack::Error> for Error {
     }
 }
 
-fn http(error: impl Into<crate::runtime::error::Error>) -> Error {
-    Error::Http(error.into())
-}
-
-// Erase the upgraded stream type so the channel works across aioduct 0.2.x releases.
-trait StreamSink:
-    Stream<Item = Result<Message, tungstenite::Error>>
-    + Sink<Message, Error = tungstenite::Error>
-    + Send
-    + Unpin
-{
-}
-
-impl<T> StreamSink for T where
-    T: Stream<Item = Result<Message, tungstenite::Error>>
-        + Sink<Message, Error = tungstenite::Error>
-        + Send
-        + Unpin
-{
-}
-
-/// One connected WebSocket enforcing RFC 6455 handshake and frame rules.
-pub(crate) struct Socket {
-    inner: Box<dyn StreamSink>,
-    closed: bool,
-}
-
-impl fmt::Debug for Socket {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Socket")
-            .field("closed", &self.closed)
-            .finish()
-    }
-}
-
 fn validate_handshake_response(
     status: u16,
-    headers: &aioduct::HeaderMap,
+    headers: &HeaderMap,
     key: &str,
     offered_subprotocols: &[&str],
 ) -> Result<usize, Error> {
@@ -136,6 +103,9 @@ fn validate_handshake_response(
     }
     if !has_token("connection", "upgrade") {
         return Err(Error::Handshake("missing Connection: Upgrade header".into()));
+    }
+    if headers.contains_key("sec-websocket-extensions") {
+        return Err(Error::Handshake("unsolicited Sec-WebSocket-Extensions".into()));
     }
     let expected_accept = derive_accept_key(key.as_bytes());
     let accept_values: Vec<Option<&str>> = headers
@@ -182,42 +152,42 @@ fn validate_handshake_response(
     )))
 }
 
-impl Socket {
-    /// Upgrade `GET path` on the client's base URL, offering `offered_subprotocols`
-    /// in preference order and returning the index of the subprotocol selected by the server.
-    pub(crate) async fn connect<R: aioduct::RuntimePoll, C: aioduct::ConnectorSend>(
-        client: &Client<R, C>,
-        path: &str,
-        offered_subprotocols: &[&str],
-    ) -> Result<(Self, usize), Error> {
-        let key = generate_key();
-        let header_value = offered_subprotocols.join(", ");
-        let req = client
-            .upgrade_get(path)
-            .map_err(Error::Http)?
-            .upgrade()
-            .header_str("Sec-WebSocket-Key", &key)
-            .map_err(http)?
-            .header_str("Sec-WebSocket-Protocol", &header_value)
-            .map_err(http)?;
-        let resp = req.send().await.map_err(http)?;
-        let selected = validate_handshake_response(
-            resp.status().as_u16(),
-            resp.headers(),
-            &key,
-            offered_subprotocols,
-        )?;
-        let upgraded = resp.upgrade().await.map_err(http)?;
-        let stream = WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await;
-        Ok((
-            Self {
-                inner: Box::new(stream),
-                closed: false,
-            },
-            selected,
-        ))
-    }
+fn http(error: impl Into<crate::runtime::error::Error>) -> Error {
+    Error::Http(error.into())
+}
 
+// Erase the upgraded stream type so the channel works across HTTP client releases.
+trait StreamSink:
+    Stream<Item = Result<Message, tungstenite::Error>>
+    + Sink<Message, Error = tungstenite::Error>
+    + Send
+    + Unpin
+{
+}
+
+impl<T> StreamSink for T where
+    T: Stream<Item = Result<Message, tungstenite::Error>>
+        + Sink<Message, Error = tungstenite::Error>
+        + Send
+        + Unpin
+{
+}
+
+/// One connected WebSocket enforcing RFC 6455 handshake and frame rules.
+pub(crate) struct Socket {
+    inner: Box<dyn StreamSink>,
+    closed: bool,
+}
+
+impl fmt::Debug for Socket {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Socket")
+            .field("closed", &self.closed)
+            .finish()
+    }
+}
+
+impl Socket {
     pub(crate) async fn send_binary(&mut self, payload: Vec<u8>) -> Result<(), Error> {
         self.inner
             .send(Message::Binary(payload.into()))
@@ -283,7 +253,44 @@ impl Socket {
     }
 
     pub(crate) async fn close(&mut self) -> Result<(), Error> {
-        self.closed = true;
+        // Sending Close starts the handshake. Keep reading until the peer replies.
         self.inner.close().await.map_err(Error::WebSocket)
+    }
+}
+
+impl Socket {
+    /// Upgrade `GET path` on the client's base URL, offering `offered_subprotocols`
+    /// in preference order and returning the index of the subprotocol selected by the server.
+    pub(crate) async fn connect<R: aioduct::RuntimePoll, C: aioduct::ConnectorSend>(
+        client: &Client<R, C>,
+        path: &str,
+        offered_subprotocols: &[&str],
+    ) -> Result<(Self, usize), Error> {
+        let key = generate_key();
+        let header_value = offered_subprotocols.join(", ");
+        let req = client
+            .upgrade_get(path)
+            .map_err(Error::Http)?
+            .upgrade()
+            .header_str("Sec-WebSocket-Key", &key)
+            .map_err(http)?
+            .header_str("Sec-WebSocket-Protocol", &header_value)
+            .map_err(http)?;
+        let resp = req.send().await.map_err(http)?;
+        let selected = validate_handshake_response(
+            resp.status().as_u16(),
+            resp.headers(),
+            &key,
+            offered_subprotocols,
+        )?;
+        let upgraded = resp.upgrade().await.map_err(http)?;
+        let stream = WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await;
+        Ok((
+            Self {
+                inner: Box::new(stream),
+                closed: false,
+            },
+            selected,
+        ))
     }
 }

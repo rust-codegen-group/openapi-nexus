@@ -1,8 +1,11 @@
 # Rust Generator Configuration
 
-All three Rust backends (`rust-reqwest`, `rust-ureq`, `rust-aioduct`) share the same configuration options.
+All three Rust backends support the top-level `[http]`, `[websocket]`, and
+`[messagepack]` settings described in [Transports and Wire Formats](transports_and_formats.md).
+HTTP and WebSocket calls are asynchronous in `rust-reqwest` and `rust-aioduct`
+and synchronous in `rust-ureq`. Standalone codecs are synchronous in all three.
 
-The `rust-aioduct` backend has an additional `[aioduct]` section for controlling aioduct-specific features. Top-level `[http]`, `[websocket]`, and `[messagepack]` settings are documented in [Transports and Wire Formats](transports_and_formats.md).
+Use `[rust-aioduct.aioduct]` for aioduct-specific features.
 
 ## Generated Error Handling
 
@@ -257,6 +260,18 @@ Controls how dependencies are declared in the generated `Cargo.toml`.
 workspace_deps = "workspace_version"
 ```
 
+In `workspace_version` mode, the generated crate adds the features it needs
+but inherits each dependency's default features from `[workspace.dependencies]`.
+To disable defaults, set `default-features = false` in the workspace root.
+Cargo rejects that setting in a Rust 2024 member if the workspace enables
+defaults or specifies only a version. For example, for async WebSocket clients:
+
+```toml
+[workspace.dependencies]
+tokio-tungstenite = { version = "0.29", default-features = false }
+futures-util = { version = "0.3", default-features = false }
+```
+
 ### `extra_derives`
 
 Add custom derive macros to generated types. Each category targets a different schema kind:
@@ -364,4 +379,3 @@ features = ["tracing", "http3", "blocking"]
 ```
 
 When top-level `[websocket]` channels are configured, `rust-aioduct` uses `runtime = "tokio"` (the default) to drive upgraded WebSocket connections.
-

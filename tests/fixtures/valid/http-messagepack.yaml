@@ -87,6 +87,38 @@ paths:
       responses:
         '204':
           description: Stored
+    delete:
+      operationId: delete_blobs
+      requestBody:
+        required: true
+        content:
+          application/msgpack:
+            schema: {type: integer}
+      responses:
+        '200':
+          description: Number deleted
+          content:
+            application/msgpack:
+              schema: {type: integer}
+        '400':
+          description: Invalid count
+          content:
+            application/msgpack:
+              schema: {type: string}
+  /batch:
+    delete:
+      operationId: withResponseFormat
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: integer}}
+      responses:
+        '202': {description: Queued}
+        '2XX':
+          description: Completed
+          content:
+            application/json: {schema: {type: integer}}
+            application/msgpack: {schema: {type: integer}}
   /status:
     get:
       operationId: get_status

@@ -45,16 +45,26 @@ impl_default_transport_factory!(
     KotlinOkhttpCodeGenerator,
     PythonHttpxCodeGenerator,
     PythonRequestsCodeGenerator,
-    RustReqwestCodeGenerator,
-    RustUreqCodeGenerator,
     TypeScriptFetchCodeGenerator,
 );
 
-impl GoldenGeneratorFactory for RustAioductCodeGenerator {
-    fn from_golden(config: Table, transport: TransportConfig) -> Self {
-        Self::new(config).with_transport(transport)
-    }
+macro_rules! impl_transport_factory {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl GoldenGeneratorFactory for $ty {
+                fn from_golden(config: Table, transport: TransportConfig) -> Self {
+                    Self::new(config).with_transport(transport)
+                }
+            }
+        )*
+    };
 }
+
+impl_transport_factory!(
+    RustAioductCodeGenerator,
+    RustReqwestCodeGenerator,
+    RustUreqCodeGenerator,
+);
 
 pub fn run<G: GoldenGeneratorFactory>(backend: &str, cases: &[(&str, &str, bool, &str)]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

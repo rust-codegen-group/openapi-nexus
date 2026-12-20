@@ -3,6 +3,7 @@
 //! overlapping-intersection map merging.
 
 use crate::codegen::traits::file_writer::FileInfo;
+use crate::ir::types::{IrObject, IrTypeExpr};
 
 /// Relative path of the private crate-local Serde support module.
 pub(crate) const SERDE_RUNTIME_PATH: &str = "src/serde_runtime.rs";
@@ -12,14 +13,10 @@ const BUF_INTERNAL_TAG: &str = include_str!("buf_internal_tag.rs.txt");
 const BUF_REJECT_TAG: &str = include_str!("buf_reject_tag.rs.txt");
 const BUF_MERGE: &str = include_str!("buf_merge.rs.txt");
 
-/// Returns `true` when the generated file set includes `src/serde_runtime.rs`.
-pub(crate) fn has_serde_runtime(files: &[FileInfo]) -> bool {
-    files.iter().any(|f| f.filename == SERDE_RUNTIME_PATH)
-}
-
-/// Tracks which private runtime helpers are referenced by emitted model files.
+/// Tracks dependencies and private runtime helpers used by emitted models.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SerdeSupportUsage {
+    pub(crate) needs_serde_json: bool,
     pub(crate) buf_value: bool,
     pub(crate) internal_tag: bool,
     pub(crate) reject_tag: bool,
@@ -27,6 +24,34 @@ pub(crate) struct SerdeSupportUsage {
 }
 
 impl SerdeSupportUsage {
+    /// Named types account for their own dependencies when emitted. Only inline
+    /// `Any` and union representations lower to `serde_json::Value` directly.
+    pub(crate) fn note_type(&mut self, expr: &IrTypeExpr) {
+        match expr {
+            IrTypeExpr::Any | IrTypeExpr::Union(_) => self.needs_serde_json = true,
+            IrTypeExpr::Array(inner)
+            | IrTypeExpr::Map(inner)
+            | IrTypeExpr::Nullable(inner)
+            | IrTypeExpr::ScalarEnum {
+                representation: inner,
+                ..
+            } => self.note_type(inner),
+            IrTypeExpr::Named(_)
+            | IrTypeExpr::Primitive(_)
+            | IrTypeExpr::StringLiteral(_)
+            | IrTypeExpr::StringEnum(_) => {}
+        }
+    }
+
+    pub(crate) fn note_record(&mut self, object: &IrObject) {
+        for property in object.properties.values() {
+            self.note_type(&property.type_expr);
+        }
+        if let Some(additional) = &object.additional_properties {
+            self.note_type(additional);
+        }
+    }
+
     pub(crate) fn need_buf_value(&mut self) {
         self.buf_value = true;
     }
@@ -46,13 +71,13 @@ impl SerdeSupportUsage {
         self.buf_merge = true;
     }
 
-    pub(crate) fn any(&self) -> bool {
+    pub(crate) fn needs_runtime(&self) -> bool {
         self.buf_value || self.internal_tag || self.reject_tag || self.buf_merge
     }
 
     /// Render `src/serde_runtime.rs` if any helper was requested.
     pub(crate) fn build_file(&self, header: &str) -> Option<FileInfo> {
-        if !self.any() {
+        if !self.needs_runtime() {
             return None;
         }
         let mut content = String::from(header);

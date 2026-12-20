@@ -35,3 +35,35 @@ derives = ["PartialEq"]
 
 [rust-aioduct.extra_derives.unions]
 derives = ["PartialEq"]
+
+[rust-reqwest]
+crate_name = "utoipa-messagepack-fixture"
+
+[rust-reqwest.utoipa]
+enabled = true
+dependency = '"6"'
+
+[rust-reqwest.extra_derives.structs]
+derives = ["PartialEq"]
+
+[rust-reqwest.extra_derives.enums]
+derives = ["PartialEq"]
+
+[rust-reqwest.extra_derives.unions]
+derives = ["PartialEq"]
+
+[rust-ureq]
+crate_name = "utoipa-messagepack-fixture"
+
+[rust-ureq.utoipa]
+enabled = true
+dependency = '"6"'
+
+[rust-ureq.extra_derives.structs]
+derives = ["PartialEq"]
+
+[rust-ureq.extra_derives.enums]
+derives = ["PartialEq"]
+
+[rust-ureq.extra_derives.unions]
+derives = ["PartialEq"]

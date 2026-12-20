@@ -27,6 +27,48 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> DefaultApi<'a, R, C
         self
     }
 
+    /// DELETE /batch
+    pub async fn with_response_format_2(
+        &self,
+        body: &i64,
+    ) -> Result<WithResponseFormatResponse, WithResponseFormatError> {
+        let path = "/batch".to_string();
+        let mut req = self.client.delete(&path)?;
+        let __nexus_accept = match self.response_format.unwrap_or(crate::messagepack::ResponseFormat::Json) {
+            crate::messagepack::ResponseFormat::MessagePack => "application/msgpack, application/json",
+            crate::messagepack::ResponseFormat::Json => "application/json, application/msgpack",
+        };
+        req = req.header_str("Accept", __nexus_accept).map_err(Error::from)?;
+        req = req.json(&body).map_err(Error::from)?;
+        let resp = req.send().await.map_err(Error::from)?;
+        let status_code = resp.status().as_u16();
+        let response_headers = resp.headers().clone();
+        let content_type = crate::messagepack_runtime::content_type_base(response_headers.get_all("content-type").iter().map(AsRef::as_ref));
+        let body_bytes = resp.bytes().await.map_err(Error::from)?;
+        let mut result = WithResponseFormatResponse { status_code, headers: response_headers.clone(), status_2xx: None };
+        match status_code {
+            204 | 205 => {}
+            202 => {}
+            200..=299 => {
+                result.status_2xx = Some(match content_type.as_deref() {
+                    Some("application/json") | None => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize),
+                    Some("application/msgpack") => crate::messagepack_runtime::decode(&body_bytes, crate::messagepack_runtime::Reader::read_integer).map_err(Error::MessagePack),
+                    other => Err(Error::UnexpectedContentType(other.map(str::to_owned))),
+                }?);
+            }
+            _ => {}
+        }
+        if !(200..300).contains(&status_code) {
+            match status_code {
+                _ => {
+                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
+                    return Err(WithResponseFormatError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                }
+            }
+        }
+        Ok(result)
+    }
+
     /// PUT /blobs
     pub async fn put_blobs(
         &self,
@@ -55,6 +97,50 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> DefaultApi<'a, R, C
         Ok(result)
     }
 
+    /// DELETE /blobs
+    pub async fn delete_blobs(
+        &self,
+        body: &i64,
+    ) -> Result<DeleteBlobsResponse, DeleteBlobsError> {
+        let path = "/blobs".to_string();
+        let mut req = self.client.delete(&path)?;
+        req = req.header_str("Accept", "application/msgpack").map_err(Error::from)?;
+        let request_payload = crate::messagepack_runtime::encode(body, crate::messagepack_runtime::Writer::write_integer).map_err(Error::MessagePack)?;
+        req = req.header_str("Content-Type", "application/msgpack").map_err(Error::from)?;
+        req = req.body(request_payload);
+        let resp = req.send().await.map_err(Error::from)?;
+        let status_code = resp.status().as_u16();
+        let response_headers = resp.headers().clone();
+        let content_type = crate::messagepack_runtime::content_type_base(response_headers.get_all("content-type").iter().map(AsRef::as_ref));
+        let body_bytes = resp.bytes().await.map_err(Error::from)?;
+        let mut result = DeleteBlobsResponse { status_code, headers: response_headers.clone(), data: None };
+        match status_code {
+            200 => {
+                result.data = Some(match content_type.as_deref() {
+                    Some("application/msgpack") | None => crate::messagepack_runtime::decode(&body_bytes, crate::messagepack_runtime::Reader::read_integer).map_err(Error::MessagePack),
+                    other => Err(Error::UnexpectedContentType(other.map(str::to_owned))),
+                }?);
+            }
+            _ => {}
+        }
+        if !(200..300).contains(&status_code) {
+            match status_code {
+                400 => {
+                    let body = match content_type.as_deref() {
+                        Some("application/msgpack") | None => crate::messagepack_runtime::decode(&body_bytes, crate::messagepack_runtime::Reader::read_string).map_err(Error::MessagePack),
+                        other => Err(Error::UnexpectedContentType(other.map(str::to_owned))),
+                    };
+                    return Err(DeleteBlobsError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                }
+                _ => {
+                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
+                    return Err(DeleteBlobsError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                }
+            }
+        }
+        Ok(result)
+    }
+
     /// POST /records
     pub async fn create_record(
         &self,
@@ -71,7 +157,7 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> DefaultApi<'a, R, C
         let resp = req.send().await.map_err(Error::from)?;
         let status_code = resp.status().as_u16();
         let response_headers = resp.headers().clone();
-        let content_type = crate::messagepack_runtime::content_type_base(response_headers.get("content-type").map(AsRef::as_ref));
+        let content_type = crate::messagepack_runtime::content_type_base(response_headers.get_all("content-type").iter().map(AsRef::as_ref));
         let body_bytes = resp.bytes().await.map_err(Error::from)?;
         let mut result = CreateRecordResponse { status_code, headers: response_headers.clone(), created: None };
         match status_code {
@@ -123,7 +209,7 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> DefaultApi<'a, R, C
         let resp = req.send().await.map_err(Error::from)?;
         let status_code = resp.status().as_u16();
         let response_headers = resp.headers().clone();
-        let content_type = crate::messagepack_runtime::content_type_base(response_headers.get("content-type").map(AsRef::as_ref));
+        let content_type = crate::messagepack_runtime::content_type_base(response_headers.get_all("content-type").iter().map(AsRef::as_ref));
         let body_bytes = resp.bytes().await.map_err(Error::from)?;
         let mut result = CreateRecordResponse { status_code, headers: response_headers.clone(), created: None };
         match status_code {
@@ -167,7 +253,7 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> DefaultApi<'a, R, C
         let resp = req.send().await.map_err(Error::from)?;
         let status_code = resp.status().as_u16();
         let response_headers = resp.headers().clone();
-        let content_type = crate::messagepack_runtime::content_type_base(response_headers.get("content-type").map(AsRef::as_ref));
+        let content_type = crate::messagepack_runtime::content_type_base(response_headers.get_all("content-type").iter().map(AsRef::as_ref));
         let body_bytes = resp.bytes().await.map_err(Error::from)?;
         let mut result = GetRecordResponse { status_code, headers: response_headers.clone(), data: None };
         match status_code {
@@ -256,6 +342,54 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> DefaultApi<'a, R, C
     }
 }
 
+/// Response from `with_response_format_2`.
+#[derive(Debug)]
+pub struct WithResponseFormatResponse {
+    pub status_code: u16,
+    pub headers: aioduct::HeaderMap,
+    pub status_2xx: Option<i64>,
+}
+
+/// Error from `with_response_format_2`.
+#[derive(Debug)]
+pub enum WithResponseFormatError {
+    Unexpected(ApiError<Vec<u8>>),
+    Transport(Error),
+}
+
+impl From<Error> for WithResponseFormatError {
+    fn from(error: Error) -> Self {
+        Self::Transport(error)
+    }
+}
+
+impl From<WithResponseFormatError> for ApiCallError {
+    fn from(error: WithResponseFormatError) -> Self {
+        match error {
+            WithResponseFormatError::Unexpected(error) => Self::from_api_error("withResponseFormat", error),
+            WithResponseFormatError::Transport(error) => Self::from_runtime_error("withResponseFormat", error),
+        }
+    }
+}
+
+impl std::fmt::Display for WithResponseFormatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
+            Self::Transport(err) => std::fmt::Display::fmt(err, f),
+        }
+    }
+}
+
+impl std::error::Error for WithResponseFormatError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Transport(err) => Some(err),
+            _ => None,
+        }
+    }
+}
+
 /// Response from `put_blobs`.
 #[derive(Debug)]
 pub struct PutBlobsResponse {
@@ -295,6 +429,57 @@ impl std::fmt::Display for PutBlobsError {
 }
 
 impl std::error::Error for PutBlobsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Transport(err) => Some(err),
+            _ => None,
+        }
+    }
+}
+
+/// Response from `delete_blobs`.
+#[derive(Debug)]
+pub struct DeleteBlobsResponse {
+    pub status_code: u16,
+    pub headers: aioduct::HeaderMap,
+    pub data: Option<i64>,
+}
+
+/// Error from `delete_blobs`.
+#[derive(Debug)]
+pub enum DeleteBlobsError {
+    BadRequest(ApiError<String>),
+    Unexpected(ApiError<Vec<u8>>),
+    Transport(Error),
+}
+
+impl From<Error> for DeleteBlobsError {
+    fn from(error: Error) -> Self {
+        Self::Transport(error)
+    }
+}
+
+impl From<DeleteBlobsError> for ApiCallError {
+    fn from(error: DeleteBlobsError) -> Self {
+        match error {
+            DeleteBlobsError::BadRequest(error) => Self::from_api_error("delete_blobs", error),
+            DeleteBlobsError::Unexpected(error) => Self::from_api_error("delete_blobs", error),
+            DeleteBlobsError::Transport(error) => Self::from_runtime_error("delete_blobs", error),
+        }
+    }
+}
+
+impl std::fmt::Display for DeleteBlobsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
+            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
+            Self::Transport(err) => std::fmt::Display::fmt(err, f),
+        }
+    }
+}
+
+impl std::error::Error for DeleteBlobsError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Transport(err) => Some(err),

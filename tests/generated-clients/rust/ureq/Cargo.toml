@@ -41,6 +41,22 @@ path = "../support/union_policies.rs"
 name = "union_selection"
 path = "../support/union_selection.rs"
 
+[[test]]
+name = "http_messagepack"
+path = "../support/http_messagepack/ureq.rs"
+
+[[test]]
+name = "messagepack_exports"
+path = "../support/messagepack_exports.rs"
+
+[[test]]
+name = "messagepack_exports_reject_unknown"
+path = "../support/messagepack_exports_reject_unknown.rs"
+
+[[test]]
+name = "utoipa_messagepack_interop"
+path = "../support/utoipa_messagepack_interop/ureq.rs"
+
 [dev-dependencies]
 typed-error-responses-api = { path = "generated/typed-error-responses" }
 rust-error-payload-shapes-api = { path = "generated/rust-error-payload-shapes" }
@@ -54,6 +70,15 @@ rust-tagged-first-match = { path = "generated/tagged-first-match" }
 rust-tagged-strict = { path = "generated/tagged-strict" }
 rust-tagged-raw = { path = "generated/tagged-raw" }
 rust-adjacent-envelopes = { path = "generated/adjacent-envelope-presence" }
+message-pack-exports-fixture = { path = "generated/messagepack-exports" }
+message-pack-exports-reject-unknown = { path = "generated/messagepack-exports-reject-unknown" }
+http-message-pack-fixture = { path = "generated/http-messagepack" }
+http-websocket-fixture = { path = "generated/http-websocket" }
+utoipa-messagepack-fixture = { path = "generated/utoipa-messagepack" }
 utoipa = "6"
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
 serde_json = "1"
+rmp-serde = "1.3"
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
