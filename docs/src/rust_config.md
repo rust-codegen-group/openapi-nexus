@@ -100,6 +100,16 @@ aliases preserve presence) so an omitted key (`None`) stays distinct from an
 explicit `null`/`nil` (`Some(None)`). In an adjacently tagged enum, the outer
 tag and a payload property of the same name are independent.
 
+In a natively tagged enum, numeric fields may precede the discriminator, even
+when a dependency enables `serde_json`'s `arbitrary_precision` feature. For
+example, `{"value":2.5,"kind":"a"}` and `{"kind":"a","value":2.5}` decode
+identically. A typed `f64` still has ordinary floating-point precision; enabling
+this feature does not turn it into an arbitrary-precision decimal.
+Clients that already depend on `serde_json` use its parser for buffered numbers.
+Crates without that dependency use Rust's `FromStr` when a caller supplies such
+numbers through Serde, so the last bit can differ from an external parser's
+rounding. No extra dependency is required.
+
 When compatible `allOf` object members share a key that one member declares
 required and nullable, the composed Rust record exposes its fields directly
 instead of flattening competing members. This includes aliases and nested

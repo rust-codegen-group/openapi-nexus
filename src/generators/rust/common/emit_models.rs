@@ -49,6 +49,7 @@ pub(crate) enum ModelScope<'a> {
     All {
         messagepack: Option<&'a crate::generators::messagepack::Plan<'a>>,
         channels: &'a [crate::generators::websocket::Channel<'a>],
+        transport_uses_json: bool,
     },
     /// Emit only the models selected by the MessagePack schema plan (no `IrSpec` clone).
     Selected(&'a crate::generators::messagepack::Plan<'a>),
@@ -69,6 +70,7 @@ pub fn generate_model_files(
         ModelScope::All {
             messagepack: None,
             channels: &[],
+            transport_uses_json: false,
         },
     )
     .map(|models| models.files)
@@ -89,12 +91,13 @@ pub(super) fn generate_model_files_with_messagepack(
     let mut files = Vec::new();
     let mut mod_entries = Vec::new();
 
-    let (messagepack, selected_only, channels) = match scope {
+    let (messagepack, selected_only, channels, transport_uses_json) = match scope {
         ModelScope::All {
             messagepack,
             channels,
-        } => (messagepack, false, channels),
-        ModelScope::Selected(plan) => (Some(plan), true, &[][..]),
+            transport_uses_json,
+        } => (messagepack, false, channels, transport_uses_json),
+        ModelScope::Selected(plan) => (Some(plan), true, &[][..], false),
     };
     let utoipa_enabled = config.utoipa.as_ref().is_some_and(|u| u.enabled);
     let wire_plans = TaggedWirePlans::build(ir, config.tagged_union_strategy.into());
@@ -219,7 +222,7 @@ pub(super) fn generate_model_files_with_messagepack(
 
     // mod.rs that re-exports all model modules
     let mut mod_content = String::from(header);
-    if let Some(runtime_file) = serde_usage.build_file(header) {
+    if let Some(runtime_file) = serde_usage.build_file(header, transport_uses_json) {
         files.push(runtime_file);
     }
     for entry in &mod_entries {

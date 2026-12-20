@@ -177,6 +177,7 @@ fn internally_tagged_fast_path_and_cold_prefix_replay_match_wire_semantics() {
         r#"{"kind":"b"}"#,
         r#"{"kind":"b","extra":{"nested":[1,2,3]}}"#,
         r#"{"extra":"before","kind":"b","after":true}"#,
+        r#"{"extra":{"$serde_json::private::Number":"not a number"},"kind":"b"}"#,
     ] {
         let decoded: Payload = from_str(raw).unwrap();
         assert!(matches!(decoded, Payload::B), "input: {raw}");
@@ -196,6 +197,76 @@ fn internally_tagged_fast_path_and_cold_prefix_replay_match_wire_semantics() {
             "expected error for {invalid}"
         );
     }
+}
+
+#[test]
+fn internally_tagged_numbers_before_the_tag_decode_like_direct_fields() {
+    use serde_json::{from_reader, from_str};
+
+    let payload = |value: &str| {
+        format!(
+            r#"{{"value":{value},"kind":"a","label":null,"items":null,"box":"","try":"","self":"","self_":""}}"#
+        )
+    };
+    for literal in [
+        "2.5",
+        "-0.0",
+        "971.12345678901234567e-1",
+        "18446744073709551616",
+    ] {
+        let raw = payload(literal);
+        let expected = from_str::<VariantA>(&raw).unwrap().value.unwrap();
+        for decoded in [
+            from_str(&raw).unwrap(),
+            from_reader(raw.as_bytes()).unwrap(),
+        ] {
+            let Payload::A {
+                value: Some(value), ..
+            } = decoded
+            else {
+                panic!("expected numeric variant for {raw}");
+            };
+            assert_eq!(value.to_bits(), expected.to_bits(), "{raw}");
+        }
+    }
+
+    for invalid in [
+        r#""2.5""#,
+        r#"{"$serde_json::private::Number":"2.5"}"#,
+        "1e999",
+    ] {
+        let raw = payload(invalid);
+        assert!(from_str::<VariantA>(&raw).is_err(), "{raw}");
+        assert!(from_str::<Payload>(&raw).is_err(), "{raw}");
+        assert!(from_reader::<_, Payload>(raw.as_bytes()).is_err(), "{raw}");
+    }
+}
+
+#[test]
+fn internally_tagged_binary_prefix_distinguishes_floats_from_maps() {
+    #[derive(serde::Serialize)]
+    struct Prefix<T> {
+        value: T,
+        #[serde(flatten)]
+        rest: Value,
+    }
+
+    fn encode(value: impl serde::Serialize) -> Vec<u8> {
+        let mut rest = nullable_payload();
+        rest.as_object_mut().unwrap().remove("value");
+        rmp_serde::to_vec_named(&Prefix { value, rest }).unwrap()
+    }
+
+    let decoded: Payload = rmp_serde::from_slice(&encode(2.5)).unwrap();
+    assert!(matches!(
+        decoded,
+        Payload::A {
+            value: Some(2.5),
+            ..
+        }
+    ));
+    let object = json!({"$serde_json::private::Number": "2.5"});
+    assert!(rmp_serde::from_slice::<Payload>(&encode(object)).is_err());
 }
 
 #[test]

@@ -5,9 +5,12 @@
 // Test fixture for discriminated union where variants are references to component schemas.
 // This is similar to the ContainerImage pattern in the infiron API.
 
+use serde_json::from_str as parse_buffered_number;
+
 use std::borrow::Cow;
 
 const MAX_PREALLOC: usize = 4096;
+const NUMBER_TOKEN: &str = "$serde_json::private::Number";
 
 pub(crate) enum BufValue<'de> {
     Null,
@@ -20,12 +23,24 @@ pub(crate) enum BufValue<'de> {
     F64(f64),
     Char(char),
     Str(Cow<'de, str>),
+    NumberText(String),
     Bytes(Cow<'de, [u8]>),
     Seq(Vec<BufValue<'de>>),
     Map(Vec<(BufValue<'de>, BufValue<'de>)>),
 }
 
 impl BufValue<'_> {
+    // Keep the original map for deserialize_any (including serde_json::Value).
+    // Only a typed number request may interpret the synthetic value as a scalar.
+    fn number_text(&self) -> Option<&str> {
+        if let Self::Map(entries) = self
+            && let [(_, Self::NumberText(text))] = entries.as_slice()
+        {
+            return Some(text);
+        }
+        None
+    }
+
     fn unexpected(&self) -> serde::de::Unexpected<'_> {
         match self {
             Self::Null => serde::de::Unexpected::Unit,
@@ -37,6 +52,7 @@ impl BufValue<'_> {
             Self::F64(v) => serde::de::Unexpected::Float(*v),
             Self::Char(v) => serde::de::Unexpected::Char(*v),
             Self::Str(v) => serde::de::Unexpected::Str(v),
+            Self::NumberText(v) => serde::de::Unexpected::Str(v),
             Self::Bytes(v) => serde::de::Unexpected::Bytes(v),
             Self::Seq(_) => serde::de::Unexpected::Seq,
             Self::Map(_) => serde::de::Unexpected::Map,
@@ -46,7 +62,25 @@ impl BufValue<'_> {
 
 impl<'de> serde::Deserialize<'de> for BufValue<'de> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct BufVisitor;
+        enum BufVisitor {
+            Ordinary,
+            NumberText,
+        }
+
+        impl<'de> serde::de::DeserializeSeed<'de> for BufVisitor {
+            type Value = BufValue<'de>;
+
+            fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                // A real JSON member is Some/None, even for a literal NUMBER_TOKEN
+                // key. Only the synthetic string deserializer forwards the option
+                // request straight to visit_string. Leave binary formats alone.
+                if d.is_human_readable() {
+                    d.deserialize_option(self)
+                } else {
+                    d.deserialize_any(BufVisitor::Ordinary)
+                }
+            }
+        }
 
         impl<'de> serde::de::Visitor<'de> for BufVisitor {
             type Value = BufValue<'de>;
@@ -96,11 +130,14 @@ impl<'de> serde::Deserialize<'de> for BufValue<'de> {
             }
 
             fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
-                Ok(BufValue::Str(Cow::Owned(v.to_owned())))
+                self.visit_string(v.to_owned())
             }
 
             fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
-                Ok(BufValue::Str(Cow::Owned(v)))
+                Ok(match self {
+                    Self::Ordinary => BufValue::Str(Cow::Owned(v)),
+                    Self::NumberText => BufValue::NumberText(v),
+                })
             }
 
             #[inline]
@@ -151,15 +188,33 @@ impl<'de> serde::Deserialize<'de> for BufValue<'de> {
             ) -> Result<Self::Value, A::Error> {
                 let mut entries =
                     Vec::with_capacity(map.size_hint().unwrap_or(0).min(MAX_PREALLOC));
-                while let Some(entry) = map.next_entry()? {
-                    entries.push(entry);
+                while let Some(key) = map.next_key()? {
+                    let value = if entries.is_empty()
+                        && matches!(&key, BufValue::Str(k) if k == NUMBER_TOKEN)
+                    {
+                        map.next_value_seed(BufVisitor::NumberText)?
+                    } else {
+                        map.next_value()?
+                    };
+                    entries.push((key, value));
                 }
                 Ok(BufValue::Map(entries))
             }
         }
 
-        deserializer.deserialize_any(BufVisitor)
+        deserializer.deserialize_any(BufVisitor::Ordinary)
     }
+}
+
+macro_rules! replay_number {
+    ($method:ident, $visit:ident) => {
+        fn $method<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
+            if self.human_readable && let Some(text) = self.value.number_text() {
+                return visitor.$visit(parse_buffered_number(text).map_err(E::custom)?);
+            }
+            self.deserialize_any(visitor)
+        }
+    };
 }
 
 pub(crate) struct BufDeserializer<'de, E> {
@@ -200,7 +255,7 @@ impl<'de, E: serde::de::Error> serde::Deserializer<'de> for BufDeserializer<'de,
             BufValue::F64(v) => visitor.visit_f64(v),
             BufValue::Char(v) => visitor.visit_char(v),
             BufValue::Str(Cow::Borrowed(v)) => visitor.visit_borrowed_str(v),
-            BufValue::Str(Cow::Owned(v)) => visitor.visit_string(v),
+            BufValue::Str(Cow::Owned(v)) | BufValue::NumberText(v) => visitor.visit_string(v),
             BufValue::Bytes(Cow::Borrowed(v)) => visitor.visit_borrowed_bytes(v),
             BufValue::Bytes(Cow::Owned(v)) => visitor.visit_byte_buf(v),
             BufValue::Seq(v) => visitor.visit_seq(BufSeqAccess {
@@ -220,6 +275,7 @@ impl<'de, E: serde::de::Error> serde::Deserializer<'de> for BufDeserializer<'de,
     fn deserialize_option<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
         match self.value {
             BufValue::Null => visitor.visit_none(),
+            BufValue::NumberText(v) => visitor.visit_string(v),
             other => visitor.visit_some(Self::new(other, self.human_readable)),
         }
     }
@@ -301,8 +357,13 @@ impl<'de, E: serde::de::Error> serde::Deserializer<'de> for BufDeserializer<'de,
         visitor.visit_unit()
     }
 
+    replay_number!(deserialize_f32, visit_f32);
+    replay_number!(deserialize_f64, visit_f64);
+    replay_number!(deserialize_i128, visit_i128);
+    replay_number!(deserialize_u128, visit_u128);
+
     serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bool i8 i16 i32 i64 u8 u16 u32 u64 char str string
         bytes byte_buf tuple tuple_struct map struct identifier
     }
 }
