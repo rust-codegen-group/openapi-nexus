@@ -10,6 +10,7 @@ mod flat_plan;
 mod record_codec;
 mod support;
 mod tagged_union;
+pub(super) mod union_map;
 pub(super) mod union_object;
 mod utoipa_schema;
 

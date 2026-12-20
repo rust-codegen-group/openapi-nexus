@@ -59,6 +59,72 @@ macro_rules! typed_cases {
             }
 
             #[test]
+            fn integer_dictionaries_check_only_final_values_and_preserve_keys() {
+                let input = br#"{"a":1,"b":[null],"c":1.5,"d":18446744073709551615,"\u0061":2,"b":2,"c":2,"d":2}"#;
+                let selected: MapChoice = serde_json::from_slice(input).unwrap();
+                assert!(matches!(selected, MapChoice::MapTwo(_)));
+                assert_eq!(serde_json::to_value(selected).unwrap(), json!({"a":2,"b":2,"c":2,"d":2}));
+
+                for input in [
+                    r#"{"$custom":null,"$custom":1,"plain":1}"#,
+                    r#"{"plain":1,"$serde_json::private::Number":1}"#,
+                    r#"{"":1,"\u00e9":1,"\"key":1}"#,
+                ] {
+                    let selected: MapChoice = serde_json::from_str(input).unwrap();
+                    assert!(matches!(selected, MapChoice::MapOne(_)));
+                    assert_eq!(serde_json::to_value(selected).unwrap(), serde_json::from_str::<Value>(input).unwrap());
+                }
+                for input in [
+                    r#"{"a":1,"b":2}"#,
+                    r#"{"a":1,"a":3}"#,
+                    r#"{"a":1,"a":null}"#,
+                    r#"{"a":true,"b":false,"a":1}"#,
+                    r#"{"a":1.0}"#,
+                    r#"{"a":2e0}"#,
+                    r#"{"a":1.5}"#,
+                    r#"{"a":18446744073709551616}"#,
+                    r#"{"a":"1"}"#,
+                ] {
+                    let error = serde_json::from_str::<MapChoice>(input).unwrap_err();
+                    assert!(error.to_string().contains("does not match any member of untagged union MapChoice"), "{input}: {error}");
+                }
+            }
+
+            #[test]
+            fn integer_dictionaries_distinguish_objects_from_buffered_numbers() {
+                #[derive(serde::Deserialize)]
+                #[serde(untagged)]
+                enum Envelope {
+                    Dictionary(MapChoice),
+                    Other(Value),
+                }
+
+                for input in ["1.5", "18446744073709551616", "null", "true", "[]"] {
+                    assert!(serde_json::from_str::<MapChoice>(input).is_err());
+                    let Envelope::Other(value) = serde_json::from_str(input).unwrap() else {
+                        panic!("{input} was treated as an object");
+                    };
+                    assert_eq!(value, serde_json::from_str::<Value>(input).unwrap());
+                }
+                let Envelope::Dictionary(value) = serde_json::from_str(r#"{"$custom":2}"#).unwrap() else {
+                    panic!("ordinary dollar-prefixed key should match");
+                };
+                assert_eq!(serde_json::to_value(value).unwrap(), json!({"$custom":2}));
+            }
+
+            #[test]
+            fn wide_dictionary_values_select_without_rounding() {
+                for number in [9007199254740993_u64, u64::MAX] {
+                    let wire = json!({"shared": 1, "value": number});
+                    let value: WideMapChoice = serde_json::from_value(wire.clone()).unwrap();
+                    assert!(matches!(value, WideMapChoice::WideMapTwo(_)));
+                    assert_eq!(serde_json::to_value(value).unwrap(), wire);
+                }
+                let mixed = json!({"a": 9007199254740992_u64, "b": 9007199254740993_u64});
+                assert!(serde_json::from_value::<WideMapChoice>(mixed).is_err());
+            }
+
+            #[test]
             fn integers_above_double_precision_do_not_collapse_enum_members() {
                 for revision in [9007199254740993_u64, u64::MAX] {
                     let wire = json!({"revision": revision, "second_value": "two"});
@@ -209,6 +275,49 @@ typed_cases!(first_match, rust_union_first_match);
 typed_cases!(strict, rust_union_strict);
 
 #[test]
+fn overlapping_dictionaries_include_the_empty_map() {
+    use rust_union_first_match::models::{MapChoice, WideMapChoice};
+    let value: MapChoice = serde_json::from_str("{}").unwrap();
+    assert!(matches!(value, MapChoice::MapOne(_)));
+    assert_eq!(serde_json::to_value(value).unwrap(), json!({}));
+    let error = serde_json::from_str::<rust_union_strict::models::MapChoice>("{}").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("ambiguous untagged union MapChoice"),
+        "{error}"
+    );
+    let wire = json!({"shared": 1});
+    let value: WideMapChoice = serde_json::from_value(wire.clone()).unwrap();
+    assert!(matches!(value, WideMapChoice::WideMapOne(_)));
+    let error =
+        serde_json::from_value::<rust_union_strict::models::WideMapChoice>(wire).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("ambiguous untagged union WideMapChoice"),
+        "{error}"
+    );
+}
+
+#[test]
+fn integer_overflow_is_a_decoder_error_only_after_selection() {
+    use rust_union_first_match::models::{OverflowMap, OverflowMapChoice};
+    let wire = json!({"large": u64::MAX});
+    let expected = serde_json::from_value::<OverflowMap>(wire.clone()).unwrap_err();
+    let error = serde_json::from_value::<OverflowMapChoice>(wire.clone()).unwrap_err();
+    assert_eq!(error.to_string(), expected.to_string());
+    let error =
+        serde_json::from_value::<rust_union_strict::models::OverflowMapChoice>(wire).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("ambiguous untagged union OverflowMapChoice"),
+        "{error}"
+    );
+}
+
+#[test]
 fn first_match_keeps_schema_order_for_ambiguous_concrete_members() {
     use rust_union_first_match::models::{Ambiguous, OpenNested};
     let wire = json!({"wire_name": "detail"});
@@ -237,7 +346,10 @@ fn strict_ambiguity_and_nested_delegate_errors_do_not_fall_back_to_raw() {
 
 #[test]
 fn raw_keeps_known_ambiguous_unmatched_and_null_values_without_typed_dispatch() {
-    use rust_union_raw::models::{Ambiguous, FiniteChoice, ScalarChoice};
+    use rust_union_raw::models::{Ambiguous, FiniteChoice, MapChoice, ScalarChoice};
+    let wire = json!({"a": 1, "b": [null, false], "c": u64::MAX});
+    let MapChoice::Raw(raw) = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(raw, wire);
     for wire in [
         finite_wire(),
         json!({"unmatched": [null, true]}),

@@ -87,6 +87,8 @@ For [small record unions](rust_config.md#untagged_union_strategy), bounded
 field slots may replace the outer JSON object. Direct inferred-tag dispatch
 requires an exclusive label **and** proof of the remaining shape. Unproven
 inputs retain the general matcher, including its ambiguity and fallback rules.
+Named pure dictionaries can share one typed map when the integer guards prove
+that every structural match is representable by the common payload type.
 
 Python's httpx and requests adapters should use the same selection for direct
 model helpers and nested values. Java and Kotlin can retain their native model

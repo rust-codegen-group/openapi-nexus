@@ -204,25 +204,18 @@ impl<'a> SchemaRefCollector<'a> {
                 }
             })?);
         }
-        let additional_clause = obj
-            .additional_properties
-            .as_ref()
-            .map(|add_expr| {
-                let add_schema = self.expr_schema(add_expr, false)?;
-                sigil_quote!(RustLang {
-                    .additional_properties(std::option::Option::Some($C(add_schema)))
-                })
-            })
-            .transpose()?;
+        if let Some(add_expr) = &obj.additional_properties {
+            let add_schema = self.expr_schema(add_expr, false)?;
+            prop_clauses.push(sigil_quote!(RustLang {
+                .additional_properties(std::option::Option::Some($C(add_schema)))
+            })?);
+        }
 
         sigil_quote!(RustLang {
             utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::Object(
                 utoipa::openapi::schema::ObjectBuilder::new()
                     $for(clause in &prop_clauses) {
                         $C(clause.clone())
-                    }
-                    $if(additional_clause.is_some()) {
-                        $C(additional_clause.unwrap())
                     }
                     .build()
             ))

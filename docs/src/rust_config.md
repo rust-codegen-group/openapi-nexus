@@ -168,6 +168,13 @@ its keys. It still checks all relevant fields before decoding one member.
 Nested values may need buffering. Repeated JSON keys use the final value, just
 as in the general object matcher.
 
+For unions of named dictionaries with finite integer values that all fit the
+same `i64` or `u64` type, the decoder can build one typed map and move it into
+the selected variant. Selection checks the final value of every key. An empty
+map matches every such dictionary, so `firstMatch` chooses the first and
+`strict` rejects ambiguity. Mixed types and potentially out-of-range values
+keep the general matcher so a selected decoder's errors still propagate.
+
 ## Inferred Tagged Unions
 
 For inferred internal or adjacent tags that can be absent, have multiple

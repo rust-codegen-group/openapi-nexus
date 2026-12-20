@@ -4,6 +4,38 @@
 // Rust union policies — 1.0.0
 
 
+// A buffered input (for example, inside an untagged enum) can present an
+// arbitrary-precision number or raw JSON as a map even to deserialize_map.
+// Give the original value decoder the first key back before reading its
+// value, so its enabled features decide whether this is a real object.
+struct WithFirstKey<A> {
+    first: Option<String>,
+    rest: A,
+}
+
+impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for WithFirstKey<A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, A::Error> {
+        match self.first.take() {
+            Some(key) => seed
+                .deserialize(serde::de::value::StringDeserializer::new(key))
+                .map(Some),
+            None => self.rest.next_key_seed(seed),
+        }
+    }
+
+    fn next_value_seed<T: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: T,
+    ) -> Result<T::Value, A::Error> {
+        self.rest.next_value_seed(seed)
+    }
+}
+
 /// Read known keys into bounded slots, retaining the final value of a repeated
 /// key just like the JSON object matcher. Never borrow a key past its visit.
 pub(crate) fn read_union_fields<'de, D, V, M, const N: usize>(
@@ -45,38 +77,6 @@ where
 
         fn visit_string<E>(self, key: String) -> Result<Self::Value, E> {
             Ok(self.0.iter().position(|&s| s == key).ok_or(key))
-        }
-    }
-
-    // A buffered input (for example, inside an untagged enum) can present an
-    // arbitrary-precision number or raw JSON as a map even to deserialize_map.
-    // Give the original value decoder the first key back before reading its
-    // value, so its enabled features decide whether this is a real object.
-    struct WithFirstKey<A> {
-        first: Option<String>,
-        rest: A,
-    }
-
-    impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for WithFirstKey<A> {
-        type Error = A::Error;
-
-        fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
-            &mut self,
-            seed: K,
-        ) -> Result<Option<K::Value>, A::Error> {
-            match self.first.take() {
-                Some(key) => seed
-                    .deserialize(serde::de::value::StringDeserializer::new(key))
-                    .map(Some),
-                None => self.rest.next_key_seed(seed),
-            }
-        }
-
-        fn next_value_seed<T: serde::de::DeserializeSeed<'de>>(
-            &mut self,
-            seed: T,
-        ) -> Result<T::Value, A::Error> {
-            self.rest.next_value_seed(seed)
         }
     }
 
@@ -204,4 +204,85 @@ where
     T::deserialize(serde::de::value::MapDeserializer::new(union_entries(
         names, fields,
     )))
+}
+
+/// Build the eventual payload directly. A value outside every member's type
+/// may still be overwritten, so defer rejection until the last key is read.
+pub(crate) fn read_union_map<'de, D, V, M, T>(
+    deserializer: D,
+    unmatched: &'static str,
+    into_object: fn(V) -> Option<M>,
+    into_item: fn(V) -> Option<T>,
+) -> Result<std::collections::HashMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    V: serde::Deserialize<'de>,
+    M: IntoIterator<Item = (String, V)>,
+{
+    struct Dictionary<V, M, T> {
+        unmatched: &'static str,
+        into_object: fn(V) -> Option<M>,
+        into_item: fn(V) -> Option<T>,
+    }
+
+    impl<'de, V, M, T> serde::de::Visitor<'de> for Dictionary<V, M, T>
+    where
+        V: serde::Deserialize<'de>,
+        M: IntoIterator<Item = (String, V)>,
+    {
+        type Value = std::collections::HashMap<String, T>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.unmatched)
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let unmatched = || serde::de::Error::custom(self.unmatched);
+            let mut items = Self::Value::with_capacity(map.size_hint().unwrap_or(0).min(4096));
+            let mut invalid = std::collections::HashSet::new();
+            let mut first = true;
+            while let Some(key) = map.next_key::<String>()? {
+                if first && key.starts_with('$') {
+                    let replay = WithFirstKey {
+                        first: Some(key),
+                        rest: map,
+                    };
+                    let value =
+                        V::deserialize(serde::de::value::MapAccessDeserializer::new(replay))?;
+                    let object = (self.into_object)(value).ok_or_else(unmatched)?;
+                    return object
+                        .into_iter()
+                        .map(|(key, value)| {
+                            (self.into_item)(value)
+                                .map(|item| (key, item))
+                                .ok_or_else(unmatched)
+                        })
+                        .collect();
+                }
+                first = false;
+                if let Some(item) = (self.into_item)(map.next_value()?) {
+                    if !invalid.is_empty() {
+                        invalid.remove(&key);
+                    }
+                    items.insert(key, item);
+                } else {
+                    invalid.insert(key);
+                }
+            }
+            if invalid.is_empty() {
+                Ok(items)
+            } else {
+                Err(unmatched())
+            }
+        }
+    }
+
+    deserializer.deserialize_map(Dictionary {
+        unmatched,
+        into_object,
+        into_item,
+    })
 }

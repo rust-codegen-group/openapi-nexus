@@ -27,7 +27,6 @@ impl utoipa::PartialSchema for OpenTreeMap {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::Object(
         utoipa::openapi::schema::ObjectBuilder::new()
-            
             .additional_properties(std::option::Option::Some(utoipa::openapi::RefOr::Ref(utoipa::openapi::Ref::from_schema_name("OpenTree")))).build()))
     }
 }
