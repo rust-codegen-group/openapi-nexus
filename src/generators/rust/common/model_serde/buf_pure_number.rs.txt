@@ -1,0 +1,8 @@
+// Model-only crates can receive JSON through a caller's Serde deserializer
+// without depending on a JSON library themselves.
+fn parse_buffered_number<T: std::str::FromStr>(text: &str) -> Result<T, &'static str> {
+    if !text.parse::<f64>().is_ok_and(f64::is_finite) {
+        return Err("number out of range");
+    }
+    text.parse().map_err(|_| "invalid number")
+}

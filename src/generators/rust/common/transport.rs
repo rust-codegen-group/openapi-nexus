@@ -139,6 +139,7 @@ impl<'a> TransportPlan<'a> {
             ModelScope::All {
                 messagepack: uses_messagepack.then_some(self.schema_plan()),
                 channels: self.channels(),
+                transport_uses_json: http_enabled || has_websocket_json,
             }
         };
 

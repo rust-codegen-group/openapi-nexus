@@ -49,10 +49,10 @@ test: test-reqwest test-ureq test-aioduct
 @test-prepared BACKEND:
     CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/rust-clients}" cargo test --locked --manifest-path {{ quote("tests/generated-clients/rust/" + BACKEND + "/Cargo.toml") }}
     # Check buffered numbers with sorted keys and projected records with ordered keys.
-    if [ {{ quote(BACKEND) }} = reqwest ]; then \
+    if [ {{ quote(BACKEND) }} = aioduct ]; then \
         export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/rust-clients}"; \
-        manifest=tests/generated-clients/rust/reqwest/Cargo.toml; \
-        cargo test --locked --manifest-path "$manifest" --test union_selection \
+        manifest={{ quote("tests/generated-clients/rust/" + BACKEND + "/Cargo.toml") }}; \
+        cargo test --locked --manifest-path "$manifest" --test union_selection --test model_fields \
             --features serde_json/arbitrary_precision && \
         cargo test --locked --manifest-path "$manifest" --test tagged_union_policies \
             --features serde_json/arbitrary_precision,serde_json/preserve_order; \

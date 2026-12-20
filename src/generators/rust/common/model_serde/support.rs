@@ -1,4 +1,4 @@
-//! Crate-local pure-`serde` runtime module emitted at `src/serde_runtime.rs`
+//! Crate-local Serde runtime module emitted at `src/serde_runtime.rs`
 //! only when at least one model needs cold-path buffering, prefix replay,
 //! overlapping-intersection map merging or bounded union field storage.
 
@@ -9,6 +9,8 @@ use crate::ir::types::{IrObject, IrTypeExpr};
 pub(crate) const SERDE_RUNTIME_PATH: &str = "src/serde_runtime.rs";
 
 const BUF_CORE: &str = include_str!("buf_core.rs.txt");
+const BUF_JSON_NUMBER: &str = include_str!("buf_json_number.rs.txt");
+const BUF_PURE_NUMBER: &str = include_str!("buf_pure_number.rs.txt");
 const BUF_INTERNAL_TAG: &str = include_str!("buf_internal_tag.rs.txt");
 const BUF_REJECT_TAG: &str = include_str!("buf_reject_tag.rs.txt");
 const BUF_MERGE: &str = include_str!("buf_merge.rs.txt");
@@ -78,12 +80,20 @@ impl SerdeSupportUsage {
     }
 
     /// Render `src/serde_runtime.rs` if any helper was requested.
-    pub(crate) fn build_file(&self, header: &str) -> Option<FileInfo> {
+    pub(crate) fn build_file(&self, header: &str, transport_uses_json: bool) -> Option<FileInfo> {
         if !self.needs_runtime() {
             return None;
         }
         let mut content = String::from(header);
         if self.buf_value {
+            // Use the same float parser as a streaming JSON field whenever the
+            // crate already depends on serde_json. Never add it just for replay.
+            content.push_str(if transport_uses_json || self.needs_serde_json {
+                BUF_JSON_NUMBER
+            } else {
+                BUF_PURE_NUMBER
+            });
+            content.push('\n');
             content.push_str(BUF_CORE);
         }
         if self.internal_tag {
