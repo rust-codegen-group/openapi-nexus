@@ -54,6 +54,6 @@ test: test-reqwest test-ureq test-aioduct
         manifest={{ quote("tests/generated-clients/rust/" + BACKEND + "/Cargo.toml") }}; \
         cargo test --locked --manifest-path "$manifest" --test union_selection --test model_fields \
             --features serde_json/arbitrary_precision && \
-        cargo test --locked --manifest-path "$manifest" --test tagged_union_policies \
+        cargo test --locked --manifest-path "$manifest" --test tagged_union_policies --test union_policies \
             --features serde_json/arbitrary_precision,serde_json/preserve_order; \
     fi

@@ -14,66 +14,21 @@ pub enum MapChoice {
 
 impl<'de> serde::Deserialize<'de> for MapChoice {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let candidate = < serde_json::Value as serde::Deserialize >::deserialize(deserializer)?;
+        let additional_properties = crate::serde_runtime::read_union_map(
+        deserializer, "value does not match any member of untagged union MapChoice", | value | if let serde_json::Value::Object(map) = value {Some(map)} else {None}, | value | value.as_i64(),)?;
         let mut selected = None;
-        if selected.is_none() && __nexus_matches_0(&candidate) {
+        if selected.is_none() && additional_properties.values().all(| item | matches!(*item, 1)) {
             selected = Some(0);
         }
-        if selected.is_none() && __nexus_matches_4(&candidate) {
+        if selected.is_none() && additional_properties.values().all(| item | matches!(*item, 2)) {
             selected = Some(1);
         }
         match selected {
-            Some(0) => serde_json::from_value::<super::MapOne>(candidate).map(Self::MapOne).map_err(serde::de::Error::custom),
-            Some(1) => serde_json::from_value::<super::MapTwo>(candidate).map(Self::MapTwo).map_err(serde::de::Error::custom),
+            Some(0) => Ok(Self::MapOne(super::MapOne{additional_properties})),
+            Some(1) => Ok(Self::MapTwo(super::MapTwo{additional_properties})),
             _ => Err(serde::de::Error::custom("value does not match any member of untagged union MapChoice")),
         }
     }
-}
-
-fn __nexus_matches_0(candidate: &serde_json::Value) -> bool {
-    candidate.as_object().is_some_and(| items | items.values().all(| item | __nexus_matches_1(item)))
-}
-
-fn __nexus_matches_1(candidate: &serde_json::Value) -> bool {
-    if !__nexus_matches_2(candidate) {
-        return false;
-    }
-    if !__nexus_matches_3(candidate) {
-        return false;
-    }
-    true
-}
-
-fn __nexus_matches_2(candidate: &serde_json::Value) -> bool {
-    candidate.is_i64() || candidate.is_u64()
-}
-
-fn __nexus_matches_3(candidate: &serde_json::Value) -> bool {
-    if!candidate.is_f64() {
-        return candidate.as_i64() == Some(1_i64);
-    }
-    candidate.as_f64().is_some_and(| number | {number.fract() == 0.0 && number >= i64::MIN as f64 && number < -(i64::MIN as f64) &&number as i64 == 1_i64})
-}
-
-fn __nexus_matches_4(candidate: &serde_json::Value) -> bool {
-    candidate.as_object().is_some_and(| items | items.values().all(| item | __nexus_matches_5(item)))
-}
-
-fn __nexus_matches_5(candidate: &serde_json::Value) -> bool {
-    if !__nexus_matches_2(candidate) {
-        return false;
-    }
-    if !__nexus_matches_6(candidate) {
-        return false;
-    }
-    true
-}
-
-fn __nexus_matches_6(candidate: &serde_json::Value) -> bool {
-    if!candidate.is_f64() {
-        return candidate.as_i64() == Some(2_i64);
-    }
-    candidate.as_f64().is_some_and(| number | {number.fract() == 0.0 && number >= i64::MIN as f64 && number < -(i64::MIN as f64) &&number as i64 == 2_i64})
 }
 
 impl utoipa::PartialSchema for MapChoice {

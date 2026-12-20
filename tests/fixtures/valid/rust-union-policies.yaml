@@ -96,6 +96,23 @@ components:
       oneOf:
         - {$ref: '#/components/schemas/MapOne'}
         - {$ref: '#/components/schemas/MapTwo'}
+    WideMapOne:
+      type: object
+      additionalProperties: {type: integer, format: uint64, enum: [1, 9007199254740992]}
+    WideMapTwo:
+      type: object
+      additionalProperties: {type: integer, format: uint64, enum: [1, 9007199254740993, 18446744073709551615]}
+    WideMapChoice:
+      anyOf:
+        - {$ref: '#/components/schemas/WideMapOne'}
+        - {$ref: '#/components/schemas/WideMapTwo'}
+    OverflowMap:
+      type: object
+      additionalProperties: {type: integer, enum: [18446744073709551615]}
+    OverflowMapChoice:
+      anyOf:
+        - {$ref: '#/components/schemas/OverflowMap'}
+        - {$ref: '#/components/schemas/WideMapTwo'}
     LargeOne:
       type: object
       required: [revision]

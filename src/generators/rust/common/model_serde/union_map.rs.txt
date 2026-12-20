@@ -1,0 +1,80 @@
+/// Build the eventual payload directly. A value outside every member's type
+/// may still be overwritten, so defer rejection until the last key is read.
+pub(crate) fn read_union_map<'de, D, V, M, T>(
+    deserializer: D,
+    unmatched: &'static str,
+    into_object: fn(V) -> Option<M>,
+    into_item: fn(V) -> Option<T>,
+) -> Result<std::collections::HashMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    V: serde::Deserialize<'de>,
+    M: IntoIterator<Item = (String, V)>,
+{
+    struct Dictionary<V, M, T> {
+        unmatched: &'static str,
+        into_object: fn(V) -> Option<M>,
+        into_item: fn(V) -> Option<T>,
+    }
+
+    impl<'de, V, M, T> serde::de::Visitor<'de> for Dictionary<V, M, T>
+    where
+        V: serde::Deserialize<'de>,
+        M: IntoIterator<Item = (String, V)>,
+    {
+        type Value = std::collections::HashMap<String, T>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.unmatched)
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let unmatched = || serde::de::Error::custom(self.unmatched);
+            let mut items = Self::Value::with_capacity(map.size_hint().unwrap_or(0).min(4096));
+            let mut invalid = std::collections::HashSet::new();
+            let mut first = true;
+            while let Some(key) = map.next_key::<String>()? {
+                if first && key.starts_with('$') {
+                    let replay = WithFirstKey {
+                        first: Some(key),
+                        rest: map,
+                    };
+                    let value =
+                        V::deserialize(serde::de::value::MapAccessDeserializer::new(replay))?;
+                    let object = (self.into_object)(value).ok_or_else(unmatched)?;
+                    return object
+                        .into_iter()
+                        .map(|(key, value)| {
+                            (self.into_item)(value)
+                                .map(|item| (key, item))
+                                .ok_or_else(unmatched)
+                        })
+                        .collect();
+                }
+                first = false;
+                if let Some(item) = (self.into_item)(map.next_value()?) {
+                    if !invalid.is_empty() {
+                        invalid.remove(&key);
+                    }
+                    items.insert(key, item);
+                } else {
+                    invalid.insert(key);
+                }
+            }
+            if invalid.is_empty() {
+                Ok(items)
+            } else {
+                Err(unmatched())
+            }
+        }
+    }
+
+    deserializer.deserialize_map(Dictionary {
+        unmatched,
+        into_object,
+        into_item,
+    })
+}

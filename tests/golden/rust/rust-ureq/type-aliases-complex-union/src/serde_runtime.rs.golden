@@ -5,6 +5,38 @@
 // Test fixture for complex union types
 
 
+// A buffered input (for example, inside an untagged enum) can present an
+// arbitrary-precision number or raw JSON as a map even to deserialize_map.
+// Give the original value decoder the first key back before reading its
+// value, so its enabled features decide whether this is a real object.
+struct WithFirstKey<A> {
+    first: Option<String>,
+    rest: A,
+}
+
+impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for WithFirstKey<A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, A::Error> {
+        match self.first.take() {
+            Some(key) => seed
+                .deserialize(serde::de::value::StringDeserializer::new(key))
+                .map(Some),
+            None => self.rest.next_key_seed(seed),
+        }
+    }
+
+    fn next_value_seed<T: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: T,
+    ) -> Result<T::Value, A::Error> {
+        self.rest.next_value_seed(seed)
+    }
+}
+
 /// Read known keys into bounded slots, retaining the final value of a repeated
 /// key just like the JSON object matcher. Never borrow a key past its visit.
 pub(crate) fn read_union_fields<'de, D, V, M, const N: usize>(
@@ -46,38 +78,6 @@ where
 
         fn visit_string<E>(self, key: String) -> Result<Self::Value, E> {
             Ok(self.0.iter().position(|&s| s == key).ok_or(key))
-        }
-    }
-
-    // A buffered input (for example, inside an untagged enum) can present an
-    // arbitrary-precision number or raw JSON as a map even to deserialize_map.
-    // Give the original value decoder the first key back before reading its
-    // value, so its enabled features decide whether this is a real object.
-    struct WithFirstKey<A> {
-        first: Option<String>,
-        rest: A,
-    }
-
-    impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for WithFirstKey<A> {
-        type Error = A::Error;
-
-        fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
-            &mut self,
-            seed: K,
-        ) -> Result<Option<K::Value>, A::Error> {
-            match self.first.take() {
-                Some(key) => seed
-                    .deserialize(serde::de::value::StringDeserializer::new(key))
-                    .map(Some),
-                None => self.rest.next_key_seed(seed),
-            }
-        }
-
-        fn next_value_seed<T: serde::de::DeserializeSeed<'de>>(
-            &mut self,
-            seed: T,
-        ) -> Result<T::Value, A::Error> {
-            self.rest.next_value_seed(seed)
         }
     }
 
