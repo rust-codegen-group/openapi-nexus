@@ -116,7 +116,7 @@ Error> {
 pub(crate) fn encode_record_into(writer: &mut crate::messagepack_runtime::Writer,
     value: &crate::models::Record) -> Result<(), Error> {
     let mut len = 3usize;
-    if value.label.is_some() {
+    if !value.label.is_missing() {
         len += 1;
     }
     writer.write_map_len(len)?;
@@ -124,10 +124,7 @@ pub(crate) fn encode_record_into(writer: &mut crate::messagepack_runtime::Writer
     writer.write_integer(&value.id).map_err(|error| error.at_field("id"))?;
     writer.write_string("kind")?;
     encode_kind_into(writer, &value.kind).map_err(|error| error.at_field("kind"))?;
-    if let Some(present) = &value.label {
-        writer.write_string("label")?;
-        writer.write_nullable(present, crate::messagepack_runtime::Writer::write_string).map_err(|error| error.at_field("label"))?;
-    }
+    writer.write_optional_nullable_field("label", &value.label, crate::messagepack_runtime::Writer::write_string)?;
     writer.write_string("payload")?;
     writer.write_binary(&value.payload).map_err(|error| error.at_field("payload"))?;
     Ok(())
@@ -160,7 +157,7 @@ Error> {
                 if decoded_2.is_some() {
                     return Err(Error::DuplicateField("label".to_owned()));
                 }
-                decoded_2 = Some(reader.read_nullable(crate::messagepack_runtime::Reader::read_string).map_err(|error| error.at_field("label"))?);
+                decoded_2 = Some(reader.read_optional_nullable(crate::messagepack_runtime::Reader::read_string).map_err(|error| error.at_field("label"))?);
             }
             "payload" => {
                 if decoded_3.is_some() {
@@ -178,7 +175,7 @@ Error> {
     let output = crate::models::Record {
         id: decoded_0.ok_or(Error::MissingField("id"))?,
         kind: decoded_1.ok_or(Error::MissingField("kind"))?,
-        label: decoded_2,
+        label: decoded_2.unwrap_or_default(),
         payload: decoded_3.ok_or(Error::MissingField("payload"))?,
     };
     Ok(output)

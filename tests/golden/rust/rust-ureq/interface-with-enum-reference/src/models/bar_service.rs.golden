@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 pub struct BarService {
     /// DIY name ASAP
     #[serde(rename = "DIYnameASAP")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub di_yname_asap: Option<String>,
     pub status: super::BarStatus,
 }

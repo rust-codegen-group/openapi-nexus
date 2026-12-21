@@ -11,6 +11,7 @@ use std::thread;
 use http_message_pack_fixture::apis::DefaultApi;
 use http_message_pack_fixture::messagepack::ResponseFormat;
 use http_message_pack_fixture::models::{Blob, Kind};
+use http_message_pack_fixture::runtime::OptionalNullable;
 use http_message_pack_fixture::runtime::client::Client;
 use http_message_pack_fixture::{ErrorBody, HttpMessagePackFixtureError as Error};
 use test_server::msgpack_wire::{contains, fixmap};
@@ -74,7 +75,11 @@ fn json_requests_accept_and_decode_messagepack_responses() {
     assert_eq!(created.id, 7);
     assert_eq!(created.kind, Kind::First);
     assert_eq!(created.payload, [0x00, 0xff]);
-    assert_eq!(created.label, Some(None), "explicit nil stays present");
+    assert_eq!(
+        created.label,
+        OptionalNullable::Null,
+        "explicit nil stays present"
+    );
 
     let request = request.recv().unwrap();
     assert_eq!(
@@ -87,7 +92,7 @@ fn json_requests_accept_and_decode_messagepack_responses() {
     );
     let json: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
     assert_eq!(json["kind"], "second");
-    assert!(json["label"].is_null());
+    assert_eq!(json.get("label"), Some(&serde_json::Value::Null));
 }
 
 #[test]
@@ -99,7 +104,7 @@ fn the_msgpack_sibling_sends_native_binary_and_prefers_messagepack() {
         .create_record_msgpack(&record())
         .expect("JSON response decodes");
     let created = response.created.unwrap();
-    assert_eq!((created.id, created.label), (8, None));
+    assert_eq!((created.id, created.label), (8, OptionalNullable::Missing));
 
     let request = request.recv().unwrap();
     assert_eq!(request.header("content-type"), Some("application/msgpack"));
@@ -159,7 +164,7 @@ fn messagepack_only_responses_reject_undeclared_media_types() {
     assert_eq!(untyped_record.id, 7);
     assert_eq!(untyped_record.kind, Kind::First);
     assert_eq!(untyped_record.payload, [0x00, 0xff]);
-    assert_eq!(untyped_record.label, Some(None));
+    assert_eq!(untyped_record.label, OptionalNullable::Null);
 
     let (url, _) = serve("200 OK", Some("application/json"), b"{}".to_vec());
     let client = Client::new(&url);

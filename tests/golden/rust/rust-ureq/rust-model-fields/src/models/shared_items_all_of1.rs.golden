@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SharedItemsAllOf1 {
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub items: Option<super::MaybeItems>,
+    #[schema(inline, required = false)]
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub items: crate::runtime::OptionalNullable<Vec<String>>,
 }

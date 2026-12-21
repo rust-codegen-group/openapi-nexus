@@ -14,7 +14,7 @@ impl serde::Serialize for Baz {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok,
     S::Error> {
         let mut __len: usize = 5usize;
-        if self.baz_all_of2.meta_data.is_some() {
+        if !self.baz_all_of2.meta_data.is_missing() {
             __len += 1;
         }
         let mut __state = serde::Serializer::serialize_struct(serializer, "Baz", __len)?;
@@ -23,8 +23,8 @@ impl serde::Serialize for Baz {
         serde::ser::SerializeStruct::serialize_field(&mut __state, "createdAt", &self.foo.created_at)?;
         serde::ser::SerializeStruct::serialize_field(&mut __state, "id", &self.foo.id)?;
         serde::ser::SerializeStruct::serialize_field(&mut __state, "status", &self.foo.status)?;
-        if let std::option::Option::Some(__v) = &self.baz_all_of2.meta_data {
-            serde::ser::SerializeStruct::serialize_field(&mut __state, "metaData", __v)?;
+        if !self.baz_all_of2.meta_data.is_missing() {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "metaData", &self.baz_all_of2.meta_data)?;
         }
         serde::ser::SerializeStruct::end(__state)
     }
@@ -54,8 +54,8 @@ impl<'de> serde::Deserialize<'de> for Baz {
                 serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(3usize, &self))?;
                 let __f4: String =
                 serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(4usize, &self))?;
-                let __f5: Option<super::Bar> =
-                serde::de::SeqAccess::next_element::<Option<super::Bar>>(&mut __seq)?.flatten();
+                let __f5: crate::runtime::OptionalNullable<super::Bar> =
+                serde::de::SeqAccess::next_element(&mut __seq)?.unwrap_or_default();
                 std::result::Result::Ok(Baz {
                     foo: super::Foo {
                         count1: __f0,
@@ -125,7 +125,7 @@ impl<'de> serde::Deserialize<'de> for Baz {
                 let mut __f2: Option<String> = std::option::Option::None;
                 let mut __f3: Option<String> = std::option::Option::None;
                 let mut __f4: Option<String> = std::option::Option::None;
-                let mut __f5: Option<Option<super::Bar>> = std::option::Option::None;
+                let mut __f5: Option<crate::runtime::OptionalNullable<super::Bar>> = std::option::Option::None;
                 while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                     match __field {
                         __Field::F0 => {
@@ -174,7 +174,7 @@ impl<'de> serde::Deserialize<'de> for Baz {
                 let __f2 = __f2.ok_or_else(|| serde::de::Error::missing_field("createdAt"))?;
                 let __f3 = __f3.ok_or_else(|| serde::de::Error::missing_field("id"))?;
                 let __f4 = __f4.ok_or_else(|| serde::de::Error::missing_field("status"))?;
-                let __f5 = __f5.flatten();
+                let __f5 = __f5.unwrap_or_default();
                 std::result::Result::Ok(Baz {
                     foo: super::Foo {
                         count1: __f0,

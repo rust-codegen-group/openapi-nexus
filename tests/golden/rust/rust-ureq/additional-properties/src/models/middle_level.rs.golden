@@ -12,10 +12,10 @@ pub struct MiddleLevel {
     /// Count.
     pub count: i32,
     /// Free-form additional properties (additionalProperties: true).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub extras: Option<std::collections::HashMap<String, serde_json::Value>>,
     /// Flags by name (additionalProperties: boolean).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub flags: Option<std::collections::HashMap<String, bool>>,
     /// Key identifying this middle node.
     pub key: String,

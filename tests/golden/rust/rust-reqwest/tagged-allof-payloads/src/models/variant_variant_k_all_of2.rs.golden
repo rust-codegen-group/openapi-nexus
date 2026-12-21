@@ -40,7 +40,7 @@ impl<'de> serde::Deserialize<'de> for VariantVariantKAllOf2 {
             fn visit_seq<A: serde::de::SeqAccess<'de>>(
             self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
                 let __f0: Option<String> =
-                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 let __f1: String =
                 serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(1usize, &self))?;
                 std::result::Result::Ok(VariantVariantKAllOf2 {
@@ -95,7 +95,7 @@ impl<'de> serde::Deserialize<'de> for VariantVariantKAllOf2 {
                         serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
                     }
                 }
-                let mut __f0: Option<Option<String>> = std::option::Option::None;
+                let mut __f0: Option<String> = std::option::Option::None;
                 let mut __f1: Option<String> = std::option::Option::None;
                 while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                     match __field {
@@ -116,7 +116,6 @@ impl<'de> serde::Deserialize<'de> for VariantVariantKAllOf2 {
                         }
                     }
                 }
-                let __f0 = __f0.flatten();
                 let __f1 = __f1.ok_or_else(|| serde::de::Error::missing_field("outer_label"))?;
                 std::result::Result::Ok(VariantVariantKAllOf2 {
                     variant_variant_k_all_of2_all_of1: super::VariantVariantKAllOf2AllOf1 {

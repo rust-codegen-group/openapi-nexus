@@ -261,7 +261,7 @@ pub fn decode_server_record(bytes: &[u8]) -> Result<crate::models::ServerRecord,
 pub(crate) fn encode_server_record_into(writer: &mut crate::messagepack_runtime::Writer,
     value: &crate::models::ServerRecord) -> Result<(), Error> {
     let mut len = 7usize;
-    if value.label.is_some() {
+    if !value.label.is_missing() {
         len += 1;
     }
     writer.write_map_len(len)?;
@@ -271,10 +271,7 @@ pub(crate) fn encode_server_record_into(writer: &mut crate::messagepack_runtime:
     encode_server_count_into(writer, &value.id).map_err(|error| error.at_field("id"))?;
     writer.write_string("kind")?;
     encode_server_kind_into(writer, &value.kind).map_err(|error| error.at_field("kind"))?;
-    if let Some(present) = &value.label {
-        writer.write_string("label")?;
-        writer.write_nullable(present, crate::messagepack_runtime::Writer::write_string).map_err(|error| error.at_field("label"))?;
-    }
+    writer.write_optional_nullable_field("label", &value.label, crate::messagepack_runtime::Writer::write_string)?;
     writer.write_string("payload")?;
     writer.write_binary(&value.payload).map_err(|error| error.at_field("payload"))?;
     writer.write_string("ratio")?;
@@ -323,7 +320,7 @@ Error> {
                 if decoded_3.is_some() {
                     return Err(Error::DuplicateField("label".to_owned()));
                 }
-                decoded_3 = Some(reader.read_nullable(crate::messagepack_runtime::Reader::read_string).map_err(|error| error.at_field("label"))?);
+                decoded_3 = Some(reader.read_optional_nullable(crate::messagepack_runtime::Reader::read_string).map_err(|error| error.at_field("label"))?);
             }
             "payload" => {
                 if decoded_4.is_some() {
@@ -360,7 +357,7 @@ Error> {
         r#box: decoded_0.ok_or(Error::MissingField("box"))?,
         id: decoded_1.ok_or(Error::MissingField("id"))?,
         kind: decoded_2.ok_or(Error::MissingField("kind"))?,
-        label: decoded_3,
+        label: decoded_3.unwrap_or_default(),
         payload: decoded_4.ok_or(Error::MissingField("payload"))?,
         ratio: decoded_5.ok_or(Error::MissingField("ratio"))?,
         revision: decoded_6.ok_or(Error::MissingField("revision"))?,

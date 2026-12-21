@@ -86,18 +86,44 @@ See [response headers](response_headers.md) and the
 
 ## Model fields
 
-In structs and inline tagged enum variants, a required nullable property uses
-`Option<T>` but its JSON key must be present. For example, `{"value": null}`
-decodes to `value: None` and serializes back with the key intact. Decoding `{}`
-reports a missing `value` field. This also applies through nullable type
-aliases. With `utoipa` enabled the generated schema lists these keys as required.
-Optional properties can still be omitted. On schemas reached by MessagePack
-(configured through top-level `[http]`, `[websocket]`, or `[messagepack]`; see
-[Transports and Wire Formats](transports_and_formats.md)),
-optional nullable properties use `Option<Option<T>>` (and optional nullable
-aliases preserve presence) so an omitted key (`None`) stays distinct from an
-explicit `null`/`nil` (`Some(None)`). In an adjacently tagged enum, the outer
-tag and a payload property of the same name are independent.
+`required` controls whether the key must be present. Nullability controls which
+values it accepts. The three Rust generators use the same field types for JSON
+and [MessagePack](transports_and_formats.md), including in inline tagged variants:
+
+| Property | Rust type | Key absent | Explicit `null` / `nil` | Non-null value |
+| --- | --- | --- | --- | --- |
+| Required, non-nullable | `T` | Error | Error | `v` |
+| Required, nullable | `Nullable<T>` | Error | `Nullable::Null` | `Nullable::Value(v)` |
+| Optional, non-nullable | `Option<T>` | `None` | Error | `Some(v)` |
+| Optional, nullable | `OptionalNullable<T>` | `OptionalNullable::Missing` | `OptionalNullable::Null` | `OptionalNullable::Value(v)` |
+
+Import `Nullable` and `OptionalNullable` from the generated crate's `runtime`
+module. For an optional nullable string, these assignments produce different
+requests:
+
+```rust
+use generated_sdk::runtime::OptionalNullable;
+
+request.note = OptionalNullable::Missing; // omit the key
+request.note = OptionalNullable::Null;    // "note": null
+request.note = OptionalNullable::Value("ready".into()); // "note": "ready"
+```
+
+`Missing` is the default for `OptionalNullable`. It cannot be serialized as
+a standalone value. A nullable array (`Nullable<Vec<T>>`) is distinct from an
+array with nullable elements (`Vec<Nullable<T>>`). The same rule applies to
+dictionary values. Required fields keep named aliases; an optional reference
+to a nullable alias uses `OptionalNullable` around its non-null payload.
+In an adjacently tagged enum, the outer tag and a payload property of the same
+name are independent.
+
+**Upgrading from 0.3.3:** Replace `None` for required nullable fields with
+`Nullable::Null` and `Some(v)` with `Nullable::Value(v)`. For optional nullable
+fields, choose `Missing` or `Null` explicitly and wrap supplied values in
+`OptionalNullable::Value`. A present optional non-nullable field now decodes as
+`T` rather than `Option<T>`: a `null` string is an error, not an omitted key.
+Unconstrained JSON and explicitly raw union types can themselves hold `null`;
+the field keeps this supplied value instead of silently dropping it.
 
 In a natively tagged enum, numeric fields may precede the discriminator, even
 when a dependency enables `serde_json`'s `arbitrary_precision` feature. For
@@ -150,8 +176,8 @@ keywords are not selection rules, and native Serde decoding can still reject a
 selected payload. Serialization does not add schema validation.
 
 The typed enum does not gain synthetic `Raw` or `Null` variants. Explicitly nullable
-use-site expressions continue to use `Option<Union>`; decode a standalone nullable
-union through `Option<Union>` as well. As before, a named union's root nullable
+use-site expressions use `Nullable<Union>`; decode a standalone nullable
+union through `Nullable<Union>` as well. As before, a named union's root nullable
 flag alone does not change its Rust enum or automatically wrap references to it.
 Explicit `raw` changes the union's Rust API, so callers
 construct and match `Union::Raw(value)` rather than typed variants. It does not

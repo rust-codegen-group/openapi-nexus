@@ -8,14 +8,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NullablePayload {
     #[serde(rename = "arrayItems")]
-    pub array_items: Vec<Option<String>>,
+    pub array_items: Vec<crate::runtime::Nullable<String>>,
     #[serde(rename = "arrayMaps")]
-    pub array_maps: Vec<Option<std::collections::HashMap<String, String>>>,
+    pub array_maps: Vec<crate::runtime::Nullable<std::collections::HashMap<String, String>>>,
     #[serde(rename = "mapValues")]
-    pub map_values: std::collections::HashMap<String, Option<Vec<String>>>,
+    pub map_values: std::collections::HashMap<String, crate::runtime::Nullable<Vec<String>>>,
     #[serde(rename = "nullableArray")]
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub nullable_array: Option<Vec<String>>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub nullable_array: crate::runtime::Nullable<Vec<String>>,
     #[serde(rename = "strictValues")]
     pub strict_values: std::collections::HashMap<String, Vec<String>>,
 }

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
 pub struct ExcludedNull {
-    #[schema(required = true)]
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub revision: Option<i64>,
+    #[schema(inline, required = true)]
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub revision: crate::runtime::Nullable<i64>,
 }

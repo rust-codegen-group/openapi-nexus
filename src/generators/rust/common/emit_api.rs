@@ -43,7 +43,7 @@ use sigil_stitch::spec::type_spec::TypeSpec;
 use sigil_stitch::type_name::TypeName;
 
 use super::config::ExtraDeriveConfig;
-use super::emit_models::{rust_type_str, rust_type_str_qualified};
+use super::emit_models::{nullable_type, rust_type_str, rust_type_str_qualified};
 use super::field_names::FieldNames;
 use super::messagepack;
 use super::transport::TransportPlan;
@@ -759,7 +759,7 @@ fn rust_type_name(expr: &IrTypeExpr, ir: &IrSpec, qualify_named: bool) -> TypeNa
             // fully-qualified raw fragment preserves the existing Rust output.
             TypeName::raw(&rust_type_str_qualified(expr, ir))
         }
-        IrTypeExpr::Nullable(inner) => TypeName::optional(rust_type_name(inner, ir, qualify_named)),
+        IrTypeExpr::Nullable(inner) => nullable_type(rust_type_name(inner, ir, qualify_named)),
         other => TypeName::primitive(&rust_type_str(other)),
     }
 }
@@ -771,13 +771,22 @@ pub fn is_success_status(status: &str) -> bool {
         || status.eq_ignore_ascii_case("2XX")
 }
 
+// An optional query or header parameter has no JSON null token. Preserve
+// omission rather than turning it into the literal string "null".
+fn parameter_value(p: &IrParameter) -> &IrTypeExpr {
+    if !p.required
+        && let IrTypeExpr::Nullable(inner) = p.type_expr.representation()
+    {
+        inner
+    } else {
+        &p.type_expr
+    }
+}
+
 pub fn param_rust_type(p: &IrParameter, ir: &IrSpec) -> (String, bool) {
-    let base = rust_type_str_qualified(&p.type_expr, ir);
+    let base = rust_type_str_qualified(parameter_value(p), ir);
     if p.required {
         (base, false)
-    } else if matches!(p.type_expr.representation(), IrTypeExpr::Nullable(_)) {
-        // Already wrapped in Option by rust_type_str_qualified → avoid double-wrapping
-        (base, true)
     } else {
         (format!("Option<{base}>"), true)
     }
@@ -915,8 +924,8 @@ fn emit_operation(
 }
 
 fn operation_parameter_type(binding: &ParamBinding<'_>, ir: &IrSpec) -> TypeName {
-    let mut ty = operation_input_type(&binding.param.type_expr, ir);
-    if binding.is_optional && !matches!(ty, TypeName::Optional(_)) {
+    let mut ty = operation_input_type(parameter_value(binding.param), ir);
+    if binding.is_optional {
         ty = TypeName::optional(ty);
     }
     if is_copy_type(&binding.rust_type) {
@@ -981,7 +990,7 @@ fn operation_input_type(expr: &IrTypeExpr, ir: &IrSpec) -> TypeName {
                 operation_input_type(inner, ir),
             ],
         ),
-        IrTypeExpr::Nullable(inner) => TypeName::optional(operation_input_type(inner, ir)),
+        IrTypeExpr::Nullable(inner) => nullable_type(operation_input_type(inner, ir)),
         IrTypeExpr::Primitive(IrPrimitive::Binary) => TypeName::array(TypeName::primitive("u8")),
         IrTypeExpr::Any | IrTypeExpr::Union(_) => TypeName::qualified("serde_json", "Value"),
         other => TypeName::primitive(&rust_type_str(other)),

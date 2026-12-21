@@ -7,4 +7,4 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(transparent)]
-pub struct MaybeItems(pub Option<Vec<String>>);
+pub struct MaybeItems(pub crate::runtime::Nullable<Vec<String>>);

@@ -73,7 +73,23 @@ fn exports_selected_messagepack_without_a_transport() {
     assert!(!dependencies.contains_key("aioduct"));
     assert!(!dependencies.contains_key("serde_json"));
     assert!(!file("src/lib.rs").contains("pub mod apis;"));
-    assert!(!file("src/lib.rs").contains("pub mod runtime;"));
+    assert!(file("src/lib.rs").contains("pub mod runtime;"));
+    assert!(file("nullable.rs").contains("pub enum OptionalNullable<T>"));
+    assert!(
+        !files
+            .iter()
+            .any(|file| matches!(file.filename.as_str(), "client.rs" | "auth.rs"))
+    );
+    let envelope = file("envelope.rs");
+    assert!(
+        envelope.contains("pub maybe_count: crate::runtime::OptionalNullable<i64>"),
+        "{envelope}"
+    );
+    assert!(
+        envelope.contains("pub revision: crate::runtime::Nullable<i64>"),
+        "{envelope}"
+    );
+    assert!(envelope.contains("pub seq: Option<i64>"), "{envelope}");
     let mp = file("src/messagepack.rs");
     assert!(mp.contains("pub fn encode_count("));
     assert!(mp.contains("pub fn decode_count("));
@@ -1177,6 +1193,8 @@ components:
       enum: [first]
     MaybeText:
       type: [string, 'null']
+    MaybeTextAlias:
+      $ref: '#/components/schemas/MaybeText'
     Item1:
       type: object
       required: [val]
@@ -1187,14 +1205,20 @@ components:
       $ref: '#/components/schemas/Item1'
     CaseOne:
       type: object
-      required: [kind]
+      required: [kind, required_note, nested]
       properties:
         kind:
           $ref: '#/components/schemas/KindTag'
         note:
           type: [string, 'null']
         alias_note:
+          $ref: '#/components/schemas/MaybeTextAlias'
+        required_note:
           $ref: '#/components/schemas/MaybeText'
+        nested:
+          type: array
+          items:
+            $ref: '#/components/schemas/MaybeText'
         item:
           $ref: '#/components/schemas/item_1'
     TaggedChoice:
@@ -1229,14 +1253,19 @@ components:
         .unwrap()
         .content
         .as_str();
-    assert!(
-        tagged_model.contains("Option<Option<String>>"),
-        "{tagged_model}"
-    );
-    assert!(
-        tagged_model.contains("alias_note: Option<super::MaybeText>"),
-        "{tagged_model}"
-    );
+    for expected in [
+        "note: crate::runtime::OptionalNullable<String>",
+        "alias_note: crate::runtime::OptionalNullable<String>",
+        "required_note: super::MaybeText",
+        "nested: Vec<super::MaybeText>",
+    ] {
+        assert!(
+            tagged_model
+                .lines()
+                .any(|line| line.trim_start().starts_with(expected)),
+            "missing {expected}: {tagged_model}"
+        );
+    }
     assert!(
         tagged_model.contains("impl<'de> serde::Deserialize<'de> for TaggedChoice"),
         "{tagged_model}"
@@ -1249,6 +1278,19 @@ components:
         .content
         .as_str();
     assert!(mp.contains("value: &crate::models::Item1"), "{mp}");
+    // Only the optional alias loses its newtype wrapper. The array still
+    // delegates to the named adapter, as does the required field.
+    assert_eq!(
+        mp.matches("write_optional_nullable_field(").count(),
+        2,
+        "{mp}"
+    );
+    assert_eq!(mp.matches("read_optional_nullable(").count(), 2, "{mp}");
+    assert!(
+        mp.contains("reader.read_array(decode_maybe_text_from)"),
+        "{mp}"
+    );
+    assert!(mp.contains("decode_maybe_text_from(reader)"), "{mp}");
 }
 
 #[test]

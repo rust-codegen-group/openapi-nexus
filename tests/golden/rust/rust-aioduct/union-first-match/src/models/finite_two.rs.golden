@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 pub struct FiniteTwo {
     pub flags: std::collections::HashMap<String, bool>,
     pub revision: i64,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[schema(nullable = false)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub second_value: Option<String>,
     pub values: Vec<f64>,
 }

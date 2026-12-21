@@ -164,7 +164,7 @@ impl<'a> DefaultApi<'a> {
     /// POST /draft
     pub fn save_draft(
         &self,
-        body: Option<&Option<crate::models::ServerRecord>>,
+        body: Option<&crate::runtime::Nullable<crate::models::ServerRecord>>,
     ) -> Result<SaveDraftResponse, Error> {
         (|| {
             let path = "/draft".to_string();

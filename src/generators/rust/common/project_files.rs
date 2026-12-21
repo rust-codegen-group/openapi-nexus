@@ -20,6 +20,8 @@ pub(in crate::generators::rust) struct CrateLayout {
     pub(in crate::generators::rust) websocket: bool,
     pub(in crate::generators::rust) websocket_json: bool,
     pub(in crate::generators::rust) messagepack: bool,
+    pub(super) nullable: bool,
+    pub(super) deserialize_optional: bool,
     pub(in crate::generators::rust) serde_runtime: bool,
     pub(in crate::generators::rust) pure_number_replay: bool,
     pub(in crate::generators::rust) needs_serde_repr: bool,
@@ -27,8 +29,13 @@ pub(in crate::generators::rust) struct CrateLayout {
 }
 
 impl CrateLayout {
+    /// Client and authentication modules require a transport; model types do not.
     pub(in crate::generators::rust) fn needs_runtime(self) -> bool {
         self.http || self.websocket
+    }
+
+    pub(super) fn has_runtime_module(self) -> bool {
+        self.needs_runtime() || self.nullable || self.deserialize_optional
     }
 }
 
@@ -60,7 +67,7 @@ pub(in crate::generators::rust) fn crate_lib_file(
     errors: &super::runtime::SdkError<'_>,
 ) -> Result<FileInfo, GeneratorError> {
     let has_apis = layout.http;
-    let has_runtime = layout.needs_runtime();
+    let has_runtime = layout.has_runtime_module();
     let has_serde_runtime = layout.serde_runtime;
     let has_messagepack = layout.messagepack;
     let has_websocket = layout.websocket;

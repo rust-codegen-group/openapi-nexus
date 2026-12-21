@@ -251,10 +251,11 @@ MessagePack encoding and decoding apply the following contract to every schema
 reached by `[messagepack] exports`, MessagePack HTTP operations, or
 MessagePack WebSocket channels:
 
-- **Objects:** Encoded as named-key UTF-8 maps. Required, optional, and
-  nullable semantics are preserved; on Rust models reached by MessagePack,
-  optional nullable fields emit `Option<Option<T>>` so an omitted key (`None`)
-  stays distinct from an explicit `null`/`nil` (`Some(None)`). Typed
+- **Objects:** Encoded as named-key UTF-8 maps. The same [Rust field types](rust_config.md#model-fields)
+  apply to JSON and MessagePack. `Nullable::Null` writes `nil` for a required
+  nullable field. `OptionalNullable::Missing` omits the key, whereas
+  `OptionalNullable::Null` writes the key with `nil`. A non-nullable typed
+  field rejects `nil` even when the key may be omitted. Typed
   `additionalProperties` entries are written in sorted key order and reject
   collisions with declared fields.
 - **Scalars and containers:** Typed arrays, string-keyed maps, booleans, UTF-8

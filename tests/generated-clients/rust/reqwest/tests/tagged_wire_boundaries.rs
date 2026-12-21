@@ -2,6 +2,7 @@ use rust_tagged_wire_boundaries_raw::models::{Choice as RawChoice, Envelope, Req
 use rust_tagged_wire_boundaries_strict::models::{
     Choice, ComposedChoice, Detail, LiteralChoice, Outer, ProjectedChoice, Sample, WithHolder,
 };
+use rust_tagged_wire_boundaries_strict::runtime::{Nullable, OptionalNullable};
 use serde_json::{Value, json};
 
 fn round_trip<T: serde::de::DeserializeOwned + serde::Serialize>(wire: Value) {
@@ -27,24 +28,52 @@ fn scalar_and_array_alternatives_do_not_require_an_object_discriminator() {
 fn utoipa_and_serde_agree_on_required_nullable_keys() {
     let schema = serde_json::to_value(<Detail as utoipa::PartialSchema>::schema()).unwrap();
     assert_eq!(schema["required"], json!(["value"]));
+    for (field, kind) in [("value", "integer"), ("note", "string")] {
+        let property = &schema["properties"][field];
+        let types: Vec<_> = if let Some(types) = property["type"].as_array() {
+            types.iter().map(Value::as_str).collect()
+        } else {
+            property["anyOf"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{property}"))
+                .iter()
+                .map(|branch| branch["type"].as_str())
+                .collect()
+        };
+        assert_eq!(types.len(), 2, "{property}");
+        assert!(types.contains(&Some(kind)), "{property}");
+        assert!(types.contains(&Some("null")), "{property}");
+    }
     round_trip::<Detail>(json!({"value": null}));
+    round_trip::<Detail>(json!({"value": 1, "note": null}));
     assert!(serde_json::from_value::<Detail>(json!({})).is_err());
 }
 
 #[test]
 fn selected_payload_keeps_nested_required_nulls() {
-    for value in [Value::Null, json!(2)] {
+    for (value, expected) in [
+        (Value::Null, Nullable::Null),
+        (json!(2), Nullable::Value(2)),
+    ] {
         let wire = json!({
             "kind": "structured", "detail": {"value": value},
-            "history": [{"value": null}],
-            "indexed": {"key": {"value": null}},
+            "history": [{"value": null, "note": null}],
+            "indexed": {"key": {"value": null, "note": "text"}},
         });
         let model: Choice = serde_json::from_value(wire.clone()).unwrap();
         let Choice::Structured { payload, .. } = &model else {
             panic!("expected the typed payload");
         };
-        assert_eq!(payload.detail.value, value.as_i64());
-        assert_eq!(payload.detail.note, None);
+        assert_eq!(payload.detail.value, expected);
+        assert_eq!(payload.detail.note, OptionalNullable::Missing);
+        assert_eq!(
+            payload.history.as_ref().unwrap()[0].note,
+            OptionalNullable::Null
+        );
+        assert_eq!(
+            payload.indexed.as_ref().unwrap()["key"].note,
+            OptionalNullable::Value("text".to_string())
+        );
         assert_eq!(
             serde_json::to_value(&payload.detail).unwrap(),
             wire["detail"]
@@ -68,7 +97,7 @@ fn flattened_payload_restores_required_nulls_in_declared_and_additional_values()
     assert_eq!(payload.index_part.annotated.title, "heading");
     assert_eq!(
         payload.index_part.annotated.additional_properties["extra"].value,
-        None
+        Nullable::Null
     );
     assert_eq!(serde_json::to_value(model).unwrap(), wire);
     round_trip::<ComposedChoice>(json!({

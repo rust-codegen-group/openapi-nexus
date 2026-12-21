@@ -1,4 +1,4 @@
-//! Emit one public, concrete error per SDK, including transport-free codecs.
+//! Shared model runtime, transport module layout, and one public error per SDK.
 
 use heck::ToPascalCase;
 use sigil_stitch::code_block::CodeBlock;
@@ -8,8 +8,10 @@ use sigil_stitch::prelude::{CodeLang, TypeName, sigil_quote};
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::modifiers::{DeclarationContext, Visibility};
 
+use super::config::RustGeneratorConfig;
 use super::emit_api::{HttpApi, HttpFormatMode};
 use super::messagepack;
+use super::model_serde::has_utoipa_derive;
 use super::project_files::{CrateLayout, with_header};
 use super::transport::TransportPlan;
 use super::{RustBackend, websocket};
@@ -40,6 +42,86 @@ impl RuntimeOptions {
             websocket: layout.websocket,
         }
     }
+}
+
+/// A per-type derive can opt into Utoipa without enabling it for the whole SDK.
+fn uses_utoipa(config: &RustGeneratorConfig) -> bool {
+    if config.utoipa.as_ref().is_some_and(|cfg| cfg.enabled) {
+        return true;
+    }
+    let Some(extra) = &config.extra_derives else {
+        return false;
+    };
+    [
+        extra.structs.as_ref(),
+        extra.enums.as_ref(),
+        extra.unions.as_ref(),
+        extra.response_structs.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(extra.per_type.iter().flat_map(|types| types.values()))
+    .any(|cfg| has_utoipa_derive(Some(cfg)))
+}
+
+/// The model runtime is independent of the client and its dependencies. Keep
+/// the shared module index here so transport-free crates export the same types.
+pub(super) fn append_shared_runtime(
+    files: &mut Vec<FileInfo>,
+    header: &str,
+    layout: CrateLayout,
+    inputs: &RequestInputPlan,
+    config: &RustGeneratorConfig,
+) -> Result<(), GeneratorError> {
+    if !layout.has_runtime_module() {
+        return Ok(());
+    }
+    let transport = layout.needs_runtime();
+    let upload = RuntimeOptions::for_crate(layout, inputs).upload_file;
+    let render = || -> Result<String, SigilStitchError> {
+        let rust = Rust::new();
+        let internal = rust
+            .render_visibility(Visibility::PublicCrate, DeclarationContext::Member)
+            .trim_end();
+        FileSpec::builder("mod.rs")
+            .add_code(sigil_quote!(Rust {
+                $if(transport) {
+                    pub mod auth;
+                    pub mod client;
+                }
+                $if(upload) {
+                    mod upload_file;
+                    pub use upload_file::{multipart_header_value, UploadFile};
+                }
+                $if(layout.nullable) {
+                    mod nullable;
+                    pub use nullable::{Nullable, OptionalNullable};
+                }
+                $if(layout.deserialize_optional) {
+                    $L(internal) fn deserialize_optional<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+                    where D: serde::Deserializer<'de>, T: serde::Deserialize<'de> {
+                        T::deserialize(deserializer).map(Some)
+                    }
+                }
+            })?)
+            .build()?
+            .render(100)
+    };
+    let body = render()
+        .map_err(|source| GeneratorError::emission(ArtifactKind::Runtime, "mod.rs", source))?;
+    files.push(FileInfo::runtime(
+        "mod.rs".into(),
+        with_header(header, &body),
+    ));
+    if layout.nullable {
+        let mut content = with_header(header, include_str!("runtime/nullable.rs.txt"));
+        if uses_utoipa(config) {
+            content.push('\n');
+            content.push_str(include_str!("runtime/nullable_utoipa.rs.txt"));
+        }
+        files.push(FileInfo::runtime("nullable.rs".into(), content));
+    }
+    Ok(())
 }
 
 /// Use the final Cargo package name (including `crate_name` overrides), not

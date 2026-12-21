@@ -30,11 +30,12 @@ use crate::generators::type_application;
 use crate::ir::types::{IrIntersection, IrObject, IrSchema, IrSpec, IrTypeExpr};
 
 use super::config::{ExtraDeriveConfig, RustGeneratorConfig};
-use super::emit_models::{NullablePresence, rust_model_type};
+use super::emit_models::{property_type, rust_model_type};
 use super::field_names::FieldNames;
+use super::record_shape::property_kind;
 use super::tagged_wire::TaggedWirePlans;
 
-use flat_plan::{FlatRecordPlan, plan_property};
+use flat_plan::FlatRecordPlan;
 use record_codec::{
     AdditionalBinding, FieldBinding, emit_deserialize_map_body, emit_deserialize_seq_body,
     emit_serialize_map_body, serde_method,
@@ -49,7 +50,6 @@ pub(super) struct ModelSerdeContext<'a> {
     pub(super) config: &'a RustGeneratorConfig,
     pub(super) ir: &'a IrSpec,
     pub(super) wire_plans: &'a TaggedWirePlans<'a>,
-    pub(super) messagepack: Option<&'a crate::generators::messagepack::Plan<'a>>,
 }
 
 /// Tagging representation handled by [`emit_tagged_union`].
@@ -69,7 +69,6 @@ pub(super) fn emit_object_with_additional(
     additional_expr: &IrTypeExpr,
     extra: Option<&ExtraDeriveConfig>,
     ctx: &ModelSerdeContext<'_>,
-    presence: NullablePresence,
 ) -> Result<FileSpec, SigilStitchError> {
     let utoipa = has_utoipa_derive(extra);
     let type_name = schema.name.to_pascal_case();
@@ -82,9 +81,10 @@ pub(super) fn emit_object_with_additional(
 
     for (wire, prop) in &obj.properties {
         let field_name = names.allocate(wire);
-        let plan = plan_property(prop, presence, ctx.ir, ctx.wire_plans);
+        let (kind, base) = property_kind(prop, ctx.ir);
+        let field_type = property_type(kind, base);
         let mut field =
-            FieldSpec::builder(&field_name, plan.field_type.clone()).visibility(Visibility::Public);
+            FieldSpec::builder(&field_name, field_type.clone()).visibility(Visibility::Public);
         if let Some(description) = &prop.description {
             for line in description.lines() {
                 field = field.doc(line);
@@ -97,9 +97,8 @@ pub(super) fn emit_object_with_additional(
         let access_expr = sigil_quote!(RustLang { self.$N(&field_name) })?;
         field_bindings.push(FieldBinding {
             wire: wire.clone(),
-            field_type: plan.field_type,
-            decode_type: plan.decode_type,
-            mode: plan.mode,
+            field_type,
+            kind,
             serialize_ref,
             access_expr,
             slot: slot.clone(),
@@ -525,11 +524,13 @@ components:
   schemas:
     OpenObj:
       type: object
-      required: [id]
+      required: [id, caption]
       properties:
         id: { type: string }
         note: { type: string }
-      additionalProperties: { type: integer }
+        caption: { type: [string, 'null'] }
+        subtitle: { type: [string, 'null'] }
+      additionalProperties: { type: [integer, 'null'] }
     PureMap:
       type: object
       additionalProperties: { type: string }
@@ -568,6 +569,21 @@ components:
             open_obj.contains(".property(\"note\", <String as utoipa::PartialSchema >::schema())"),
             "{open_obj}"
         );
+        // Both length calculation and map emission must skip only Missing.
+        assert_eq!(
+            open_obj.matches("self.subtitle.is_missing()").count(),
+            2,
+            "{open_obj}"
+        );
+        assert!(open_obj.contains(".required(\"caption\")"), "{open_obj}");
+        assert!(!open_obj.contains(".required(\"subtitle\")"), "{open_obj}");
+        // Two nullable fields and nullable dictionary values, not the optional note.
+        assert_eq!(
+            open_obj.matches("AnyOfBuilder::new()").count(),
+            3,
+            "{open_obj}"
+        );
+        assert!(!open_obj.contains("Option<Option<"), "{open_obj}");
 
         let pure_map = &files
             .iter()
@@ -694,6 +710,7 @@ components:
       type: object
       properties:
         b: { type: integer }
+        c: { type: [string, 'null'] }
     Combined:
       allOf:
         - $ref: '#/components/schemas/Left'
@@ -726,6 +743,14 @@ components:
             "{combined}"
         );
         assert!(combined.contains("fn visit_seq"), "{combined}");
+        assert!(combined.contains("self.right.c.is_missing()"), "{combined}");
+        assert!(!combined.contains(".flatten()"), "{combined}");
+        // The map and sequence visitors both default an absent c to Missing.
+        assert_eq!(
+            combined.matches(".unwrap_or_default()").count(),
+            2,
+            "{combined}"
+        );
     }
 
     #[test]

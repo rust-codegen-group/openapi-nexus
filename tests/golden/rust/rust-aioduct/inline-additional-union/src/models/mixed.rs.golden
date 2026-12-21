@@ -94,7 +94,7 @@ impl<'de> serde::Deserialize<'de> for Mixed {
                         serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
                     }
                 }
-                let mut __f0: Option<Option<String>> = std::option::Option::None;
+                let mut __f0: Option<String> = std::option::Option::None;
                 let mut __additional: std::collections::HashMap<String,
                 super::MixedAdditionalProperty> = std::collections::HashMap::with_capacity(serde::de::MapAccess::size_hint(&__map).unwrap_or(0).saturating_sub(1usize).min(4096usize));
                 while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
@@ -110,7 +110,6 @@ impl<'de> serde::Deserialize<'de> for Mixed {
                         }
                     }
                 }
-                let __f0 = __f0.flatten();
                 std::result::Result::Ok(Mixed {
                     label: __f0,
                     additional_properties: __additional,

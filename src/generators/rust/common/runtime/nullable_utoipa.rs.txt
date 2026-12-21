@@ -1,0 +1,34 @@
+// Utoipa derives compose generic fields with their nested schemas. Implementing
+// ComposeSchema also supplies PartialSchema through utoipa's blanket impl.
+use utoipa::openapi::RefOr;
+use utoipa::openapi::schema::{AnyOfBuilder, ObjectBuilder, Schema, Type};
+use utoipa::{PartialSchema, ToSchema, __dev::ComposeSchema};
+
+impl<T: PartialSchema> ComposeSchema for Nullable<T> {
+    fn compose(schemas: Vec<RefOr<Schema>>) -> RefOr<Schema> {
+        // Use anyOf: an unconstrained inner schema may already allow null.
+        AnyOfBuilder::new()
+            .item(schemas.into_iter().next().unwrap_or_else(T::schema))
+            .item(ObjectBuilder::new().schema_type(Type::Null))
+            .into()
+    }
+}
+
+impl<T: ToSchema> ToSchema for Nullable<T> {
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        T::schemas(schemas);
+    }
+}
+
+impl<T: PartialSchema> ComposeSchema for OptionalNullable<T> {
+    fn compose(schemas: Vec<RefOr<Schema>>) -> RefOr<Schema> {
+        // Absence is expressed by the containing object's required keys.
+        Nullable::<T>::compose(schemas)
+    }
+}
+
+impl<T: ToSchema> ToSchema for OptionalNullable<T> {
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        T::schemas(schemas);
+    }
+}

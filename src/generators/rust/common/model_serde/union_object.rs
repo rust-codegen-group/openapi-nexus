@@ -11,9 +11,10 @@ use crate::generators::union_wire::{TagDomain, TagOwner, UnionWirePlan};
 use crate::ir::types::{IrJsonKind, IrSchemaKind, IrSpec, IrTypeExpr, IrWireShape};
 
 use super::super::matching::MatchPlan;
+use super::super::record_shape::PropertyKind;
 use super::ModelSerdeContext;
 use super::flat_plan::FlatRecordPlan;
-use super::record_codec::{FieldBinding, FieldMode};
+use super::record_codec::FieldBinding;
 
 // Limit both the generated stack frame and linear identifier search. Larger
 // schemas keep the general matcher, as do recursive or open record shapes.
@@ -366,7 +367,7 @@ struct ScalarField {
 
 impl ScalarField {
     fn plan(binding: FieldBinding) -> Option<(String, Self)> {
-        if binding.mode != FieldMode::Required {
+        if binding.kind != PropertyKind::Required {
             return None;
         }
         let ty = &binding.field_type;

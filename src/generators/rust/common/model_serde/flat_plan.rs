@@ -8,97 +8,15 @@ use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::prelude::{TypeName, sigil_quote};
 
-use crate::ir::types::{
-    IrIntersection, IrObject, IrProperty, IrSchema, IrSchemaKind, IrSpec, IrTypeExpr,
-};
+use crate::ir::types::{IrIntersection, IrObject, IrSchema, IrSchemaKind, IrTypeExpr};
 
 use super::ModelSerdeContext;
-use super::record_codec::{AdditionalBinding, FieldBinding, FieldMode};
+use super::record_codec::{AdditionalBinding, FieldBinding};
 use crate::generators::rust::common::emit_models::{
-    AliasRepresentation, NullablePresence, alias_representation, rust_model_type,
+    AliasRepresentation, alias_representation, property_type, rust_model_type,
 };
 use crate::generators::rust::common::field_names::FieldNames;
-use crate::generators::rust::common::record_shape::{
-    references_nullable_alias, shared_nullable_record,
-};
-use crate::generators::rust::common::tagged_wire::TaggedWirePlans;
-
-pub(super) struct PropertyPlan {
-    pub(super) field_type: TypeName,
-    pub(super) decode_type: TypeName,
-    pub(super) mode: FieldMode,
-}
-
-pub(super) fn plan_property(
-    prop: &IrProperty,
-    presence: NullablePresence,
-    ir: &IrSpec,
-    wire_plans: &TaggedWirePlans<'_>,
-) -> PropertyPlan {
-    let base_ty = rust_model_type(&prop.type_expr);
-    let preserve = presence == NullablePresence::Preserve;
-    let double_option = preserve && !prop.required && prop.nullable;
-    let present_nullable_alias = preserve
-        && !prop.required
-        && !prop.nullable
-        && references_nullable_alias(&prop.type_expr, ir);
-    let wrap_option = !prop.required || prop.nullable;
-    let raw = wrap_option && wire_plans.uses_raw_value(&prop.type_expr, ir);
-
-    let (field_type, decode_type, mode) = if double_option {
-        let inner = TypeName::optional(base_ty);
-        (
-            TypeName::optional(inner.clone()),
-            inner,
-            FieldMode::OptionalPresence,
-        )
-    } else if present_nullable_alias {
-        (
-            TypeName::optional(base_ty.clone()),
-            base_ty,
-            FieldMode::OptionalPresence,
-        )
-    } else if raw && prop.required {
-        (
-            TypeName::optional(base_ty.clone()),
-            base_ty,
-            FieldMode::RequiredWrapped,
-        )
-    } else if raw {
-        (
-            TypeName::optional(base_ty.clone()),
-            base_ty,
-            FieldMode::OptionalPresence,
-        )
-    } else if prop.required {
-        let ty = if wrap_option {
-            TypeName::optional(base_ty)
-        } else {
-            base_ty
-        };
-        (ty.clone(), ty, FieldMode::Required)
-    } else {
-        let opt = TypeName::optional(base_ty);
-        (opt.clone(), opt, FieldMode::OptionalCollapse)
-    };
-
-    PropertyPlan {
-        field_type,
-        decode_type,
-        mode,
-    }
-}
-
-pub(super) fn presence_for_schema(
-    name: &str,
-    messagepack: Option<&crate::generators::messagepack::Plan<'_>>,
-) -> NullablePresence {
-    if messagepack.is_some_and(|plan| plan.shapes().contains_key(name)) {
-        NullablePresence::Preserve
-    } else {
-        NullablePresence::Collapse
-    }
-}
+use crate::generators::rust::common::record_shape::{property_kind, shared_nullable_record};
 
 enum MemberTree {
     Object {
@@ -280,14 +198,10 @@ impl<'a> FlatRecordBuilder<'a> {
                     }
                 }
             }
-            IrSchemaKind::Object(obj) => {
-                let presence = presence_for_schema(&schema.name, self.ctx.messagepack);
-                self.resolve_object(schema_type, obj, presence, access)
-            }
+            IrSchemaKind::Object(obj) => self.resolve_object(schema_type, obj, access),
             IrSchemaKind::Intersection(inter) => {
                 if let Some(record) = shared_nullable_record(inter, self.ctx.ir) {
-                    let presence = presence_for_schema(&schema.name, self.ctx.messagepack);
-                    return self.resolve_object(schema_type, &record, presence, access);
+                    return self.resolve_object(schema_type, &record, access);
                 }
                 let mut names = FieldNames::default();
                 let mut members = Vec::with_capacity(inter.members.len());
@@ -319,7 +233,6 @@ impl<'a> FlatRecordBuilder<'a> {
         &mut self,
         type_name: TypeName,
         obj: &IrObject,
-        presence: NullablePresence,
         access: CodeBlock,
     ) -> Result<Option<MemberTree>, SigilStitchError> {
         let mut names = FieldNames::for_record(obj.additional_properties.is_some());
@@ -330,15 +243,14 @@ impl<'a> FlatRecordBuilder<'a> {
                 return Ok(None);
             }
             let field_name = names.allocate(wire);
-            let plan = plan_property(prop, presence, self.ctx.ir, self.ctx.wire_plans);
+            let (kind, base) = property_kind(prop, self.ctx.ir);
             let slot = format!("__f{}", self.fields.len());
             let serialize_ref = sigil_quote!(RustLang { &$C(access.clone()).$N(&field_name) })?;
             let access_expr = sigil_quote!(RustLang { $C(access.clone()).$N(&field_name) })?;
             self.fields.push(FieldBinding {
                 wire: wire.clone(),
-                field_type: plan.field_type,
-                decode_type: plan.decode_type,
-                mode: plan.mode,
+                field_type: property_type(kind, base),
+                kind,
                 serialize_ref,
                 access_expr,
                 slot: slot.clone(),

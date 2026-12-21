@@ -58,14 +58,13 @@ impl<'de> serde::Deserialize<'de> for VariantVariantK {
             fn visit_seq<A: serde::de::SeqAccess<'de>>(
             self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
                 let __f0: Option<Vec<String>> =
-                serde::de::SeqAccess::next_element::<Option<Vec<String>>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 let __f1: Option<bool> =
-                serde::de::SeqAccess::next_element::<Option<bool>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 let __f2: Option<std::collections::HashMap<String, serde_json::Value>> =
-                serde::de::SeqAccess::next_element::<Option<std::collections::HashMap<String,
-                serde_json::Value>>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 let __f3: Option<String> =
-                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 let __f4: String =
                 serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(4usize, &self))?;
                 std::result::Result::Ok(VariantVariantK {
@@ -133,11 +132,11 @@ impl<'de> serde::Deserialize<'de> for VariantVariantK {
                         serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
                     }
                 }
-                let mut __f0: Option<Option<Vec<String>>> = std::option::Option::None;
-                let mut __f1: Option<Option<bool>> = std::option::Option::None;
-                let mut __f2: Option<Option<std::collections::HashMap<String,
-                serde_json::Value>>> = std::option::Option::None;
-                let mut __f3: Option<Option<String>> = std::option::Option::None;
+                let mut __f0: Option<Vec<String>> = std::option::Option::None;
+                let mut __f1: Option<bool> = std::option::Option::None;
+                let mut __f2: Option<std::collections::HashMap<String,
+                serde_json::Value>> = std::option::Option::None;
+                let mut __f3: Option<String> = std::option::Option::None;
                 let mut __f4: Option<String> = std::option::Option::None;
                 while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                     match __field {
@@ -176,10 +175,6 @@ impl<'de> serde::Deserialize<'de> for VariantVariantK {
                         }
                     }
                 }
-                let __f0 = __f0.flatten();
-                let __f1 = __f1.flatten();
-                let __f2 = __f2.flatten();
-                let __f3 = __f3.flatten();
                 let __f4 = __f4.ok_or_else(|| serde::de::Error::missing_field("outer_label"))?;
                 std::result::Result::Ok(VariantVariantK {
                     shared_fields: super::SharedFields {

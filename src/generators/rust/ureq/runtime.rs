@@ -20,7 +20,6 @@ use crate::generators::{ArtifactKind, GeneratorError, type_application};
 
 const CLIENT_RS: &str = include_str!("runtime/client.rs.txt");
 const AUTH_RS: &str = include_str!("runtime/auth.rs.txt");
-const MOD_RS: &str = include_str!("runtime/mod.rs.txt");
 const UPLOAD_FILE_RS: &str = include_str!("runtime/upload_file.rs.txt");
 
 /// Returns runtime files ready to write, including optional MessagePack and WebSocket extensions.
@@ -48,20 +47,12 @@ pub(super) fn runtime_files_with(
         FileInfo::runtime("auth.rs".to_string(), with_header(header, AUTH_RS)),
     ];
 
-    let mut mod_rs = MOD_RS.to_string();
     if options.upload_file {
-        mod_rs.push_str(
-            "mod upload_file;\npub use upload_file::{multipart_header_value, UploadFile};\n",
-        );
         files.push(FileInfo::runtime(
             "upload_file.rs".to_string(),
             with_header(header, UPLOAD_FILE_RS),
         ));
     }
-    files.push(FileInfo::runtime(
-        "mod.rs".to_string(),
-        with_header(header, &mod_rs),
-    ));
     Ok(files)
 }
 

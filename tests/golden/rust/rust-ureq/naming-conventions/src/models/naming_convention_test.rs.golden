@@ -10,46 +10,46 @@ use serde::{Deserialize, Serialize};
 pub struct NamingConventionTest {
     /// A field in PascalCase
     #[serde(rename = "PascalCaseField")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub pascal_case_field: Option<String>,
     #[serde(rename = "PascalCaseObject")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub pascal_case_object: Option<super::NamingConventionTestPascalCaseObject>,
     /// A number in SCREAMING_SNAKE_CASE
     #[serde(rename = "SCREAMING_NUMBER")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub screaming_number: Option<i64>,
     /// A field in SCREAMING_SNAKE_CASE
     #[serde(rename = "SCREAMING_SNAKE_CASE")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub screaming_snake_case: Option<String>,
     /// A field in camelCase
     #[serde(rename = "camelCaseField")]
     pub camel_case_field: String,
     /// A number in camelCase
     #[serde(rename = "camelCaseNumber")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub camel_case_number: Option<i64>,
     /// A single letter abbreviation
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub id: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub items_array: Option<Vec<super::NamingConventionTestItemsArrayItem>>,
     /// An array field in kebab-case
     #[serde(rename = "kebab-case-array")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub kebab_case_array: Option<Vec<String>>,
     /// A field in kebab-case
     #[serde(rename = "kebab-case-field")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub kebab_case_field: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub nested_object: Option<super::NamingConventionTestNestedObject>,
     /// A single word field
     pub singleword: String,
     /// A field in snake_case
     pub snake_case_field: String,
     /// A number field in snake_case
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub snake_case_number: Option<i64>,
 }

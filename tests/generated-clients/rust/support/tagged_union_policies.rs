@@ -5,6 +5,7 @@ macro_rules! typed_cases {
         mod $module {
             use super::*;
             use $client::models::*;
+            use $client::runtime::Nullable;
 
             #[test]
             fn option_model_keeps_boolean_fields_and_label_aliases() {
@@ -88,6 +89,9 @@ macro_rules! typed_cases {
                     json!({"kind": null, "label": "b", "count_extra": 2}),
                 ] {
                     let composed: ComposedTagged = serde_json::from_value(wire.clone()).unwrap();
+                    if wire["kind"].is_null() {
+                        assert!(matches!(composed, ComposedTagged::Beta { discriminator: Nullable::Null, .. }));
+                    }
                     assert_eq!(serde_json::to_string(&composed).unwrap().matches("\"kind\"").count(), 1);
                     assert_eq!(serde_json::to_value(composed).unwrap(), wire);
                     let nested: NestedTagged = serde_json::from_value(wire.clone()).unwrap();
@@ -127,15 +131,15 @@ macro_rules! typed_cases {
 
             #[test]
             fn required_nullable_payload_property_survives_selected_codec() {
-                for wire in [
-                    json!({"kind": "alpha_alt", "label": "a", "nullable_count": null}),
-                    json!({"kind": "alpha", "label": "a", "nullable_count": 3}),
+                for (wire, expected) in [
+                    (json!({"kind": "alpha_alt", "label": "a", "nullable_count": null}), Nullable::Null),
+                    (json!({"kind": "alpha", "label": "a", "nullable_count": 3}), Nullable::Value(3)),
                 ] {
                     let model: NullableTagged = serde_json::from_value(wire.clone()).unwrap();
                     let NullableTagged::Alpha { payload, .. } = &model else {
                         panic!("expected the typed Alpha branch");
                     };
-                    assert_eq!(payload.nullable_count, wire["nullable_count"].as_i64());
+                    assert_eq!(payload.nullable_count, expected);
                     assert_eq!(serde_json::to_value(model).unwrap(), wire);
                 }
                 assert!(serde_json::from_value::<NullableTagged>(json!({

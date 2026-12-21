@@ -217,8 +217,8 @@ impl<'de> serde::Deserialize<'de> for FeedSource {
                     serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
                 }
             }
-            let mut __f0: Option<Option<std::collections::HashMap<String,
-            String>>> = std::option::Option::None;
+            let mut __f0: Option<std::collections::HashMap<String,
+            String>> = std::option::Option::None;
             let mut __f1: Option<String> = std::option::Option::None;
             while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                 match __field {
@@ -242,7 +242,6 @@ impl<'de> serde::Deserialize<'de> for FeedSource {
                     }
                 }
             }
-            let __f0 = __f0.flatten();
             let __f1 = __f1.ok_or_else(|| serde::de::Error::missing_field("url"))?;
             std::result::Result::Ok(FeedSource::Http {
                 headers: __f0,

@@ -8,12 +8,14 @@ pub enum Payload {
     A {
         r#box: String,
         items: super::ItemsAlias,
-        label: Option<String>,
+        label: crate::runtime::Nullable<String>,
         note: Option<String>,
+        other_items: crate::runtime::OptionalNullable<Vec<String>>,
         self_: String,
         self_2: String,
         r#try: String,
-        value: Option<f64>,
+        value: crate::runtime::Nullable<f64>,
+        when_false: crate::runtime::OptionalNullable<String>,
     },
     B,
 }
@@ -27,14 +29,22 @@ impl serde::Serialize for Payload {
                 items: __f1,
                 label: __f2,
                 note: __f3,
-                self_: __f4,
-                self_2: __f5,
-                r#try: __f6,
-                value: __f7,
+                other_items: __f4,
+                self_: __f5,
+                self_2: __f6,
+                r#try: __f7,
+                value: __f8,
+                when_false: __f9,
             }
             => {
                 let mut __len: usize = 8usize;
                 if __f3.is_some() {
+                    __len += 1;
+                }
+                if !__f4.is_missing() {
+                    __len += 1;
+                }
+                if !__f9.is_missing() {
                     __len += 1;
                 }
                 let mut __state = serde::Serializer::serialize_struct(serializer, "A", __len)?;
@@ -45,10 +55,16 @@ impl serde::Serialize for Payload {
                 if let std::option::Option::Some(__v) = __f3 {
                     serde::ser::SerializeStruct::serialize_field(&mut __state, "note", __v)?;
                 }
-                serde::ser::SerializeStruct::serialize_field(&mut __state, "self", __f4)?;
-                serde::ser::SerializeStruct::serialize_field(&mut __state, "self_", __f5)?;
-                serde::ser::SerializeStruct::serialize_field(&mut __state, "try", __f6)?;
-                serde::ser::SerializeStruct::serialize_field(&mut __state, "value", __f7)?;
+                if !__f4.is_missing() {
+                    serde::ser::SerializeStruct::serialize_field(&mut __state, "other_items", __f4)?;
+                }
+                serde::ser::SerializeStruct::serialize_field(&mut __state, "self", __f5)?;
+                serde::ser::SerializeStruct::serialize_field(&mut __state, "self_", __f6)?;
+                serde::ser::SerializeStruct::serialize_field(&mut __state, "try", __f7)?;
+                serde::ser::SerializeStruct::serialize_field(&mut __state, "value", __f8)?;
+                if !__f9.is_missing() {
+                    serde::ser::SerializeStruct::serialize_field(&mut __state, "when_false", __f9)?;
+                }
                 serde::ser::SerializeStruct::end(__state)
             }
             Self::B => {
@@ -116,6 +132,8 @@ impl<'de> serde::Deserialize<'de> for Payload {
                 F5,
                 F6,
                 F7,
+                F8,
+                F9,
                 Tag,
                 Ignore,
             }
@@ -139,10 +157,12 @@ impl<'de> serde::Deserialize<'de> for Payload {
                                 "items" => std::result::Result::Ok(__Field::F1),
                                 "label" => std::result::Result::Ok(__Field::F2),
                                 "note" => std::result::Result::Ok(__Field::F3),
-                                "self" => std::result::Result::Ok(__Field::F4),
-                                "self_" => std::result::Result::Ok(__Field::F5),
-                                "try" => std::result::Result::Ok(__Field::F6),
-                                "value" => std::result::Result::Ok(__Field::F7),
+                                "other_items" => std::result::Result::Ok(__Field::F4),
+                                "self" => std::result::Result::Ok(__Field::F5),
+                                "self_" => std::result::Result::Ok(__Field::F6),
+                                "try" => std::result::Result::Ok(__Field::F7),
+                                "value" => std::result::Result::Ok(__Field::F8),
+                                "when_false" => std::result::Result::Ok(__Field::F9),
                                 "kind" => std::result::Result::Ok(__Field::Tag),
                                 _ => std::result::Result::Ok(__Field::Ignore),
                             }
@@ -163,12 +183,14 @@ impl<'de> serde::Deserialize<'de> for Payload {
             }
             let mut __f0: Option<String> = std::option::Option::None;
             let mut __f1: Option<super::ItemsAlias> = std::option::Option::None;
-            let mut __f2: Option<Option<String>> = std::option::Option::None;
-            let mut __f3: Option<Option<String>> = std::option::Option::None;
-            let mut __f4: Option<String> = std::option::Option::None;
+            let mut __f2: Option<crate::runtime::Nullable<String>> = std::option::Option::None;
+            let mut __f3: Option<String> = std::option::Option::None;
+            let mut __f4: Option<crate::runtime::OptionalNullable<Vec<String>>> = std::option::Option::None;
             let mut __f5: Option<String> = std::option::Option::None;
             let mut __f6: Option<String> = std::option::Option::None;
-            let mut __f7: Option<Option<f64>> = std::option::Option::None;
+            let mut __f7: Option<String> = std::option::Option::None;
+            let mut __f8: Option<crate::runtime::Nullable<f64>> = std::option::Option::None;
+            let mut __f9: Option<crate::runtime::OptionalNullable<String>> = std::option::Option::None;
             while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                 match __field {
                     __Field::F0 => {
@@ -197,27 +219,39 @@ impl<'de> serde::Deserialize<'de> for Payload {
                     }
                     __Field::F4 => {
                         if __f4.is_some() {
-                            return std::result::Result::Err(serde::de::Error::duplicate_field("self"));
+                            return std::result::Result::Err(serde::de::Error::duplicate_field("other_items"));
                         }
                         __f4 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
                     }
                     __Field::F5 => {
                         if __f5.is_some() {
-                            return std::result::Result::Err(serde::de::Error::duplicate_field("self_"));
+                            return std::result::Result::Err(serde::de::Error::duplicate_field("self"));
                         }
                         __f5 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
                     }
                     __Field::F6 => {
                         if __f6.is_some() {
-                            return std::result::Result::Err(serde::de::Error::duplicate_field("try"));
+                            return std::result::Result::Err(serde::de::Error::duplicate_field("self_"));
                         }
                         __f6 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
                     }
                     __Field::F7 => {
                         if __f7.is_some() {
-                            return std::result::Result::Err(serde::de::Error::duplicate_field("value"));
+                            return std::result::Result::Err(serde::de::Error::duplicate_field("try"));
                         }
                         __f7 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                    }
+                    __Field::F8 => {
+                        if __f8.is_some() {
+                            return std::result::Result::Err(serde::de::Error::duplicate_field("value"));
+                        }
+                        __f8 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
+                    }
+                    __Field::F9 => {
+                        if __f9.is_some() {
+                            return std::result::Result::Err(serde::de::Error::duplicate_field("when_false"));
+                        }
+                        __f9 = std::option::Option::Some(serde::de::MapAccess::next_value(&mut __map)?);
                     }
                     __Field::Tag => {
                         return std::result::Result::Err(serde::de::Error::duplicate_field("kind"));
@@ -230,20 +264,23 @@ impl<'de> serde::Deserialize<'de> for Payload {
             let __f0 = __f0.ok_or_else(|| serde::de::Error::missing_field("box"))?;
             let __f1 = __f1.ok_or_else(|| serde::de::Error::missing_field("items"))?;
             let __f2 = __f2.ok_or_else(|| serde::de::Error::missing_field("label"))?;
-            let __f3 = __f3.flatten();
-            let __f4 = __f4.ok_or_else(|| serde::de::Error::missing_field("self"))?;
-            let __f5 = __f5.ok_or_else(|| serde::de::Error::missing_field("self_"))?;
-            let __f6 = __f6.ok_or_else(|| serde::de::Error::missing_field("try"))?;
-            let __f7 = __f7.ok_or_else(|| serde::de::Error::missing_field("value"))?;
+            let __f4 = __f4.unwrap_or_default();
+            let __f5 = __f5.ok_or_else(|| serde::de::Error::missing_field("self"))?;
+            let __f6 = __f6.ok_or_else(|| serde::de::Error::missing_field("self_"))?;
+            let __f7 = __f7.ok_or_else(|| serde::de::Error::missing_field("try"))?;
+            let __f8 = __f8.ok_or_else(|| serde::de::Error::missing_field("value"))?;
+            let __f9 = __f9.unwrap_or_default();
             std::result::Result::Ok(Payload::A {
                 r#box: __f0,
                 items: __f1,
                 label: __f2,
                 note: __f3,
-                self_: __f4,
-                self_2: __f5,
-                r#try: __f6,
-                value: __f7,
+                other_items: __f4,
+                self_: __f5,
+                self_2: __f6,
+                r#try: __f7,
+                value: __f8,
+                when_false: __f9,
             })
         }
 

@@ -11,7 +11,7 @@ pub struct Scalars {
     pub label: String,
     pub level: super::Level,
     pub mode: super::Mode,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub narrow: Option<f32>,
     pub ratio: f64,
     pub small: i32,

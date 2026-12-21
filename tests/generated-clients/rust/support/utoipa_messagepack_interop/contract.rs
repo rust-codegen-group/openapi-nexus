@@ -18,6 +18,7 @@ use utoipa_messagepack_fixture::models::{
     ServerCount as ClientCount, ServerEvent as ClientEvent, ServerKind as ClientKind,
     ServerRecord as ClientRecord,
 };
+use utoipa_messagepack_fixture::runtime::{Nullable, OptionalNullable};
 
 fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -210,8 +211,12 @@ pub(super) fn sample_pair(
     let client = ClientRecord {
         id: ClientCount(9_007_199_254_740_991),
         payload: vec![0x00, 0x01, 0x7f, 0x80, 0xc1, 0xff],
-        label: label.map(|inner| inner.map(str::to_owned)),
-        revision,
+        label: match label {
+            None => OptionalNullable::Missing,
+            Some(None) => OptionalNullable::Null,
+            Some(Some(text)) => OptionalNullable::Value(text.to_owned()),
+        },
+        revision: revision.map_or(Nullable::Null, Nullable::Value),
         kind: ClientKind::BetaMode,
         weights,
         ratio: 12.5,
@@ -230,6 +235,28 @@ fn checked_in_fixture_matches_real_utoipa_output() {
     assert_eq!(<ClientRecord as ToSchema>::name(), "ServerRecord");
     assert_eq!(<ClientEvent as ToSchema>::name(), "ServerEvent");
     assert_eq!(<ClientCount as ToSchema>::name(), "ServerCount");
+}
+
+#[test]
+fn generated_schema_distinguishes_presence_from_nullability() {
+    let schema = serde_json::to_value(<ClientRecord as utoipa::PartialSchema>::schema()).unwrap();
+    let required = schema["required"].as_array().unwrap();
+    assert!(required.iter().any(|key| key == "revision"), "{schema}");
+    assert!(!required.iter().any(|key| key == "label"), "{schema}");
+    for (key, ty) in [("revision", "integer"), ("label", "string")] {
+        let property = &schema["properties"][key];
+        let alternatives = property["anyOf"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{property}"));
+        assert!(
+            alternatives.iter().any(|item| item["type"] == ty),
+            "{property}"
+        );
+        assert!(
+            alternatives.iter().any(|item| item["type"] == "null"),
+            "{property}"
+        );
+    }
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! overlapping-intersection map merging or specialized union storage.
 
 use crate::codegen::traits::file_writer::FileInfo;
-use crate::ir::types::{IrObject, IrTypeExpr};
+use crate::ir::types::{IrObject, IrOperation, IrProperty, IrTypeExpr};
 
 /// Relative path of the private crate-local Serde support module.
 pub(crate) const SERDE_RUNTIME_PATH: &str = "src/serde_runtime.rs";
@@ -21,6 +21,8 @@ const UNION_MAP: &str = include_str!("union_map.rs.txt");
 /// Tracks dependencies and private runtime helpers used by emitted models.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SerdeSupportUsage {
+    pub(crate) nullable: bool,
+    pub(crate) deserialize_optional: bool,
     pub(crate) needs_serde_json: bool,
     pub(crate) buf_value: bool,
     pub(crate) internal_tag: bool,
@@ -36,9 +38,12 @@ impl SerdeSupportUsage {
     pub(crate) fn note_type(&mut self, expr: &IrTypeExpr) {
         match expr {
             IrTypeExpr::Any | IrTypeExpr::Union(_) => self.needs_serde_json = true,
+            IrTypeExpr::Nullable(inner) => {
+                self.nullable = true;
+                self.note_type(inner);
+            }
             IrTypeExpr::Array(inner)
             | IrTypeExpr::Map(inner)
-            | IrTypeExpr::Nullable(inner)
             | IrTypeExpr::ScalarEnum {
                 representation: inner,
                 ..
@@ -50,12 +55,41 @@ impl SerdeSupportUsage {
         }
     }
 
+    pub(crate) fn note_property(&mut self, property: &IrProperty) {
+        self.nullable |= property.nullable;
+        self.note_type(&property.type_expr);
+    }
+
     pub(crate) fn note_record(&mut self, object: &IrObject) {
         for property in object.properties.values() {
-            self.note_type(&property.type_expr);
+            self.note_property(property);
         }
         if let Some(additional) = &object.additional_properties {
             self.note_type(additional);
+        }
+    }
+
+    /// Inline HTTP types can need the public wrapper without any model file.
+    pub(crate) fn note_operation(&mut self, op: &IrOperation) {
+        for param in &op.parameters {
+            self.note_type(&param.type_expr);
+        }
+        if let Some(body) = &op.request_body {
+            for expr in body.content.values() {
+                self.note_type(expr);
+            }
+        }
+        for response in &op.responses {
+            for expr in response
+                .content
+                .values()
+                .chain(response.item_content.values())
+            {
+                self.note_type(expr);
+            }
+            for header in response.headers.values() {
+                self.note_type(&header.type_expr);
+            }
         }
     }
 

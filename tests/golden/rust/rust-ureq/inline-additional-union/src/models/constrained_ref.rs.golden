@@ -5,7 +5,8 @@
 
 #[derive(Debug, Clone)]
 pub struct ConstrainedRef {
-    pub additional_properties: std::collections::HashMap<String, Option<Vec<super::Choice>>>,
+    pub additional_properties: std::collections::HashMap<String,
+    crate::runtime::Nullable<Vec<super::Choice>>>,
 }
 
 impl serde::Serialize for ConstrainedRef {
@@ -18,7 +19,7 @@ impl serde::Serialize for ConstrainedRef {
 impl<'de> serde::Deserialize<'de> for ConstrainedRef {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
     D::Error> {
-        < std::collections::HashMap<String, Option<Vec<super::Choice>>> as serde::Deserialize >::deserialize(
+        < std::collections::HashMap<String, crate::runtime::Nullable<Vec<super::Choice>>> as serde::Deserialize >::deserialize(
         deserializer,).map(| additional_properties | Self {additional_properties})
     }
 }

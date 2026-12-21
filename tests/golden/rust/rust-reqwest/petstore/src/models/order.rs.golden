@@ -10,20 +10,20 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Order {
     /// Complete flag
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub complete: Option<bool>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub complete: crate::runtime::OptionalNullable<bool>,
     /// Order ID
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub id: Option<i64>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub id: crate::runtime::OptionalNullable<i64>,
     /// Pet ID
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub pet_id: Option<i64>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub pet_id: crate::runtime::OptionalNullable<i64>,
     /// Quantity
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub quantity: Option<i32>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub quantity: crate::runtime::OptionalNullable<i32>,
     /// Ship date
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub ship_date: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub status: Option<super::OrderStatus>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub ship_date: crate::runtime::OptionalNullable<String>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub status: crate::runtime::OptionalNullable<super::OrderStatus>,
 }

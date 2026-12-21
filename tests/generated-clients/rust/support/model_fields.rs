@@ -1,7 +1,81 @@
 use rust_model_fields::models::{
-    Adjacent, Base, Derived, Payload, RequiredExtended, Restricted, SharedItems, VariantA,
+    Adjacent, Base, Derived, Extended, OpenRecord, Payload, RequiredExtended, Restricted,
+    SharedItems, VariantA,
 };
+use rust_model_fields::runtime::{Nullable, OptionalNullable};
 use serde_json::{Value, from_value, json, to_value};
+
+#[test]
+fn optional_fields_preserve_explicit_null_only_when_nullable() {
+    for (wire, expected) in [
+        (json!({}), OptionalNullable::Missing),
+        (json!({"value": null}), OptionalNullable::Null),
+        (
+            json!({"value": "present"}),
+            OptionalNullable::Value("present".to_string()),
+        ),
+    ] {
+        let base: Base = from_value(wire.clone()).unwrap();
+        assert_eq!(base.value, expected);
+        assert_eq!(to_value(base).unwrap(), wire);
+
+        let extended: Extended = from_value(wire.clone()).unwrap();
+        assert_eq!(extended.base_alias.value, expected);
+        assert_eq!(to_value(extended).unwrap(), wire);
+    }
+}
+
+#[test]
+fn optional_fields_reject_null_when_non_nullable() {
+    assert!(from_value::<Base>(json!({"note": null})).is_err());
+    assert!(from_value::<Extended>(json!({"note": null})).is_err());
+    assert!(from_value::<Extended>(json!({"try": null})).is_err());
+}
+
+#[test]
+fn missing_is_not_a_standalone_json_value() {
+    assert!(to_value(OptionalNullable::<String>::Missing).is_err());
+}
+
+#[test]
+fn borrowing_and_mapping_do_not_change_presence() {
+    // A missing field does not need a default instance of its payload.
+    let missing = OptionalNullable::<VariantA>::default();
+    assert!(missing.as_ref().map(|v| &v.label).is_missing());
+    let mut null = OptionalNullable::<String>::Null;
+    assert!(null.as_mut().map(|s| s.len()).is_null());
+    let mut value = Nullable::Value(String::from("a"));
+    value.as_mut().map(|s| s.push('b'));
+    assert_eq!(value.as_ref().map(String::as_str), Nullable::Value("ab"));
+    assert_eq!(to_value(value).unwrap(), json!("ab"));
+}
+
+#[test]
+fn open_record_distinguishes_missing_arrays_null_items_and_nullable_extra_values() {
+    for (wire, labels) in [
+        (
+            json!({"revision": null, "flag": null}),
+            OptionalNullable::Missing,
+        ),
+        (
+            json!({"revision": null, "flag": null, "labels": null}),
+            OptionalNullable::Null,
+        ),
+        (
+            json!({"revision": null, "flag": null, "labels": [null, "one"]}),
+            OptionalNullable::Value(vec![Nullable::Null, Nullable::Value("one".to_string())]),
+        ),
+    ] {
+        let record: OpenRecord = from_value(wire.clone()).unwrap();
+        assert_eq!(record.revision, Nullable::Null);
+        assert_eq!(record.labels, labels);
+        assert_eq!(record.note, None);
+        assert_eq!(record.additional_properties["flag"], Nullable::Null);
+        assert_eq!(to_value(record).unwrap(), wire);
+    }
+    assert!(from_value::<OpenRecord>(json!({"revision": 1, "note": null})).is_err());
+    assert!(from_value::<OpenRecord>(json!({"flag": false})).is_err());
+}
 
 fn nullable_payload() -> Value {
     json!({
@@ -20,24 +94,70 @@ fn nullable_payload() -> Value {
 fn required_nulls_are_serialized_but_absent_optional_fields_are_omitted() {
     let wire = nullable_payload();
     let object: VariantA = from_value(wire.clone()).unwrap();
-    assert_eq!(object.value, None);
-    assert_eq!(object.label, None);
-    assert_eq!(object.items, None);
+    assert_eq!(object.value, Nullable::Null);
+    assert_eq!(object.label, Nullable::Null);
+    assert_eq!(object.items, Nullable::Null);
     assert_eq!(object.note, None);
+    assert_eq!(object.when_false, OptionalNullable::Missing);
+    assert_eq!(object.other_items, OptionalNullable::Missing);
     assert_eq!(to_value(object).unwrap(), wire);
 
     let tagged: Payload = from_value(wire.clone()).unwrap();
     assert!(matches!(
         tagged,
         Payload::A {
-            value: None,
-            label: None,
-            items: None,
+            value: Nullable::Null,
+            label: Nullable::Null,
+            items: Nullable::Null,
             note: None,
+            when_false: OptionalNullable::Missing,
+            other_items: OptionalNullable::Missing,
             ..
         }
     ));
     assert_eq!(to_value(tagged).unwrap(), wire);
+}
+
+#[test]
+fn explicit_nulls_in_optional_one_of_and_alias_survive_plain_and_tagged_decoding() {
+    let mut wire = nullable_payload();
+    wire["when_false"] = Value::Null;
+    wire["other_items"] = Value::Null;
+    let object: VariantA = from_value(wire.clone()).unwrap();
+    assert_eq!(object.when_false, OptionalNullable::Null);
+    assert_eq!(object.other_items, OptionalNullable::Null);
+    assert_eq!(to_value(object).unwrap(), wire);
+
+    let tagged: Payload = from_value(wire.clone()).unwrap();
+    assert!(matches!(
+        tagged,
+        Payload::A {
+            when_false: OptionalNullable::Null,
+            other_items: OptionalNullable::Null,
+            ..
+        }
+    ));
+    assert_eq!(to_value(tagged).unwrap(), wire);
+}
+
+#[test]
+fn plain_and_tagged_fields_enforce_non_nullable_and_required_constraints() {
+    let mut missing = nullable_payload();
+    missing.as_object_mut().unwrap().remove("box").unwrap();
+    assert!(from_value::<VariantA>(missing.clone()).is_err());
+    assert!(from_value::<Payload>(missing).is_err());
+
+    for (key, invalid) in [
+        ("box", Value::Null),
+        ("note", Value::Null),
+        ("when_false", json!(false)),
+        ("other_items", json!([null])),
+    ] {
+        let mut wire = nullable_payload();
+        wire[key] = invalid;
+        assert!(from_value::<VariantA>(wire.clone()).is_err(), "{key}");
+        assert!(from_value::<Payload>(wire).is_err(), "{key}");
+    }
 }
 
 #[test]
@@ -62,8 +182,19 @@ fn populated_fields_keep_keyword_and_colliding_wire_keys_distinct() {
     wire["label"] = json!("text");
     wire["items"] = json!(["one"]);
     wire["note"] = json!("optional");
+    wire["when_false"] = json!("no");
+    wire["other_items"] = json!(["two"]);
 
     let object: VariantA = from_value(wire.clone()).unwrap();
+    assert_eq!(object.value, Nullable::Value(1.25));
+    assert_eq!(object.label, Nullable::Value("text".to_string()));
+    assert_eq!(object.items, Nullable::Value(vec!["one".to_string()]));
+    assert_eq!(object.note.as_deref(), Some("optional"));
+    assert_eq!(object.when_false, OptionalNullable::Value("no".to_string()));
+    assert_eq!(
+        object.other_items,
+        OptionalNullable::Value(vec!["two".to_string()])
+    );
     assert_eq!(object.r#box, "first");
     assert_eq!(object.r#try, "second");
     assert_eq!(object.self_, "third");
@@ -76,6 +207,8 @@ fn populated_fields_keep_keyword_and_colliding_wire_keys_distinct() {
         r#try,
         self_,
         self_2,
+        when_false: OptionalNullable::Value(description),
+        other_items: OptionalNullable::Value(other_items),
         ..
     } = &tagged
     else {
@@ -85,22 +218,25 @@ fn populated_fields_keep_keyword_and_colliding_wire_keys_distinct() {
     assert_eq!(r#try, "second");
     assert_eq!(self_, "third");
     assert_eq!(self_2, "fourth");
+    assert_eq!(description, "no");
+    assert_eq!(other_items, &["two"]);
     assert_eq!(to_value(tagged).unwrap(), wire);
 }
 
 #[test]
 fn all_of_can_require_a_nullable_key_without_changing_the_base() {
-    let base: Base = from_value(json!({})).unwrap();
-    assert_eq!(to_value(base).unwrap(), json!({}));
-    for value in [Value::Null, json!("present")] {
+    for (value, expected) in [
+        (Value::Null, Nullable::Null),
+        (json!("present"), Nullable::Value("present".to_string())),
+    ] {
         let wire = json!({"value": value, "note": "retained"});
         let derived: Derived = from_value(wire.clone()).unwrap();
-        assert_eq!(derived.value.as_deref(), value.as_str());
+        assert_eq!(derived.value, expected);
         assert_eq!(to_value(derived).unwrap(), wire);
-    }
-    for value in [Value::Null, json!("present")] {
+
         let wire = json!({"value": value, "note": "retained", "try": 7});
         let record: RequiredExtended = from_value(wire.clone()).unwrap();
+        assert_eq!(record.value, expected);
         assert_eq!(record.r#try, Some(7));
         assert_eq!(to_value(record).unwrap(), wire);
     }
@@ -120,7 +256,7 @@ fn all_of_recognizes_the_same_type_through_different_aliases() {
     for value in [Value::Null, json!(["present"])] {
         let wire = json!({"items": value});
         let record: SharedItems = from_value(wire.clone()).unwrap();
-        assert_eq!(record.items.is_none(), value.is_null());
+        assert_eq!(matches!(record.items, Nullable::Null), value.is_null());
         assert_eq!(to_value(record).unwrap(), wire);
     }
     let error = from_value::<SharedItems>(json!({})).unwrap_err();
@@ -144,6 +280,10 @@ fn adjacent_payload_can_reuse_the_outer_tag_name() {
     for kind in [Value::Null, json!("inner")] {
         let wire = json!({"kind": "record", "payload": {"kind": kind, "box": "value"}});
         let decoded: Adjacent = from_value(wire.clone()).unwrap();
+        let Adjacent::Record { kind: inner, .. } = &decoded else {
+            panic!("expected the record variant");
+        };
+        assert_eq!(matches!(inner, Nullable::Null), kind.is_null());
         assert_eq!(to_value(decoded).unwrap(), wire);
     }
     let missing = json!({"kind": "record", "payload": {"box": "value"}});
@@ -215,13 +355,16 @@ fn internally_tagged_numbers_before_the_tag_decode_like_direct_fields() {
         "18446744073709551616",
     ] {
         let raw = payload(literal);
-        let expected = from_str::<VariantA>(&raw).unwrap().value.unwrap();
+        let Nullable::Value(expected) = from_str::<VariantA>(&raw).unwrap().value else {
+            panic!("expected a non-null number for {raw}");
+        };
         for decoded in [
             from_str(&raw).unwrap(),
             from_reader(raw.as_bytes()).unwrap(),
         ] {
             let Payload::A {
-                value: Some(value), ..
+                value: Nullable::Value(value),
+                ..
             } = decoded
             else {
                 panic!("expected numeric variant for {raw}");
@@ -261,7 +404,7 @@ fn internally_tagged_binary_prefix_distinguishes_floats_from_maps() {
     assert!(matches!(
         decoded,
         Payload::A {
-            value: Some(2.5),
+            value: Nullable::Value(2.5),
             ..
         }
     ));
@@ -314,7 +457,6 @@ fn adjacently_tagged_handles_tag_first_content_first_seq_and_error_cases() {
 
 #[test]
 fn disjoint_all_of_with_alias_round_trips_and_rejects_duplicate_fields() {
-    use rust_model_fields::models::Extended;
     use serde_json::{from_str, to_string};
 
     for raw in [
@@ -335,4 +477,5 @@ fn disjoint_all_of_with_alias_round_trips_and_rejects_duplicate_fields() {
     );
 
     assert!(from_str::<Extended>(r#"{"note":"a","note":"b"}"#).is_err());
+    assert!(from_str::<Extended>(r#"{"value":null,"value":"b"}"#).is_err());
 }

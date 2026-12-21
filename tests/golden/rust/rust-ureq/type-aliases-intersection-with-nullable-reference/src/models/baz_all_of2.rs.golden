@@ -10,6 +10,6 @@ use serde::{Deserialize, Serialize};
 pub struct BazAllOf2 {
     /// Metadata (nullable)
     #[serde(rename = "metaData")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub meta_data: Option<super::Bar>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub meta_data: crate::runtime::OptionalNullable<super::Bar>,
 }

@@ -9,22 +9,28 @@ use serde::{Deserialize, Serialize};
 pub struct VariantA {
     #[serde(rename = "box")]
     pub r#box: String,
-    #[schema(required = true)]
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub items: super::ItemsAlias,
     pub kind: String,
-    #[schema(required = true)]
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub label: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[schema(inline, required = true)]
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub label: crate::runtime::Nullable<String>,
+    #[schema(nullable = false)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub note: Option<String>,
+    #[schema(inline, required = false)]
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub other_items: crate::runtime::OptionalNullable<Vec<String>>,
     #[serde(rename = "self")]
     pub self_: String,
     #[serde(rename = "self_")]
     pub self_2: String,
     #[serde(rename = "try")]
     pub r#try: String,
-    #[schema(required = true)]
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub value: Option<f64>,
+    #[schema(inline, required = true)]
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub value: crate::runtime::Nullable<f64>,
+    #[schema(inline, required = false)]
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub when_false: crate::runtime::OptionalNullable<String>,
 }

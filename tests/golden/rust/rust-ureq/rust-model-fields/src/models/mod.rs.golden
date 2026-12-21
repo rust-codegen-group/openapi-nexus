@@ -25,6 +25,8 @@ mod items_alias;
 pub use items_alias::*;
 mod maybe_items;
 pub use maybe_items::*;
+mod open_record;
+pub use open_record::*;
 mod payload;
 pub use payload::*;
 mod required_extended_all_of2;

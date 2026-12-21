@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub struct AdjacentRecordPayload {
     #[serde(rename = "box")]
     pub r#box: String,
-    #[schema(required = true)]
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub kind: Option<String>,
+    #[schema(inline, required = true)]
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub kind: crate::runtime::Nullable<String>,
 }

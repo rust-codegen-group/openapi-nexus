@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// Object with inline object properties
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InlineObjectTest {
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub config: Option<super::InlineObjectTestConfig>,
     pub metadata: super::InlineObjectTestMetadata,
 }

@@ -60,13 +60,13 @@ impl<'de> serde::Deserialize<'de> for PetWithMetadata {
                 let __f1: String =
                 serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(1usize, &self))?;
                 let __f2: Option<super::Priority> =
-                serde::de::SeqAccess::next_element::<Option<super::Priority>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 let __f3: super::PetStatus =
                 serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(3usize, &self))?;
                 let __f4: Option<String> =
-                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 let __f5: Option<String> =
-                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 std::result::Result::Ok(PetWithMetadata {
                     pet: super::Pet {
                         id: __f0,
@@ -133,10 +133,10 @@ impl<'de> serde::Deserialize<'de> for PetWithMetadata {
                 }
                 let mut __f0: Option<i64> = std::option::Option::None;
                 let mut __f1: Option<String> = std::option::Option::None;
-                let mut __f2: Option<Option<super::Priority>> = std::option::Option::None;
+                let mut __f2: Option<super::Priority> = std::option::Option::None;
                 let mut __f3: Option<super::PetStatus> = std::option::Option::None;
-                let mut __f4: Option<Option<String>> = std::option::Option::None;
-                let mut __f5: Option<Option<String>> = std::option::Option::None;
+                let mut __f4: Option<String> = std::option::Option::None;
+                let mut __f5: Option<String> = std::option::Option::None;
                 while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                     match __field {
                         __Field::F0 => {
@@ -182,10 +182,7 @@ impl<'de> serde::Deserialize<'de> for PetWithMetadata {
                 }
                 let __f0 = __f0.ok_or_else(|| serde::de::Error::missing_field("id"))?;
                 let __f1 = __f1.ok_or_else(|| serde::de::Error::missing_field("name"))?;
-                let __f2 = __f2.flatten();
                 let __f3 = __f3.ok_or_else(|| serde::de::Error::missing_field("status"))?;
-                let __f4 = __f4.flatten();
-                let __f5 = __f5.flatten();
                 std::result::Result::Ok(PetWithMetadata {
                     pet: super::Pet {
                         id: __f0,

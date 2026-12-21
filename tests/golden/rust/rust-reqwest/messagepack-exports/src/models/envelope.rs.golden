@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 pub struct Envelope {
     pub items: Vec<super::Packet>,
     #[serde(rename = "maybe-count")]
-    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::messagepack_runtime::deserialize_present")]
-    pub maybe_count: Option<Option<i64>>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub revision: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub maybe_count: crate::runtime::OptionalNullable<i64>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub revision: crate::runtime::Nullable<i64>,
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub seq: Option<i64>,
 }

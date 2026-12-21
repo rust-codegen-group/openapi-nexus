@@ -6,7 +6,7 @@
 #[derive(Debug, Clone)]
 pub struct ConstrainedInline {
     pub additional_properties: std::collections::HashMap<String,
-    Option<Vec<super::ConstrainedInlineAdditionalPropertyItem>>>,
+    crate::runtime::Nullable<Vec<super::ConstrainedInlineAdditionalPropertyItem>>>,
 }
 
 impl serde::Serialize for ConstrainedInline {
@@ -19,7 +19,7 @@ impl serde::Serialize for ConstrainedInline {
 impl<'de> serde::Deserialize<'de> for ConstrainedInline {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
     D::Error> {
-        < std::collections::HashMap<String, Option<Vec<super::ConstrainedInlineAdditionalPropertyItem>>> as serde::Deserialize >::deserialize(
+        < std::collections::HashMap<String, crate::runtime::Nullable<Vec<super::ConstrainedInlineAdditionalPropertyItem>>> as serde::Deserialize >::deserialize(
         deserializer,).map(| additional_properties | Self {additional_properties})
     }
 }

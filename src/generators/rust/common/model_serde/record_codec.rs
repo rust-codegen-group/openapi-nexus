@@ -11,49 +11,65 @@ use sigil_stitch::spec::{
     where_spec::GenericParamSpec,
 };
 
+use crate::generators::rust::common::record_shape::PropertyKind;
 use crate::generators::type_application;
-
-/// Presence and serialization/deserialization semantics of one declared field.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FieldMode {
-    /// Required field (`T`, required nullable `Option<T>`, or required nullable alias).
-    /// Always serialized; missing key errors with `missing_field`.
-    Required,
-    /// Required raw value wrapped in `Option<InnerTy>`.
-    /// Always serialized; decodes `InnerTy` and wraps in `Some(...)`.
-    RequiredWrapped,
-    /// Optional `Option<InnerTy>` collapsing absent and `null` to `None`.
-    /// Omitted when `None`; decodes `Option<InnerTy>` and flattens.
-    OptionalCollapse,
-    /// Optional `Option<InnerTy>` preserving absence vs explicit `null`
-    /// (`Option<Option<T>>`, optional nullable alias, or optional raw).
-    /// Omitted when `None`; decodes `InnerTy` directly into `Option<InnerTy>`.
-    OptionalPresence,
-}
-
-impl FieldMode {
-    pub(super) fn is_always_serialized(self) -> bool {
-        matches!(self, Self::Required | Self::RequiredWrapped)
-    }
-}
 
 /// One declared field participating in a flat single-pass map codec.
 pub(super) struct FieldBinding {
     /// Wire key name (exact JSON / MessagePack map key).
     pub(super) wire: String,
-    /// Full Rust field type (e.g. `String`, `Option<String>`, `Option<Option<String>>`).
+    /// Full Rust field type, including any presence or nullability wrapper.
     pub(super) field_type: TypeName,
-    /// Type passed to `next_value` / `BufDeserializer` for `RequiredWrapped` and
-    /// `OptionalPresence` (the type inside the outer `Option<...>`).
-    pub(super) decode_type: TypeName,
-    /// Presence semantics.
-    pub(super) mode: FieldMode,
+    pub(super) kind: PropertyKind,
     /// Expression yielding a shared reference to the field value during `Serialize`.
     pub(super) serialize_ref: CodeBlock,
-    /// Expression on which `.is_some()` can be called directly (without extra `&` / parens).
+    /// Expression on which presence checks can be called directly.
     pub(super) access_expr: CodeBlock,
     /// Unique local slot variable name during `Deserialize` (e.g. `"__f0"`).
     pub(super) slot: String,
+}
+
+impl FieldBinding {
+    /// Count explicit nulls as entries. Only missing fields shorten the map.
+    fn presence_check(&self) -> Option<Result<CodeBlock, SigilStitchError>> {
+        match self.kind {
+            PropertyKind::Required | PropertyKind::RequiredNullable => None,
+            PropertyKind::Optional => Some(sigil_quote!(RustLang {
+                $C(self.access_expr.clone()).is_some()
+            })),
+            PropertyKind::OptionalNullable => Some(sigil_quote!(RustLang {
+                !$C(self.access_expr.clone()).is_missing()
+            })),
+        }
+    }
+
+    /// Serialize a present field through the same codec that decodes its value.
+    fn emit_entry(
+        &self,
+        entry: impl FnOnce(CodeBlock) -> Result<CodeBlock, SigilStitchError>,
+    ) -> Result<CodeBlock, SigilStitchError> {
+        match self.kind {
+            PropertyKind::Required | PropertyKind::RequiredNullable => {
+                entry(self.serialize_ref.clone())
+            }
+            PropertyKind::Optional => {
+                let write = entry(sigil_quote!(RustLang { __v })?)?;
+                sigil_quote!(RustLang {
+                    if let std::option::Option::Some(__v) = $C(self.serialize_ref.clone()) {
+                        $C(write)
+                    }
+                })
+            }
+            PropertyKind::OptionalNullable => {
+                let write = entry(self.serialize_ref.clone())?;
+                sigil_quote!(RustLang {
+                    if !$C(self.access_expr.clone()).is_missing() {
+                        $C(write)
+                    }
+                })
+            }
+        }
+    }
 }
 
 /// Optional `additionalProperties` map participating in a flat single-pass codec.
@@ -117,17 +133,12 @@ pub(super) fn emit_serialize_map_body(
     internal_tag: Option<(&str, &str)>,
     serializer_ident: &str,
 ) -> Result<CodeBlock, SigilStitchError> {
-    let always_count = usize::from(internal_tag.is_some())
-        + fields
-            .iter()
-            .filter(|f| f.mode.is_always_serialized())
-            .count();
-    let optional_accesses: Vec<&CodeBlock> = fields
+    let optional_checks = fields
         .iter()
-        .filter(|f| !f.mode.is_always_serialized())
-        .map(|f| &f.access_expr)
-        .collect();
-    let has_optional = !optional_accesses.is_empty();
+        .filter_map(FieldBinding::presence_check)
+        .collect::<Result<Vec<_>, _>>()?;
+    let always_count = usize::from(internal_tag.is_some()) + fields.len() - optional_checks.len();
+    let has_optional = !optional_checks.is_empty();
     let base_len = format!("{always_count}usize");
 
     let len_decl = if let Some(add) = additional {
@@ -138,8 +149,8 @@ pub(super) fn emit_serialize_map_body(
             } $else {
                 let __len: usize = $L(base_len.as_str()) + $C(add_access.clone()).len();
             }
-            $for(opt_access in &optional_accesses) {
-                if $C((*opt_access).clone()).is_some() {
+            $for(check in optional_checks) {
+                if $C(check) {
                     __len += 1;
                 }
             }
@@ -151,8 +162,8 @@ pub(super) fn emit_serialize_map_body(
             } $else {
                 let __len: usize = $L(base_len.as_str());
             }
-            $for(opt_access in &optional_accesses) {
-                if $C((*opt_access).clone()).is_some() {
+            $for(check in optional_checks) {
+                if $C(check) {
                     __len += 1;
                 }
             }
@@ -219,19 +230,11 @@ pub(super) fn emit_serialize_map_body(
         let field_entries: Vec<CodeBlock> = fields
             .iter()
             .map(|f| {
-                let wire = f.wire.as_str();
-                let val_ref = &f.serialize_ref;
-                if f.mode.is_always_serialized() {
+                f.emit_entry(|value| {
                     sigil_quote!(RustLang {
-                        serde::ser::SerializeMap::serialize_entry(&mut __map, $S(wire), $C(val_ref.clone()))?;
+                        serde::ser::SerializeMap::serialize_entry(&mut __map, $S(&f.wire), $C(value))?;
                     })
-                } else {
-                    sigil_quote!(RustLang {
-                        if let std::option::Option::Some(__v) = $C(val_ref.clone()) {
-                            serde::ser::SerializeMap::serialize_entry(&mut __map, $S(wire), __v)?;
-                        }
-                    })
-                }
+                })
             })
             .collect::<Result<_, _>>()?;
 
@@ -264,19 +267,11 @@ pub(super) fn emit_serialize_map_body(
     let field_entries: Vec<CodeBlock> = fields
         .iter()
         .map(|f| {
-            let wire = f.wire.as_str();
-            let val_ref = &f.serialize_ref;
-            if f.mode.is_always_serialized() {
+            f.emit_entry(|value| {
                 sigil_quote!(RustLang {
-                    serde::ser::SerializeStruct::serialize_field(&mut __state, $S(wire), $C(val_ref.clone()))?;
+                    serde::ser::SerializeStruct::serialize_field(&mut __state, $S(&f.wire), $C(value))?;
                 })
-            } else {
-                sigil_quote!(RustLang {
-                    if let std::option::Option::Some(__v) = $C(val_ref.clone()) {
-                        serde::ser::SerializeStruct::serialize_field(&mut __state, $S(wire), __v)?;
-                    }
-                })
-            }
+            })
         })
         .collect::<Result<_, _>>()?;
 
@@ -303,26 +298,19 @@ pub(super) fn emit_deserialize_seq_body(
         .enumerate()
         .map(|(idx, f)| {
             let idx_lit = format!("{idx}usize");
-            match f.mode {
-                FieldMode::Required => sigil_quote!(RustLang {
+            match f.kind {
+                PropertyKind::Required | PropertyKind::RequiredNullable => sigil_quote!(RustLang {
                     let $N(&f.slot): $T(f.field_type.clone()) =
                         serde::de::SeqAccess::next_element(&mut __seq)?
                             .ok_or_else(|| serde::de::Error::invalid_length($L(idx_lit.as_str()), &self))?;
                 }),
-                FieldMode::RequiredWrapped => sigil_quote!(RustLang {
-                    let $N(&f.slot): $T(f.field_type.clone()) = std::option::Option::Some(
-                        serde::de::SeqAccess::next_element::<$T(f.decode_type.clone())>(&mut __seq)?
-                            .ok_or_else(|| serde::de::Error::invalid_length($L(idx_lit.as_str()), &self))?,
-                    );
-                }),
-                FieldMode::OptionalCollapse => sigil_quote!(RustLang {
+                PropertyKind::Optional => sigil_quote!(RustLang {
                     let $N(&f.slot): $T(f.field_type.clone()) =
-                        serde::de::SeqAccess::next_element::<$T(f.field_type.clone())>(&mut __seq)?
-                            .flatten();
+                        serde::de::SeqAccess::next_element(&mut __seq)?;
                 }),
-                FieldMode::OptionalPresence => sigil_quote!(RustLang {
+                PropertyKind::OptionalNullable => sigil_quote!(RustLang {
                     let $N(&f.slot): $T(f.field_type.clone()) =
-                        serde::de::SeqAccess::next_element::<$T(f.decode_type.clone())>(&mut __seq)?;
+                        serde::de::SeqAccess::next_element(&mut __seq)?.unwrap_or_default();
                 }),
             }
         })
@@ -520,12 +508,13 @@ pub(super) fn emit_deserialize_map_body(
     let slot_decls: Vec<CodeBlock> = fields
         .iter()
         .map(|f| {
-            let slot_ty = match f.mode {
-                FieldMode::Required | FieldMode::OptionalCollapse => {
-                    TypeName::optional(f.field_type.clone())
-                }
-                FieldMode::RequiredWrapped => TypeName::optional(f.decode_type.clone()),
-                FieldMode::OptionalPresence => f.field_type.clone(),
+            // The slot's Option tracks whether the key has already appeared.
+            // For Option<T> fields, next_value must read T, not Option<T>.
+            let slot_ty = match f.kind {
+                PropertyKind::Required
+                | PropertyKind::RequiredNullable
+                | PropertyKind::OptionalNullable => TypeName::optional(f.field_type.clone()),
+                PropertyKind::Optional => f.field_type.clone(),
             };
             sigil_quote!(RustLang {
                 let mut $N(&f.slot): $T(slot_ty) = std::option::Option::None;
@@ -599,19 +588,14 @@ pub(super) fn emit_deserialize_map_body(
 
     let finalize_stmts: Vec<CodeBlock> = fields
         .iter()
-        .filter_map(|f| match f.mode {
-            FieldMode::Required => Some(sigil_quote!(RustLang {
+        .filter_map(|f| match f.kind {
+            PropertyKind::Required | PropertyKind::RequiredNullable => Some(sigil_quote!(RustLang {
                 let $N(&f.slot) = $N(&f.slot).ok_or_else(|| serde::de::Error::missing_field($S(&f.wire)))?;
             })),
-            FieldMode::RequiredWrapped => Some(sigil_quote!(RustLang {
-                let $N(&f.slot) = std::option::Option::Some(
-                    $N(&f.slot).ok_or_else(|| serde::de::Error::missing_field($S(&f.wire)))?,
-                );
+            PropertyKind::OptionalNullable => Some(sigil_quote!(RustLang {
+                let $N(&f.slot) = $N(&f.slot).unwrap_or_default();
             })),
-            FieldMode::OptionalCollapse => Some(sigil_quote!(RustLang {
-                let $N(&f.slot) = $N(&f.slot).flatten();
-            })),
-            FieldMode::OptionalPresence => None,
+            PropertyKind::Optional => None,
         })
         .collect::<Result<_, _>>()?;
 

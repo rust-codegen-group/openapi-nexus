@@ -9,12 +9,12 @@ use serde::{Deserialize, Serialize};
 /// Object with all optional properties
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AllOptionalProperties {
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub optional_array: Option<Vec<super::AllOptionalPropertiesOptionalArrayItem>>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub optional_inline: Option<super::AllOptionalPropertiesOptionalInline>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub optional_reference: Option<super::User>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub optional_string: Option<String>,
 }

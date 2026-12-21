@@ -2,6 +2,7 @@
 
 use http_message_pack_fixture::HttpMessagePackFixtureError;
 use http_message_pack_fixture::models::{Kind, Record};
+use http_message_pack_fixture::runtime::OptionalNullable;
 use test_server::msgpack_wire::fixmap;
 
 pub(super) fn check_conflict(error: &HttpMessagePackFixtureError, media: &str) {
@@ -54,6 +55,6 @@ pub(super) fn record() -> Record {
         id: 7,
         kind: Kind::Second,
         payload: vec![0x00, 0xff],
-        label: Some(None),
+        label: OptionalNullable::Null,
     }
 }

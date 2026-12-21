@@ -9,18 +9,18 @@ use serde::{Deserialize, Serialize};
 /// Pet model
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Pet {
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub category: Option<super::Category>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub category: crate::runtime::OptionalNullable<super::Category>,
     /// Pet ID
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub id: Option<i64>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub id: crate::runtime::OptionalNullable<i64>,
     /// Pet name
     pub name: String,
     /// Photo URLs
     pub photo_urls: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub status: Option<super::PetStatus>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub status: crate::runtime::OptionalNullable<super::PetStatus>,
     /// Pet tags
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub tags: Option<Vec<super::Tag>>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub tags: crate::runtime::OptionalNullable<Vec<super::Tag>>,
 }
