@@ -1,10 +1,7 @@
 // Each generated module only uses the adapters needed by its schema graph.
 #![allow(dead_code)]
 
-use std::{
-    collections::{HashMap, HashSet},
-    io,
-};
+use std::{collections::HashSet, io};
 
 use rmp::Marker;
 
@@ -297,7 +294,7 @@ impl Writer {
 
     pub(crate) fn write_map<T>(
         &mut self,
-        values: &HashMap<String, T>,
+        values: &Dictionary<T>,
         encode: impl Fn(&mut Self, &T) -> Result<(), Error>,
     ) -> Result<(), Error> {
         self.write_map_len(values.len())?;
@@ -307,7 +304,7 @@ impl Writer {
     /// Reject any `additional_properties` key that collides with a declared record field.
     pub(crate) fn check_additional_keys<T>(
         declared: &[&str],
-        values: &HashMap<String, T>,
+        values: &Dictionary<T>,
     ) -> Result<(), Error> {
         if let Some(key) = values
             .keys()
@@ -319,15 +316,13 @@ impl Writer {
         Ok(())
     }
 
-    /// Write sorted dictionary entries directly without cloning keys.
+    /// Write dictionary entries in the configured order without cloning keys.
     pub(crate) fn write_additional_entries<T>(
         &mut self,
-        values: &HashMap<String, T>,
+        values: &Dictionary<T>,
         encode: impl Fn(&mut Self, &T) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let mut entries: Vec<(&str, &T)> = values.iter().map(|(k, v)| (k.as_str(), v)).collect();
-        entries.sort_unstable_by_key(|&(k, _)| k);
-        for (key, value) in entries {
+        for (key, value) in dictionary_entries(values) {
             self.write_string(key)?;
             encode(self, value).map_err(|source| Error::Entry {
                 key: key.to_owned(),
@@ -689,9 +684,9 @@ impl<'a> Reader<'a> {
     pub(crate) fn read_map<T>(
         &mut self,
         decode: impl Fn(&mut Self) -> Result<T, Error>,
-    ) -> Result<HashMap<String, T>, Error> {
+    ) -> Result<Dictionary<T>, Error> {
         let len = self.enter_map()?;
-        let mut out = HashMap::with_capacity(len.min(256));
+        let mut out = new_dictionary(len.min(256));
         for _ in 0..len {
             let key = match self.read_key_str() {
                 Ok(key) => key,
@@ -711,7 +706,7 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn insert_entry<T>(
         &mut self,
-        map: &mut HashMap<String, T>,
+        map: &mut Dictionary<T>,
         key: &'a str,
         decode: impl Fn(&mut Self) -> Result<T, Error>,
     ) -> Result<(), Error> {

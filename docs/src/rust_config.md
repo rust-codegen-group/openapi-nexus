@@ -150,6 +150,49 @@ usable alternative. For example, `self` and `self_` become `self_` and
 original spelling. Custom Rust transports can use `emit_multipart_parts` with
 the complete part list to match the request model's collision handling.
 
+## Dictionary order
+
+`map_type` selects the Rust representation of `additionalProperties` dictionaries,
+including nested maps, HTTP payloads and `additional_properties` on records.
+JSON objects have no standard key order. Choose the mode that matches the API:
+
+| `map_type` | Generated type | JSON output for keys inserted as `z, a, b` | MessagePack output |
+| --- | --- | --- | --- |
+| `"hashmap"` (default) | `std::collections::HashMap<String, T>` | Unspecified | `a, b, z` |
+| `"indexmap"` | `indexmap::IndexMap<String, T>` | `z, a, b` | `z, a, b` |
+| `"btreemap"` | `std::collections::BTreeMap<String, T>` | `a, b, z` | `a, b, z` |
+
+For example, if the server assigns columns in the order it receives choices,
+preserve insertion order:
+
+```toml
+[rust-aioduct]
+map_type = "indexmap"
+```
+
+For deterministic ascending string keys instead, set `map_type = "btreemap"`
+or pass `--generator-config rust-aioduct.map_type=btreemap`. `BTreeMap` needs
+no additional crate. The same settings work under `[rust-reqwest]` and
+`[rust-ureq]`.
+
+Changing modes changes public Rust types. Use `Default::default()` for an empty
+dictionary or collect entries from an ordered iterator. Converting an existing
+`HashMap` cannot recover its original insertion order. Ordering applies within
+each dictionary, not to the placement of declared struct fields relative to
+extra keys or to arbitrary JSON values.
+
+If you construct `RustGeneratorConfig` directly in Rust, add
+`map_type: Default::default()` to exhaustive struct literals to keep `HashMap`.
+Existing TOML files need no migration.
+
+In `indexmap` mode the generated crate uses `indexmap` 2 with `serde` and
+`std` (for the default hasher). JSON clients use `serde_json` 1.0.113 or newer
+with `preserve_order` so that selecting a union member and removing its tag
+keep the remaining keys in order. That feature alone does not order a
+`HashMap`. If you set `workspace_deps = "full"`, enable
+these features at the workspace root, and enable `utoipa/indexmap` if using
+utoipa schemas.
+
 ## Untagged Union Deserialization
 
 Untagged unions keep their existing typed variants and untagged serialization.

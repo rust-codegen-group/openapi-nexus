@@ -1,0 +1,15 @@
+[package]
+name = "rust-ordered-maps"
+version = "0.1.0"
+edition = "2024"
+description = "Generated Rust SDK."
+
+[dependencies]
+aioduct = { version = "0.2", features = ["tokio", "rustls", "rustls-ring", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde-xml-rs = "0.8.2"
+serde_repr = "0.1"
+rmp = "0.8"
+indexmap = { features = ["serde", "std"], version = "2" }
+serde_json = { features = ["preserve_order"], version = "1.0.113" }
+utoipa = { features = ["indexmap"], version = "6" }

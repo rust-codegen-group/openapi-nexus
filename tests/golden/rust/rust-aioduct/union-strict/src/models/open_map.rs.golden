@@ -18,7 +18,7 @@ impl serde::Serialize for OpenMap {
 impl<'de> serde::Deserialize<'de> for OpenMap {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
     D::Error> {
-        < std::collections::HashMap<String, super::OpaqueFirst> as serde::Deserialize >::deserialize(
+        <std::collections::HashMap<String, super::OpaqueFirst> as serde::Deserialize >::deserialize(
         deserializer,).map(| additional_properties | Self {additional_properties})
     }
 }

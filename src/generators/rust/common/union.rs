@@ -21,8 +21,8 @@ use crate::generators::union_match::{JsonShape, UnionMemberMatch, plan_members};
 use crate::generators::union_wire::UnionWirePlan;
 use crate::ir::types::{IrSchema, IrSpec, IrUnion};
 
-use super::config::{ExtraDeriveConfig, RustGeneratorConfig, UntaggedUnionStrategy};
-use super::emit_models::{build_utoipa_one_of_impl, rust_model_type, union_variant_name};
+use super::config::{ExtraDeriveConfig, RustGeneratorConfig, RustMapType, UntaggedUnionStrategy};
+use super::emit_models::{build_utoipa_one_of_impl, union_variant_name};
 use super::matching::MatchPlan;
 use super::model_serde::{SerdeSupportUsage, union_map::IntegerMap, union_object};
 use super::tagged_wire::TaggedWirePlans;
@@ -51,7 +51,10 @@ pub(super) fn emit_union(
             .enumerate()
             .map(|(index, member)| {
                 usage.note_type(member);
-                (union_variant_name(member, index), rust_model_type(member))
+                (
+                    union_variant_name(member, index),
+                    config.map_type.model_type(member, ir),
+                )
             })
             .collect()
     };
@@ -98,7 +101,7 @@ pub(super) fn emit_union(
             }
         }
         let keys = union_object::Keys::for_members(&members, ir);
-        let map = IntegerMap::plan(&members, variants.len(), ir);
+        let map = IntegerMap::plan(&members, variants.len(), ir, config.map_type);
         let strict = config.untagged_union_strategy == UntaggedUnionStrategy::Strict;
         let ambiguous = format!("ambiguous untagged union {name}: multiple concrete members match");
         let unmatched = format!("value does not match any member of untagged union {name}");
@@ -138,6 +141,11 @@ pub(super) fn emit_union(
         } else if let Some(map) = &map {
             usage.union_map = true;
             map.read(&unmatched)?
+        } else if config.map_type != RustMapType::HashMap {
+            usage.ordered_union_value = true;
+            sigil_quote!(RustLang {
+                let candidate = serde::de::DeserializeSeed::deserialize(crate::serde_runtime::UNION_VALUE, deserializer)?;
+            })?
         } else {
             sigil_quote!(RustLang {
                 let candidate = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;

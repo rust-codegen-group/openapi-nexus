@@ -18,7 +18,7 @@ impl serde::Serialize for OpenTreeMap {
 impl<'de> serde::Deserialize<'de> for OpenTreeMap {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
     D::Error> {
-        < std::collections::HashMap<String, super::OpenTree> as serde::Deserialize >::deserialize(
+        <std::collections::HashMap<String, super::OpenTree> as serde::Deserialize >::deserialize(
         deserializer,).map(| additional_properties | Self {additional_properties})
     }
 }

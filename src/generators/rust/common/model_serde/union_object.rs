@@ -75,7 +75,6 @@ impl<'a> Keys<'a> {
             let names = &[$for(name in names; separator = ", ") { $S(*name) }];
             let fields = crate::serde_runtime::read_union_fields(
                 deserializer, names, $S(unmatched),
-                |value| if let serde_json::Value::Object(map) = value { Some(map) } else { None },
                 $C(fallback),
             )?;
         })

@@ -1,0 +1,26 @@
+[messagepack]
+exports = ["Input", "OpenRecord"]
+
+[rust-aioduct]
+crate_name = "rust-ordered-maps"
+map_type = "indexmap"
+
+[rust-aioduct.utoipa]
+enabled = true
+dependency = '"6"'
+
+[rust-reqwest]
+crate_name = "rust-ordered-maps"
+map_type = "indexmap"
+
+[rust-reqwest.utoipa]
+enabled = true
+dependency = '"6"'
+
+[rust-ureq]
+crate_name = "rust-ordered-maps"
+map_type = "indexmap"
+
+[rust-ureq.utoipa]
+enabled = true
+dependency = '"6"'

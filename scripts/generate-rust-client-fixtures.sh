@@ -36,12 +36,13 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   profile="${fields[3]:-}"
   [[ "$name" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || fail "invalid output basename: $name"
   [[ "$fixture" =~ ^[a-z0-9_-]+\.(yaml|yml|json)$ && -f "$fixtures/$fixture" ]] || fail "invalid or missing fixture: $fixture"
-  case "$profile" in standard|policies|messagepack-exports|messagepack-exports-reject-unknown|http-messagepack|http-websocket|utoipa-messagepack) ;; *) fail "invalid config profile: $profile" ;; esac
+  case "$profile" in standard|policies|ordered-maps|messagepack-exports|messagepack-exports-reject-unknown|http-messagepack|http-websocket|utoipa-messagepack) ;; *) fail "invalid config profile: $profile" ;; esac
   keys=' '
   for option in "${fields[@]:4}"; do
     key="${option%%=*}"
     case "$option" in
       crate_name=*) [[ "${option#*=}" =~ ^[a-z][a-z0-9_-]*$ ]] || fail "invalid crate name: $option" ;;
+      map_type=hashmap|map_type=indexmap|map_type=btreemap) ;;
       untagged_union_strategy=firstMatch|untagged_union_strategy=strict|untagged_union_strategy=raw|tagged_union_strategy=firstMatch|tagged_union_strategy=strict|tagged_union_strategy=raw) ;;
       *) fail "invalid generator option: $option" ;;
     esac
@@ -76,6 +77,7 @@ for row in "${rows[@]}"; do
   case "${fields[3]}" in
     standard) config="$root/tests/generated-clients/config.toml" ;;
     policies) config="$rust/union-policies.toml" ;;
+    ordered-maps) config="$rust/ordered-maps.toml" ;;
     messagepack-exports) config="$rust/messagepack-exports.toml" ;;
     messagepack-exports-reject-unknown) config="$rust/messagepack-exports-reject-unknown.toml" ;;
     http-messagepack) config="$rust/http-messagepack.toml" ;;

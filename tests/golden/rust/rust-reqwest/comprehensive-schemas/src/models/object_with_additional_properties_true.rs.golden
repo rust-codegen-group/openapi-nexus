@@ -93,7 +93,8 @@ impl<'de> serde::Deserialize<'de> for ObjectWithAdditionalPropertiesTrue {
                 }
                 let mut __f0: Option<String> = std::option::Option::None;
                 let mut __additional: std::collections::HashMap<String,
-                serde_json::Value> = std::collections::HashMap::with_capacity(serde::de::MapAccess::size_hint(&__map).unwrap_or(0).saturating_sub(1usize).min(4096usize));
+                serde_json::Value> = std::collections::HashMap::with_capacity(serde::de::MapAccess::size_hint(&__map).unwrap_or(0)
+                .saturating_sub(1usize).min(4096usize));
                 while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                     match __field {
                         __Field::F0 => {

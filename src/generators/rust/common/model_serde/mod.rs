@@ -26,11 +26,9 @@ use sigil_stitch::spec::{
     type_spec::{TypeSpec, TypeSpecBuilder},
 };
 
-use crate::generators::type_application;
 use crate::ir::types::{IrIntersection, IrObject, IrSchema, IrSpec, IrTypeExpr};
 
 use super::config::{ExtraDeriveConfig, RustGeneratorConfig};
-use super::emit_models::{property_type, rust_model_type};
 use super::field_names::FieldNames;
 use super::record_shape::property_kind;
 use super::tagged_wire::TaggedWirePlans;
@@ -72,7 +70,8 @@ pub(super) fn emit_object_with_additional(
 ) -> Result<FileSpec, SigilStitchError> {
     let utoipa = has_utoipa_derive(extra);
     let type_name = schema.name.to_pascal_case();
-    let additional_val_ty = rust_model_type(additional_expr);
+    let map_type = ctx.config.map_type;
+    let value_type = map_type.model_type(additional_expr, ctx.ir);
 
     let mut declaration = manual_declaration(schema, TypeKind::Struct, extra, utoipa);
     let mut names = FieldNames::for_record(true);
@@ -82,7 +81,7 @@ pub(super) fn emit_object_with_additional(
     for (wire, prop) in &obj.properties {
         let field_name = names.allocate(wire);
         let (kind, base) = property_kind(prop, ctx.ir);
-        let field_type = property_type(kind, base);
+        let field_type = map_type.property_type(kind, base, ctx.ir);
         let mut field =
             FieldSpec::builder(&field_name, field_type.clone()).visibility(Visibility::Public);
         if let Some(description) = &prop.description {
@@ -106,14 +105,13 @@ pub(super) fn emit_object_with_additional(
         struct_field_slots.push((field_name, slot));
     }
 
-    let map_ty = type_application(
-        TypeName::qualified("std::collections", "HashMap"),
-        vec![TypeName::primitive("String"), additional_val_ty.clone()],
-    );
     declaration = declaration.add_field(
-        FieldSpec::builder("additional_properties", map_ty)
-            .visibility(Visibility::Public)
-            .build()?,
+        FieldSpec::builder(
+            "additional_properties",
+            map_type.dictionary(value_type.clone()),
+        )
+        .visibility(Visibility::Public)
+        .build()?,
     );
 
     let (ser_body, de_body) = if field_bindings.is_empty() {
@@ -121,7 +119,7 @@ pub(super) fn emit_object_with_additional(
             serde::Serialize::serialize(&self.additional_properties, serializer)
         })?;
         let de = sigil_quote!(RustLang {
-            <std::collections::HashMap<String, $T(additional_val_ty.clone())> as serde::Deserialize>::deserialize(
+            <$T(map_type.dictionary(value_type)) as serde::Deserialize>::deserialize(
                 deserializer,
             )
             .map(|additional_properties| Self { additional_properties })
@@ -129,7 +127,8 @@ pub(super) fn emit_object_with_additional(
         (ser, de)
     } else {
         let additional = AdditionalBinding {
-            value_type: additional_val_ty,
+            map_type,
+            value_type,
             serialize_ref: sigil_quote!(RustLang { &self.additional_properties })?,
             access_expr: sigil_quote!(RustLang { self.additional_properties })?,
             slot: "__additional".to_owned(),
@@ -197,7 +196,7 @@ pub(super) fn emit_intersection(
         } else {
             names.allocate(&format!("member_{i}"))
         };
-        let member_ty = rust_model_type(member);
+        let member_ty = ctx.config.map_type.model_type(member, ctx.ir);
         declaration = declaration.add_field(
             FieldSpec::builder(&field_name, member_ty.clone())
                 .visibility(Visibility::Public)

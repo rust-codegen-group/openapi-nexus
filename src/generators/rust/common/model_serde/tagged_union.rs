@@ -12,7 +12,6 @@ use sigil_stitch::spec::{
     modifiers::{TypeKind, Visibility},
 };
 
-use crate::generators::type_application;
 use crate::ir::types::{IrSchema, IrTaggedUnion};
 
 use super::flat_plan::FlatRecordPlan;
@@ -27,9 +26,7 @@ use super::{
     manual_declaration, wrap_map_visitor, wrap_struct_visitor,
 };
 use crate::generators::rust::common::config::ExtraDeriveConfig;
-use crate::generators::rust::common::emit_models::{
-    property_type, resolve_object, rust_model_type, tagged_union_variants,
-};
+use crate::generators::rust::common::emit_models::{resolve_object, tagged_union_variants};
 use crate::generators::rust::common::field_names::FieldNames;
 use crate::generators::rust::common::record_shape::{PropertyKind, property_kind};
 
@@ -37,7 +34,7 @@ enum VariantShape {
     Unit,
     InlineStruct {
         fields: Vec<InlineFieldSpec>,
-        additional: Option<TypeName>,
+        additional: Option<AdditionalBinding>,
     },
     Tuple {
         payload_type: TypeName,
@@ -104,7 +101,7 @@ pub(in super::super) fn emit_tagged_union(
                 }
                 usage.note_property(prop);
                 let (kind, base) = property_kind(prop, ctx.ir);
-                let field_type = property_type(kind, base);
+                let field_type = ctx.config.map_type.property_type(kind, base, ctx.ir);
                 case = case.record_payload_field(
                     FieldSpec::builder(&rust_name, field_type.clone())
                         .visibility(Visibility::Inherited)
@@ -118,18 +115,29 @@ pub(in super::super) fn emit_tagged_union(
                 });
             }
             let additional = if let Some(add_expr) = &obj.additional_properties {
+                usage.dictionary = true;
                 usage.note_type(add_expr);
-                let val_ty = rust_model_type(add_expr);
-                let map_ty = type_application(
-                    TypeName::importable("std::collections", "HashMap"),
-                    vec![TypeName::primitive("String"), val_ty.clone()],
-                );
+                let map_type = ctx.config.map_type;
+                let value_type = map_type.model_type(add_expr, ctx.ir);
                 case = case.record_payload_field(
-                    FieldSpec::builder("additional_properties", map_ty)
-                        .visibility(Visibility::Inherited)
-                        .build()?,
+                    FieldSpec::builder(
+                        "additional_properties",
+                        map_type.dictionary(value_type.clone()),
+                    )
+                    .visibility(Visibility::Inherited)
+                    .build()?,
                 );
-                Some(val_ty)
+                let access = match tagging {
+                    TaggingForm::Internal => sigil_quote!(RustLang { __additional })?,
+                    TaggingForm::Adjacent { .. } => sigil_quote!(RustLang { self.__additional })?,
+                };
+                Some(AdditionalBinding {
+                    map_type,
+                    value_type,
+                    serialize_ref: access.clone(),
+                    access_expr: access,
+                    slot: "__additional".to_owned(),
+                })
             } else {
                 None
             };
@@ -144,7 +152,10 @@ pub(in super::super) fn emit_tagged_union(
             }
         } else {
             usage.note_type(&variant.content_type);
-            let payload_type = rust_model_type(&variant.content_type);
+            let payload_type = ctx
+                .config
+                .map_type
+                .model_type(&variant.content_type, ctx.ir);
             case = case.positional_payload(payload_type.clone());
             let flat_plan = match tagging {
                 TaggingForm::Internal => FlatRecordPlan::for_expr(
@@ -417,25 +428,14 @@ fn emit_internal_tagged_serde(
                         slot,
                     });
                 }
-                let add_binding = additional
-                    .as_ref()
-                    .map(|val_ty| -> Result<AdditionalBinding, SigilStitchError> {
-                        Ok(AdditionalBinding {
-                            value_type: val_ty.clone(),
-                            serialize_ref: sigil_quote!(RustLang { __additional })?,
-                            access_expr: sigil_quote!(RustLang { __additional })?,
-                            slot: "__additional".to_owned(),
-                        })
-                    })
-                    .transpose()?;
                 let ser_body = emit_serialize_map_body(
                     v_name,
                     &bindings,
-                    add_binding.as_ref(),
+                    additional.as_ref(),
                     Some((tag_wire, v_wire)),
                     "serializer",
                 )?;
-                let has_add = add_binding.is_some();
+                let has_add = additional.is_some();
                 ser_arms.push(sigil_quote!(RustLang {
                     Self::$N(v_name) {
                         $C_each(pat_fields)
@@ -457,7 +457,7 @@ fn emit_internal_tagged_serde(
                 })?;
                 let de_body = emit_deserialize_map_body(
                     &bindings,
-                    add_binding.as_ref(),
+                    additional.as_ref(),
                     Some(tag_wire),
                     construct,
                 )?;
@@ -827,34 +827,14 @@ fn emit_adjacent_tagged_serde(
                     });
                 }
 
-                let add_binding = additional
-                    .as_ref()
-                    .map(|val_ty| -> Result<AdditionalBinding, SigilStitchError> {
-                        Ok(AdditionalBinding {
-                            value_type: val_ty.clone(),
-                            serialize_ref: sigil_quote!(RustLang { self.__additional })?,
-                            access_expr: sigil_quote!(RustLang { self.__additional })?,
-                            slot: "__additional".to_owned(),
-                        })
-                    })
-                    .transpose()?;
-                let has_add = add_binding.is_some();
-                if let Some(val_ty) = additional {
-                    let add_map_ty = type_application(
-                        TypeName::qualified("std::collections", "HashMap"),
-                        vec![TypeName::primitive("String"), val_ty.clone()],
-                    );
+                let has_add = additional.is_some();
+                if let Some(add) = additional {
                     payload_struct_fields
-                        .push(sigil_quote!(RustLang { __additional: &'a $T(add_map_ty), })?);
+                        .push(sigil_quote!(RustLang { __additional: &'a $T(add.dictionary()), })?);
                     payload_init_fields.push(sigil_quote!(RustLang { __additional })?);
                 }
-                let inner_ser = emit_serialize_map_body(
-                    v_name,
-                    &bindings,
-                    add_binding.as_ref(),
-                    None,
-                    "__ser",
-                )?;
+                let inner_ser =
+                    emit_serialize_map_body(v_name, &bindings, additional.as_ref(), None, "__ser")?;
                 ser_arms.push(sigil_quote!(RustLang {
                     Self::$N(v_name) {
                         $C_each(pat_fields)
@@ -900,12 +880,12 @@ fn emit_adjacent_tagged_serde(
                 })?;
                 let inner_map = emit_deserialize_map_body(
                     &bindings,
-                    add_binding.as_ref(),
+                    additional.as_ref(),
                     None,
                     construct.clone(),
                 )?;
                 let variant_expecting = format!("struct variant {type_name}::{v_name}");
-                let inner_de = if add_binding.is_none() {
+                let inner_de = if additional.is_none() {
                     let inner_seq = emit_deserialize_seq_body(&bindings, construct)?;
                     let field_wires: Vec<&str> = bindings.iter().map(|b| b.wire.as_str()).collect();
                     wrap_struct_visitor(

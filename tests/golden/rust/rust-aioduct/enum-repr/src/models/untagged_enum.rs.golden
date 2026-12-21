@@ -21,7 +21,7 @@ impl<'de> serde::Deserialize<'de> for UntaggedEnum {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let names = &["field1", "field2", "field3", "field4"];
         let fields = crate::serde_runtime::read_union_fields(
-        deserializer, names, "value does not match any member of untagged union UntaggedEnum", | value | if let serde_json::Value::Object(map) = value {Some(map)} else {None}, None,)?;
+        deserializer, names, "value does not match any member of untagged union UntaggedEnum", None,)?;
         let mut selected = None;
         if selected.is_none() && fields[0].as_ref().is_some_and(| _item | __nexus_matches_0(_item))
          && fields[1].as_ref().is_some_and(| _item | __nexus_matches_1(_item)) {

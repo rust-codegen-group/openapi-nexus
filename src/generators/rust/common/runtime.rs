@@ -8,7 +8,7 @@ use sigil_stitch::prelude::{CodeLang, TypeName, sigil_quote};
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::modifiers::{DeclarationContext, Visibility};
 
-use super::config::RustGeneratorConfig;
+use super::config::{RustGeneratorConfig, RustMapType};
 use super::emit_api::{HttpApi, HttpFormatMode};
 use super::messagepack;
 use super::model_serde::has_utoipa_derive;
@@ -18,6 +18,18 @@ use super::{RustBackend, websocket};
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::generators::request_inputs::RequestInputPlan;
 use crate::generators::{ArtifactKind, GeneratorError};
+
+impl RustMapType {
+    /// The streaming JSON and MessagePack readers share the same allocation
+    /// policy. Only hash-based dictionaries can reserve a bounded size hint.
+    pub(super) fn dictionary_runtime(self) -> &'static str {
+        match self {
+            Self::HashMap => include_str!("runtime/dictionary_hashmap.rs.txt"),
+            Self::IndexMap => include_str!("runtime/dictionary_indexmap.rs.txt"),
+            Self::BTreeMap => include_str!("runtime/dictionary_btreemap.rs.txt"),
+        }
+    }
+}
 
 // The quote macro treats Rust doc comments in fragments as attributes.
 pub(super) fn doc(text: &str) -> Result<CodeBlock, SigilStitchError> {

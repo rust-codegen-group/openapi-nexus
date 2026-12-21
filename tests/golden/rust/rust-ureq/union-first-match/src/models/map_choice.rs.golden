@@ -15,7 +15,7 @@ pub enum MapChoice {
 impl<'de> serde::Deserialize<'de> for MapChoice {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let additional_properties = crate::serde_runtime::read_union_map(
-        deserializer, "value does not match any member of untagged union MapChoice", | value | if let serde_json::Value::Object(map) = value {Some(map)} else {None}, | value | value.as_i64(),)?;
+        deserializer, "value does not match any member of untagged union MapChoice", | value | value.as_i64(),)?;
         let mut selected = None;
         if selected.is_none() && additional_properties.values().all(| item | matches!(*item, 1)) {
             selected = Some(0);

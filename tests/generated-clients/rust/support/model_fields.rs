@@ -6,6 +6,27 @@ use rust_model_fields::runtime::{Nullable, OptionalNullable};
 use serde_json::{Value, from_value, json, to_value};
 
 #[test]
+fn sorted_choices_round_trip_even_when_a_marker_key_becomes_first() {
+    // This target runs without the IndexMap client's preserve_order feature.
+    use rust_btree_maps::models::InputChoice;
+    let input = r#"{"choices":{"z":"first","$serde_json::private::Number":"1"}}"#;
+    let selected: InputChoice = serde_json::from_str(input).unwrap();
+    let wire = serde_json::to_string(&selected).unwrap();
+    assert_eq!(
+        wire,
+        r#"{"choices":{"$serde_json::private::Number":"1","z":"first"}}"#
+    );
+    let decoded: InputChoice = serde_json::from_str(&wire).unwrap();
+    assert_eq!(serde_json::to_string(&decoded).unwrap(), wire);
+    let singleton = r#"{"choices":{"$serde_json::private::Number":"1"}}"#;
+    let decoded: InputChoice = serde_json::from_str(singleton).unwrap();
+    assert_eq!(serde_json::to_string(&decoded).unwrap(), singleton);
+    for number in ["1.5", "18446744073709551616"] {
+        assert!(serde_json::from_str::<InputChoice>(number).is_err());
+    }
+}
+
+#[test]
 fn optional_fields_preserve_explicit_null_only_when_nullable() {
     for (wire, expected) in [
         (json!({}), OptionalNullable::Missing),

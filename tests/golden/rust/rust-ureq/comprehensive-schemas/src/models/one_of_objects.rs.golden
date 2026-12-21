@@ -18,7 +18,7 @@ impl<'de> serde::Deserialize<'de> for OneOfObjects {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let names = &["active", "id", "metadata", "name", "user"];
         let fields = crate::serde_runtime::read_union_fields(
-        deserializer, names, "value does not match any member of untagged union OneOfObjects", | value | if let serde_json::Value::Object(map) = value {Some(map)} else {None}, None,)?;
+        deserializer, names, "value does not match any member of untagged union OneOfObjects", None,)?;
         let mut selected = None;
         if selected.is_none() && fields[0].as_ref().is_none_or(| _item | __nexus_matches_0(_item))
          && fields[1].as_ref().is_some_and(| _item | __nexus_matches_1(_item))

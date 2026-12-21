@@ -4,7 +4,7 @@
 use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::prelude::{CodeBlock, TypeName, sigil_quote};
 
-use super::super::emit_models::rust_model_type;
+use super::super::config::RustMapType;
 use crate::generators::union_match::{JsonShape, UnionMemberMatch};
 use crate::ir::types::{IrSchemaKind, IrSpec, IrTypeExpr};
 
@@ -18,6 +18,7 @@ impl<'a> IntegerMap<'a> {
         members: &'a [UnionMemberMatch],
         count: usize,
         ir: &IrSpec,
+        map_type: RustMapType,
     ) -> Option<Self> {
         if members.len() != count {
             return None;
@@ -60,7 +61,7 @@ impl<'a> IntegerMap<'a> {
                 .collect::<Option<Vec<_>>>()?;
             // Out-of-range matches must still run the selected member decoder
             // and surface its error, not turn into a failed structural match.
-            let ty = rust_model_type(object.additional_properties.as_ref()?);
+            let ty = map_type.model_type(object.additional_properties.as_ref()?, ir);
             let method = if ty == TypeName::primitive("i64") && numbers.iter().all(|n| n.is_i64()) {
                 "as_i64"
             } else if ty == TypeName::primitive("u64") && numbers.iter().all(|n| n.is_u64()) {
@@ -83,7 +84,6 @@ impl<'a> IntegerMap<'a> {
         sigil_quote!(RustLang {
             let additional_properties = crate::serde_runtime::read_union_map(
                 deserializer, $S(unmatched),
-                |value| if let serde_json::Value::Object(map) = value { Some(map) } else { None },
                 |value| value.$N(self.accessor)(),
             )?;
         })

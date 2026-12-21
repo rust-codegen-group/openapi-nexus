@@ -24,8 +24,7 @@ use crate::generators::response_names::{
     response_entry_name as response_variant_name, response_match_rank,
 };
 use crate::ir::types::{
-    IrOperation, IrParameter, IrRequestBody, IrResponse, IrSchemaKind, IrSpec, IrTypeExpr,
-    ParameterLocation,
+    IrOperation, IrParameter, IrRequestBody, IrResponse, IrSpec, IrTypeExpr, ParameterLocation,
 };
 use heck::{ToPascalCase, ToSnakeCase};
 use sigil_stitch::code_block::{CodeBlock, CodeBlockBuilder};
@@ -42,8 +41,8 @@ use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
 use sigil_stitch::type_name::TypeName;
 
-use super::config::ExtraDeriveConfig;
-use super::emit_models::{nullable_type, rust_type_str, rust_type_str_qualified};
+use super::config::{ExtraDeriveConfig, RustMapType};
+use super::emit_models::nullable_type;
 use super::field_names::FieldNames;
 use super::messagepack;
 use super::transport::TransportPlan;
@@ -104,10 +103,32 @@ pub fn generate_api_files(
 pub(crate) type MethodBodyEmitter<'a> =
     dyn Fn(&OpPlan<'_>, Option<&BodyBinding>) -> Result<CodeBlock, SigilStitchError> + 'a;
 
+/// Resolve the same dictionary representation when planning bindings and
+/// emitting method signatures. Standalone public planning helpers retain the
+/// default representation used by custom backends.
+#[derive(Clone, Copy)]
+struct HttpTypes<'a> {
+    ir: &'a IrSpec,
+    map_type: RustMapType,
+}
+
+impl<'a> HttpTypes<'a> {
+    fn default_for(ir: &'a IrSpec) -> Self {
+        Self {
+            ir,
+            map_type: RustMapType::default(),
+        }
+    }
+
+    fn qualified(self, expr: &IrTypeExpr) -> String {
+        self.map_type.rust_type_str_qualified(expr, self.ir)
+    }
+}
+
 /// Allocate operation and response names once, before splitting by tag. The
 /// SDK-wide error declaration borrows the very same plans as the dispatchers.
 pub(in crate::generators::rust) struct HttpApi<'a> {
-    ir: &'a IrSpec,
+    types: HttpTypes<'a>,
     inputs: &'a RequestInputPlan,
     transport: Option<&'a TransportPlan<'a>>,
     mode: HttpFormatMode,
@@ -121,12 +142,16 @@ impl<'a> HttpApi<'a> {
         transport: Option<&'a TransportPlan<'a>>,
     ) -> Self {
         let mode = transport.map_or(HttpFormatMode::JsonOnly, TransportPlan::http_format_mode);
-        Self {
+        let types = HttpTypes {
             ir,
+            map_type: transport.map(TransportPlan::map_type).unwrap_or_default(),
+        };
+        Self {
+            types,
             inputs,
             transport,
             mode,
-            operations: plan_operations(ir, inputs, mode),
+            operations: plan_operations(types, inputs, mode),
         }
     }
 
@@ -135,7 +160,7 @@ impl<'a> HttpApi<'a> {
     }
 
     pub(super) fn error_body(&self) -> Result<CodeBlock, SigilStitchError> {
-        error_body(self.ir, &self.operations)
+        error_body(self.types.ir, &self.operations)
     }
 
     pub(in crate::generators::rust) fn files(
@@ -166,7 +191,7 @@ impl<'a> HttpApi<'a> {
             let body = emit_api_file(
                 tag,
                 ops,
-                self.ir,
+                self.types,
                 config,
                 response_extra_derives,
                 self.inputs,
@@ -227,7 +252,7 @@ fn group_by_tag<'p, 'ir>(plans: &'p [OpPlan<'ir>]) -> BTreeMap<&'ir str, Vec<&'p
 fn emit_api_file(
     tag: &str,
     plans: &[&OpPlan<'_>],
-    ir: &IrSpec,
+    types: HttpTypes<'_>,
     config: &RustBackendConfig,
     response_extra_derives: Option<&ExtraDeriveConfig>,
     request_inputs: &RequestInputPlan,
@@ -338,7 +363,7 @@ fn emit_api_file(
     for (plan, method_name) in plans.iter().zip(&method_names) {
         body.add_line();
         let primary_override = if format_mode == HttpFormatMode::MessagePackOnly {
-            messagepack_request_body_only(plan, ir)
+            messagepack_request_body_only(plan, types)
         } else {
             None
         };
@@ -347,13 +372,13 @@ fn emit_api_file(
             method_name,
             primary_override.as_ref(),
             config,
-            ir,
+            types,
             request_inputs,
             body_emitter,
         )?);
         if format_mode == HttpFormatMode::JsonAndMessagePack
             && let Some(alternative) =
-                messagepack_request_alternative(plan, method_name, ir, &mut used_method_names)
+                messagepack_request_alternative(plan, method_name, types, &mut used_method_names)
         {
             body.add_line();
             body.add_code(emit_operation(
@@ -361,7 +386,7 @@ fn emit_api_file(
                 &alternative.method_name,
                 Some(&alternative),
                 config,
-                ir,
+                types,
                 request_inputs,
                 body_emitter,
             )?);
@@ -478,7 +503,7 @@ pub fn plan_operation<'a>(
 ) -> OpPlan<'a> {
     plan_operation_with_format(
         op,
-        ir,
+        HttpTypes::default_for(ir),
         request_inputs,
         HttpFormatMode::JsonOnly,
         &mut HashSet::new(),
@@ -488,17 +513,19 @@ pub fn plan_operation<'a>(
 // Both the shared ErrorBody declaration and every tag's response dispatch use
 // this allocation order. An operation exposed under two tags owns one variant.
 fn plan_operations<'a>(
-    ir: &'a IrSpec,
+    types: HttpTypes<'a>,
     request_inputs: &RequestInputPlan,
     format_mode: HttpFormatMode,
 ) -> Vec<OpPlan<'a>> {
     let mut variants = HashSet::from(["Unexpected".to_string()]);
     let mut response_types = HashSet::new();
-    ir.operations
+    types
+        .ir
+        .operations
         .iter()
         .map(|op| {
             let mut plan =
-                plan_operation_with_format(op, ir, request_inputs, format_mode, &mut variants);
+                plan_operation_with_format(op, types, request_inputs, format_mode, &mut variants);
             plan.response_type = unique_variant_name(&plan.response_type, &mut response_types);
             plan
         })
@@ -507,7 +534,7 @@ fn plan_operations<'a>(
 
 fn plan_operation_with_format<'a>(
     op: &'a IrOperation,
-    ir: &'a IrSpec,
+    types: HttpTypes<'_>,
     request_inputs: &RequestInputPlan,
     format_mode: HttpFormatMode,
     variants: &mut HashSet<String>,
@@ -525,7 +552,7 @@ fn plan_operation_with_format<'a>(
     let mut header_params = Vec::new();
     for p in &op.parameters {
         let var_name = unique_name(&p.name.to_snake_case(), &mut used_names);
-        let (rust_type, is_optional) = param_rust_type(p, ir);
+        let (rust_type, is_optional) = plan_parameter(p, types);
         let binding = ParamBinding {
             param: p,
             var_name,
@@ -543,13 +570,13 @@ fn plan_operation_with_format<'a>(
     let body = op
         .request_body
         .as_ref()
-        .and_then(|b| plan_body(op, b, &mut used_names, ir, request_inputs));
+        .and_then(|b| plan_body_with_types(op, b, &mut used_names, types, request_inputs));
 
     let mut typed_responses: Vec<TypedResponse> = op
         .responses
         .iter()
         .filter(|r| is_success_status(&r.status))
-        .filter_map(|r| plan_response_with_format(r, ir, format_mode))
+        .filter_map(|r| plan_response_with_format(r, types, format_mode))
         .collect();
     typed_responses.sort_by_key(|r| response_match_rank(&r.status));
     let mut error_statuses = HashSet::new();
@@ -567,7 +594,7 @@ fn plan_operation_with_format<'a>(
             } else {
                 pick_response_content(r, format_mode)
             };
-            let mut response = plan_error_response_with_content(r, ir, content);
+            let mut response = plan_error_response_with_content(r, types, content);
             response.variant_name =
                 unique_variant_name(&format!("{prefix}{}", response.variant_name), variants);
             response
@@ -577,7 +604,7 @@ fn plan_operation_with_format<'a>(
         op.responses
             .iter()
             .filter(|response| is_success_status(&response.status)),
-        ir,
+        types.ir,
     );
     OpPlan {
         op,
@@ -600,6 +627,22 @@ pub fn plan_body(
     ir: &IrSpec,
     request_inputs: &RequestInputPlan,
 ) -> Option<BodyBinding> {
+    plan_body_with_types(
+        op,
+        b,
+        used_names,
+        HttpTypes::default_for(ir),
+        request_inputs,
+    )
+}
+
+fn plan_body_with_types(
+    op: &IrOperation,
+    b: &IrRequestBody,
+    used_names: &mut HashSet<String>,
+    types: HttpTypes<'_>,
+    request_inputs: &RequestInputPlan,
+) -> Option<BodyBinding> {
     let (media_type, t) = pick_body_content(b)?;
     let encoding = body_encoding(&media_type);
     let rust_type = match encoding {
@@ -607,16 +650,19 @@ pub fn plan_body(
         BodyEncoding::TextPlain => "String".to_string(),
         BodyEncoding::Multipart => request_input_for_operation(request_inputs, op, &media_type)
             .map(|input| format!("crate::models::{}", input.name.to_pascal_case()))
-            .unwrap_or_else(|| rust_type_str_qualified(&t, ir)),
-        _ => rust_type_str_qualified(&t, ir),
+            .unwrap_or_else(|| types.qualified(&t)),
+        BodyEncoding::Json
+        | BodyEncoding::FormUrlEncoded
+        | BodyEncoding::Xml
+        | BodyEncoding::Other(_) => types.qualified(&t),
     };
     let multipart_parts = if encoding == BodyEncoding::Multipart {
-        multipart_parts_for_request_body(b, &media_type, ir).unwrap_or_default()
+        multipart_parts_for_request_body(b, &media_type, types.ir).unwrap_or_default()
     } else {
         Vec::new()
     };
     let multipart_supported = encoding != BodyEncoding::Multipart
-        || multipart_parts_for_request_body(b, &media_type, ir).is_some();
+        || multipart_parts_for_request_body(b, &media_type, types.ir).is_some();
     let var_name = unique_name("body", used_names);
     Some(BodyBinding {
         var_name,
@@ -630,12 +676,12 @@ pub fn plan_body(
 }
 
 pub fn plan_response(r: &IrResponse, ir: &IrSpec) -> Option<TypedResponse> {
-    plan_response_with_format(r, ir, HttpFormatMode::JsonOnly)
+    plan_response_with_format(r, HttpTypes::default_for(ir), HttpFormatMode::JsonOnly)
 }
 
 fn plan_response_with_format(
     r: &IrResponse,
-    ir: &IrSpec,
+    types: HttpTypes<'_>,
     mode: HttpFormatMode,
 ) -> Option<TypedResponse> {
     let (media_type, t) = pick_response_content(r, mode)?;
@@ -643,7 +689,9 @@ fn plan_response_with_format(
     let rust_type = match decoding {
         ResponseDecoding::OctetStream => "Vec<u8>".to_string(),
         ResponseDecoding::TextPlain => "String".to_string(),
-        _ => rust_type_str_qualified(t, ir),
+        ResponseDecoding::Json | ResponseDecoding::Xml | ResponseDecoding::Other(_) => {
+            types.qualified(t)
+        }
     };
     Some(TypedResponse {
         status: r.status.clone(),
@@ -654,12 +702,16 @@ fn plan_response_with_format(
 }
 
 pub fn plan_error_response(r: &IrResponse, ir: &IrSpec) -> ErrorResponse {
-    plan_error_response_with_content(r, ir, pick_response_content(r, HttpFormatMode::JsonOnly))
+    plan_error_response_with_content(
+        r,
+        HttpTypes::default_for(ir),
+        pick_response_content(r, HttpFormatMode::JsonOnly),
+    )
 }
 
 fn plan_error_response_with_content(
     r: &IrResponse,
-    ir: &IrSpec,
+    types: HttpTypes<'_>,
     content: Option<(&str, &IrTypeExpr)>,
 ) -> ErrorResponse {
     let (rust_type, decoding) = match content.filter(|_| !is_bodyless_status(&r.status)) {
@@ -668,7 +720,9 @@ fn plan_error_response_with_content(
             let rust_type = match decoding {
                 ResponseDecoding::OctetStream => TypeName::array(TypeName::primitive("u8")),
                 ResponseDecoding::TextPlain => TypeName::primitive("String"),
-                _ => rust_type_name_qualified(t, ir),
+                ResponseDecoding::Json | ResponseDecoding::Xml | ResponseDecoding::Other(_) => {
+                    types.value_type(t, HttpTypeSite::ErrorBody)
+                }
             };
             (rust_type, Some(decoding))
         }
@@ -684,7 +738,7 @@ fn plan_error_response_with_content(
 
 /// Replace the primary request body with its MessagePack representation when
 /// `[http].formats` selects MessagePack without JSON.
-fn messagepack_request_body_only(plan: &OpPlan<'_>, ir: &IrSpec) -> Option<OpSibling> {
+fn messagepack_request_body_only(plan: &OpPlan<'_>, types: HttpTypes<'_>) -> Option<OpSibling> {
     let default = plan.body.as_ref()?;
     if is_messagepack_media_type(&default.media_type) {
         return None;
@@ -696,7 +750,7 @@ fn messagepack_request_body_only(plan: &OpPlan<'_>, ir: &IrSpec) -> Option<OpSib
         .find(|(media_type, _)| is_messagepack_media_type(media_type))?;
     let body = BodyBinding {
         var_name: default.var_name.clone(),
-        rust_type: rust_type_str_qualified(ty, ir),
+        rust_type: types.qualified(ty),
         media_type: media_type.clone(),
         required: request.required,
         encoding: BodyEncoding::Other(media_type.clone()),
@@ -715,11 +769,11 @@ fn messagepack_request_body_only(plan: &OpPlan<'_>, ir: &IrSpec) -> Option<OpSib
 fn messagepack_request_alternative(
     plan: &OpPlan<'_>,
     primary_name: &str,
-    ir: &IrSpec,
+    types: HttpTypes<'_>,
     used_method_names: &mut HashSet<String>,
 ) -> Option<OpSibling> {
     let default = plan.body.as_ref()?;
-    let body = messagepack_request_body_only(plan, ir)?.body;
+    let body = messagepack_request_body_only(plan, types)?.body;
     let method_name = unique_name(&format!("{primary_name}_msgpack"), used_method_names);
     let doc_note = format!(
         "Sends the request body as `{}`; `{}` sends `{}`.",
@@ -730,38 +784,6 @@ fn messagepack_request_alternative(
         doc_note,
         body,
     })
-}
-
-fn rust_type_name_qualified(expr: &IrTypeExpr, ir: &IrSpec) -> TypeName {
-    rust_type_name(expr, ir, true)
-}
-
-fn rust_type_name(expr: &IrTypeExpr, ir: &IrSpec, qualify_named: bool) -> TypeName {
-    match expr.representation() {
-        IrTypeExpr::Named(name) => {
-            if qualify_named
-                && let Some(schema) = ir.schemas.get(name)
-                && let IrSchemaKind::Alias(inner) = &schema.kind
-                && !matches!(inner, IrTypeExpr::Named(_))
-                && name.to_pascal_case() == rust_type_str(inner)
-            {
-                return rust_type_name(inner, ir, false);
-            }
-            if qualify_named {
-                TypeName::qualified("crate::models", &name.to_pascal_case())
-            } else {
-                TypeName::primitive(&name.to_pascal_case())
-            }
-        }
-        IrTypeExpr::Array(inner) => TypeName::array(rust_type_name(inner, ir, qualify_named)),
-        IrTypeExpr::Map(_) => {
-            // sigil-stitch 0.7.3 may soft-wrap long generic applications; this
-            // fully-qualified raw fragment preserves the existing Rust output.
-            TypeName::raw(&rust_type_str_qualified(expr, ir))
-        }
-        IrTypeExpr::Nullable(inner) => nullable_type(rust_type_name(inner, ir, qualify_named)),
-        other => TypeName::primitive(&rust_type_str(other)),
-    }
 }
 
 pub fn is_success_status(status: &str) -> bool {
@@ -784,7 +806,11 @@ fn parameter_value(p: &IrParameter) -> &IrTypeExpr {
 }
 
 pub fn param_rust_type(p: &IrParameter, ir: &IrSpec) -> (String, bool) {
-    let base = rust_type_str_qualified(parameter_value(p), ir);
+    plan_parameter(p, HttpTypes::default_for(ir))
+}
+
+fn plan_parameter(p: &IrParameter, types: HttpTypes<'_>) -> (String, bool) {
+    let base = types.qualified(parameter_value(p));
     if p.required {
         (base, false)
     } else {
@@ -814,7 +840,7 @@ fn emit_operation(
     method_name: &str,
     sibling: Option<&OpSibling>,
     config: &RustBackendConfig,
-    ir: &IrSpec,
+    types: HttpTypes<'_>,
     request_inputs: &RequestInputPlan,
     body_emitter: &MethodBodyEmitter<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
@@ -871,11 +897,11 @@ fn emit_operation(
     {
         params.push(ParameterSpec::of(
             &binding.var_name,
-            operation_parameter_type(binding, ir),
+            operation_parameter_type(binding, types),
         ));
     }
     if let Some(body) = active_body {
-        let ty = TypeName::reference(operation_body_type(op, body, ir, request_inputs));
+        let ty = TypeName::reference(operation_body_type(op, body, types, request_inputs));
         let ty = if body.required {
             ty
         } else {
@@ -923,8 +949,8 @@ fn emit_operation(
     b.build()
 }
 
-fn operation_parameter_type(binding: &ParamBinding<'_>, ir: &IrSpec) -> TypeName {
-    let mut ty = operation_input_type(parameter_value(binding.param), ir);
+fn operation_parameter_type(binding: &ParamBinding<'_>, types: HttpTypes<'_>) -> TypeName {
+    let mut ty = types.value_type(parameter_value(binding.param), HttpTypeSite::Input);
     if binding.is_optional {
         ty = TypeName::optional(ty);
     }
@@ -944,13 +970,17 @@ fn operation_parameter_type(binding: &ParamBinding<'_>, ir: &IrSpec) -> TypeName
 fn operation_body_type(
     op: &IrOperation,
     body: &BodyBinding,
-    ir: &IrSpec,
+    types: HttpTypes<'_>,
     request_inputs: &RequestInputPlan,
 ) -> TypeName {
     match body.encoding {
         BodyEncoding::OctetStream => TypeName::array(TypeName::primitive("u8")),
         BodyEncoding::TextPlain => TypeName::primitive("String"),
-        _ => {
+        BodyEncoding::Json
+        | BodyEncoding::FormUrlEncoded
+        | BodyEncoding::Xml
+        | BodyEncoding::Multipart
+        | BodyEncoding::Other(_) => {
             if body.encoding == BodyEncoding::Multipart
                 && let Some(input) =
                     request_input_for_operation(request_inputs, op, &body.media_type)
@@ -962,38 +992,43 @@ fn operation_body_type(
                 .as_ref()
                 .expect("planned request body")
                 .content[&body.media_type];
-            operation_input_type(expr, ir)
+            types.value_type(expr, HttpTypeSite::Input)
         }
     }
 }
 
-fn operation_input_type(expr: &IrTypeExpr, ir: &IrSpec) -> TypeName {
-    use crate::generators::type_application;
-    use crate::ir::types::IrPrimitive;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HttpTypeSite {
+    Input,
+    ErrorBody,
+}
 
-    match expr.representation() {
-        IrTypeExpr::Named(name) => {
-            // Keep aliases named like their primitive representation (e.g. String)
-            // referring to the primitive, since the model module omits those aliases.
-            let name_pascal = name.to_pascal_case();
-            if rust_type_str_qualified(expr, ir) == name_pascal {
-                TypeName::primitive(&name_pascal)
-            } else {
-                TypeName::qualified("crate::models", &name_pascal)
+impl HttpTypes<'_> {
+    fn value_type(self, expr: &IrTypeExpr, site: HttpTypeSite) -> TypeName {
+        use crate::ir::types::IrPrimitive;
+
+        match expr.representation() {
+            IrTypeExpr::Array(inner) => TypeName::array(self.value_type(inner, site)),
+            IrTypeExpr::Map(_)
+                if site == HttpTypeSite::ErrorBody && self.map_type == RustMapType::HashMap =>
+            {
+                // sigil-stitch can soft-wrap long generic applications. Preserve
+                // the established flat layout of default error payloads.
+                TypeName::raw(&self.qualified(expr))
             }
+            IrTypeExpr::Map(inner) => self.map_type.dictionary(self.value_type(inner, site)),
+            IrTypeExpr::Nullable(inner) => nullable_type(self.value_type(inner, site)),
+            IrTypeExpr::Primitive(IrPrimitive::Binary) => {
+                TypeName::array(TypeName::primitive("u8"))
+            }
+            IrTypeExpr::Named(_)
+            | IrTypeExpr::Any
+            | IrTypeExpr::Union(_)
+            | IrTypeExpr::Primitive(_)
+            | IrTypeExpr::StringLiteral(_)
+            | IrTypeExpr::StringEnum(_) => self.map_type.qualified_type(expr, self.ir),
+            IrTypeExpr::ScalarEnum { .. } => unreachable!("representation unwraps scalar enums"),
         }
-        IrTypeExpr::Array(inner) => TypeName::array(operation_input_type(inner, ir)),
-        IrTypeExpr::Map(inner) => type_application(
-            TypeName::qualified("std::collections", "HashMap"),
-            vec![
-                TypeName::primitive("String"),
-                operation_input_type(inner, ir),
-            ],
-        ),
-        IrTypeExpr::Nullable(inner) => nullable_type(operation_input_type(inner, ir)),
-        IrTypeExpr::Primitive(IrPrimitive::Binary) => TypeName::array(TypeName::primitive("u8")),
-        IrTypeExpr::Any | IrTypeExpr::Union(_) => TypeName::qualified("serde_json", "Value"),
-        other => TypeName::primitive(&rust_type_str(other)),
     }
 }
 
@@ -1966,7 +2001,11 @@ paths:
         let ir =
             crate::ir::lower::lower(crate::parser::parse_content_yaml(input).unwrap()).unwrap();
         let inputs = RequestInputPlan::empty();
-        let plans = plan_operations(&ir, &inputs, HttpFormatMode::JsonOnly);
+        let plans = plan_operations(
+            HttpTypes::default_for(&ir),
+            &inputs,
+            HttpFormatMode::JsonOnly,
+        );
         let tags = group_by_tag(&plans);
         assert_eq!(
             tags["products"][0].error_responses[0].variant_name,
@@ -2076,11 +2115,11 @@ if let Some(value) = &body.r#try {
             security_schemes: indexmap::IndexMap::new(),
             security: Vec::new(),
         };
-        let payload = rust_type_name_qualified(
+        let payload = HttpTypes::default_for(&ir).value_type(
             &IrTypeExpr::Map(Box::new(IrTypeExpr::Named(
                 "VeryLongErrorPayloadModelNameThatFillsTheRenderWidth".to_string(),
             ))),
-            &ir,
+            HttpTypeSite::ErrorBody,
         );
         let block = sigil_quote!(RustLang {
             $T(payload)

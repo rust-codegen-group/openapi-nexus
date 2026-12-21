@@ -18,6 +18,11 @@ name = "model_fields"
 path = "../support/model_fields.rs"
 
 [[test]]
+name = "ordered_maps"
+path = "../support/ordered_maps/ureq.rs"
+required-features = ["rust-ordered-maps"]
+
+[[test]]
 name = "model_http"
 path = "../support/model_http/ureq.rs"
 
@@ -57,11 +62,15 @@ path = "../support/messagepack_exports_reject_unknown.rs"
 name = "utoipa_messagepack_interop"
 path = "../support/utoipa_messagepack_interop/ureq.rs"
 
+[dependencies]
+rust-ordered-maps = { path = "generated/rust-ordered-maps", optional = true }
+
 [dev-dependencies]
 typed-error-responses-api = { path = "generated/typed-error-responses" }
 rust-error-payload-shapes-api = { path = "generated/rust-error-payload-shapes" }
 nested-nullable-api = { path = "generated/nested-nullable" }
 rust-model-fields = { path = "generated/rust-model-fields" }
+rust-btree-maps = { path = "generated/rust-btree-maps" }
 union-selection-contract = { path = "generated/union-selection" }
 rust-union-first-match = { path = "generated/union-first-match" }
 rust-union-strict = { path = "generated/union-strict" }

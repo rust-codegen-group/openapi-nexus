@@ -266,7 +266,7 @@ pub(crate) fn decode_extensible_from(reader: &mut crate::messagepack_runtime::Re
 Error> {
     let len = reader.enter_map()?;
     let mut decoded_0 = None;
-    let mut additional_properties = std::collections::HashMap::with_capacity(
+    let mut additional_properties = crate::messagepack_runtime::new_dictionary(
     len.saturating_sub(1usize).min(256),);
     for _ in 0..len {
         match reader.read_key_str()? {

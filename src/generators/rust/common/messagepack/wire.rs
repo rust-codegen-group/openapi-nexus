@@ -17,7 +17,7 @@ use super::result;
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::config::UnknownFieldsPolicy;
 use crate::generators::messagepack::{Field, Plan, Record, Shape, TaggedCase, Value};
-use crate::generators::rust::common::config::RustGeneratorConfig;
+use crate::generators::rust::common::config::{RustGeneratorConfig, RustMapType};
 use crate::generators::rust::common::emit_models::{
     AliasRepresentation, alias_representation, integer_enum_variant, string_enum_variant,
     tagged_case_field_names, tagged_union_variants,
@@ -44,6 +44,7 @@ pub(in crate::generators::rust) fn emit_files(
     ir: &IrSpec,
     config: &RustGeneratorConfig,
     header: &str,
+    map_type: RustMapType,
 ) -> Result<Vec<FileInfo>, GeneratorError> {
     let render = || -> Result<String, SigilStitchError> {
         let mut file = FileSpec::builder("messagepack.rs");
@@ -72,12 +73,26 @@ pub(in crate::generators::rust) fn emit_files(
     let body = render().map_err(|source| {
         GeneratorError::emission(ArtifactKind::Runtime, "MessagePack exports", source)
     })?;
+    // Use the crate layout's effective map type: a scalar-only codec must not
+    // refer to indexmap when no generated dictionary needs the dependency.
+    let entries = match map_type {
+        RustMapType::HashMap => include_str!("../runtime/messagepack_hashmap.rs.txt"),
+        RustMapType::IndexMap | RustMapType::BTreeMap => {
+            include_str!("../runtime/messagepack_ordered.rs.txt")
+        }
+    };
+    let runtime = [
+        header,
+        include_str!("../runtime/messagepack.rs.txt"),
+        "\n",
+        map_type.dictionary_runtime(),
+        "\n",
+        entries,
+    ]
+    .concat();
     Ok(vec![
         FileInfo::project("src/messagepack.rs".into(), with_header(header, &body)),
-        FileInfo::project(
-            "src/messagepack_runtime.rs".into(),
-            with_header(header, include_str!("../runtime/messagepack.rs.txt")),
-        ),
+        FileInfo::project("src/messagepack_runtime.rs".into(), runtime),
     ])
 }
 
@@ -298,7 +313,7 @@ fn decode_record(
         let len = reader.enter_map()?;
         $C_each(decls)
         $if(has_additional) {
-            let mut additional_properties = std::collections::HashMap::with_capacity(
+            let mut additional_properties = crate::messagepack_runtime::new_dictionary(
                 len.saturating_sub($L(field_count_lit.as_str())).min(256),
             );
         }

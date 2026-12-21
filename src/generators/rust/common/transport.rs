@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use heck::{ToPascalCase, ToSnakeCase};
 use sigil_stitch::type_name::TypeName;
 
-use super::config::RustGeneratorConfig;
+use super::config::{RustGeneratorConfig, RustMapType};
 use super::emit_api::HttpFormatMode;
 use super::emit_models::{
     AliasRepresentation, ModelScope, alias_representation, generate_model_files_with_messagepack,
-    non_native_tagged_unions, rust_qualified_type,
+    non_native_tagged_unions,
 };
 use super::project_files::CrateLayout;
 use super::runtime::append_shared_runtime;
@@ -27,6 +27,7 @@ use crate::ir::types::{IrEnumValueType, IrOperation, IrSchemaKind, IrSpec};
 /// Planned transports, HTTP format policy, WebSocket channels, and MessagePack
 /// schemas for one generated Rust crate.
 pub(in crate::generators::rust) struct TransportPlan<'a> {
+    map_type: RustMapType,
     exports: BTreeSet<&'a str>,
     plan: Plan<'a>,
     unknown_fields: UnknownFieldsPolicy,
@@ -71,6 +72,7 @@ impl<'a> TransportPlan<'a> {
             HttpFormatMode::MessagePackOnly
         };
         let planned = Self {
+            map_type: config.map_type,
             exports,
             plan,
             unknown_fields: transport.messagepack.unknown_fields,
@@ -173,6 +175,12 @@ impl<'a> TransportPlan<'a> {
         };
 
         let layout = CrateLayout {
+            // A scoped export may exclude every dictionary in the source spec.
+            map_type: if models.serde.dictionary {
+                self.map_type
+            } else {
+                RustMapType::HashMap
+            },
             http: http_enabled,
             websocket: has_websocket,
             websocket_json: has_websocket_json,
@@ -189,6 +197,10 @@ impl<'a> TransportPlan<'a> {
         let mut files = models.files;
         append_shared_runtime(&mut files, header, layout, &request_inputs, config)?;
         Ok((files, request_inputs, layout))
+    }
+
+    pub(super) fn map_type(&self) -> RustMapType {
+        self.map_type
     }
 
     /// Whether the crate needs the MessagePack modules and `rmp` dependency.
@@ -320,7 +332,7 @@ pub(in crate::generators::rust) fn schema_model_type(
         && let IrSchemaKind::Alias(expr) = &schema.kind
         && alias_representation(schema, expr, config) == AliasRepresentation::Suppressed
     {
-        return rust_qualified_type(expr);
+        return config.map_type.qualified_type(expr, ir);
     }
     TypeName::qualified("crate::models", &name.to_pascal_case())
 }

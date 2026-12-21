@@ -7,8 +7,6 @@
 //!    and HTTP negotiation, and optional WebSocket channels.
 //! 4. `Cargo.toml`, `lib.rs`, and `README.md`.
 
-use heck::ToKebabCase as _;
-
 use super::runtime::runtime_files_with;
 use super::sigil_emit_api::{emit_method_body_with, reqwest_backend_config};
 use crate::codegen::traits::code_generator::CodeGenerator;
@@ -18,7 +16,7 @@ use crate::config::TransportConfig;
 use crate::generators::GeneratorError;
 use crate::generators::rust::common::{
     RustBackend,
-    config::RustGeneratorConfig,
+    config::{MapTypeRejection, RustGeneratorConfig},
     emit_api, messagepack,
     project_files::{
         self, CrateLayout, append_common_manifest_tail, cargo_package_header, crate_lib_file,
@@ -28,12 +26,12 @@ use crate::generators::rust::common::{
     transport::TransportPlan,
     websocket,
 };
-use crate::ir::types::{IrInfo, IrSpec};
+use crate::ir::types::IrSpec;
 
 /// Rust reqwest code generator.
 #[derive(Debug, Clone)]
 pub struct RustReqwestCodeGenerator {
-    config: RustGeneratorConfig,
+    config: Result<RustGeneratorConfig, MapTypeRejection>,
     transport: TransportConfig,
 }
 
@@ -41,7 +39,7 @@ impl RustReqwestCodeGenerator {
     /// Create a new Rust reqwest generator from a TOML config fragment.
     pub fn new(config: toml::value::Table) -> Self {
         Self {
-            config: RustGeneratorConfig::from(config),
+            config: RustGeneratorConfig::for_generator(config),
             transport: TransportConfig::default(),
         }
     }
@@ -53,27 +51,20 @@ impl RustReqwestCodeGenerator {
         self
     }
 
-    fn crate_name(&self, info: &IrInfo) -> String {
-        self.config
-            .crate_name
-            .clone()
-            .unwrap_or_else(|| info.title.to_kebab_case())
-    }
-
     fn generate_ir(&self, ir: &IrSpec) -> Result<Vec<FileInfo>, GeneratorError> {
+        let config = self.config.as_ref().map_err(MapTypeRejection::error)?;
         let header = project_files::render_file_header(&ir.info);
-        let crate_name = self.crate_name(&ir.info);
-        let plan = TransportPlan::build(ir, &self.transport, &self.config)?;
+        let crate_name = project_files::crate_name(config, &ir.info);
+        let plan = TransportPlan::build(ir, &self.transport, config)?;
         let (mut files, request_inputs, layout) =
-            plan.emit_models_and_layout(ir, &self.transport, &self.config, &header)?;
+            plan.emit_models_and_layout(ir, &self.transport, config, &header)?;
 
         let api = layout
             .http
             .then(|| emit_api::HttpApi::new(ir, &request_inputs, Some(&plan)));
         if let Some(api) = &api {
             let backend_config = reqwest_backend_config();
-            let response_extra = self
-                .config
+            let response_extra = config
                 .extra_derives
                 .as_ref()
                 .and_then(|e| e.response_structs.as_ref());
@@ -93,20 +84,26 @@ impl RustReqwestCodeGenerator {
         }
 
         if layout.messagepack {
-            files.extend(messagepack::emit_files(&plan, ir, &self.config, &header)?);
+            files.extend(messagepack::emit_files(
+                &plan,
+                ir,
+                config,
+                &header,
+                layout.map_type,
+            )?);
         }
         let backend = RustBackend::Reqwest;
         if layout.websocket {
             files.extend(websocket::files(
                 backend,
                 ir,
-                &self.config,
+                config,
                 plan.channels(),
                 &header,
             )?);
         }
 
-        files.push(cargo_toml_file(&crate_name, ir, &self.config, layout));
+        files.push(cargo_toml_file(&crate_name, ir, config, layout)?);
         let errors = SdkError::new(&crate_name, backend, layout, api.as_ref(), &plan);
         files.push(errors.file(&header)?);
         files.push(crate_lib_file(&header, layout, &errors)?);
@@ -141,7 +138,7 @@ fn cargo_toml_file(
     ir: &IrSpec,
     config: &RustGeneratorConfig,
     layout: CrateLayout,
-) -> FileInfo {
+) -> Result<FileInfo, GeneratorError> {
     use crate::ir::types::ParameterLocation;
 
     let deps_mode = config.workspace_deps.as_ref().cloned().unwrap_or_default();
@@ -164,16 +161,7 @@ fn cargo_toml_file(
     } else if layout.websocket {
         push_dep(&mut content, &deps_mode, "reqwest", r#""0.12""#, None);
     }
-    push_dep(
-        &mut content,
-        &deps_mode,
-        "serde",
-        r#"{ version = "1", features = ["derive"] }"#,
-        Some(r#"{ workspace = true, features = ["derive"] }"#),
-    );
-    if layout.http || layout.websocket_json || layout.needs_serde_json_in_models {
-        push_dep(&mut content, &deps_mode, "serde_json", r#""1""#, None);
-    }
+    let extra = project_files::append_model_deps(&mut content, &deps_mode, config, layout)?;
     if layout.http {
         push_dep(&mut content, &deps_mode, "serde-xml-rs", r#""0.8.2""#, None);
     }
@@ -190,7 +178,7 @@ fn cargo_toml_file(
         project_files::append_async_websocket_deps(&mut content, &deps_mode);
     }
 
-    append_common_manifest_tail(&mut content, config, &deps_mode);
+    append_common_manifest_tail(&mut content, config, &deps_mode, layout, extra)?;
 
-    FileInfo::project("Cargo.toml".to_string(), content)
+    Ok(FileInfo::project("Cargo.toml".to_string(), content))
 }

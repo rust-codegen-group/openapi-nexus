@@ -1,0 +1,5 @@
+type Dictionary<T> = std::collections::BTreeMap<String, T>;
+
+pub(crate) fn new_dictionary<T>(_capacity: usize) -> Dictionary<T> {
+    Dictionary::new()
+}

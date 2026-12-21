@@ -196,6 +196,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
+name = "foldhash"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
 name = "foreign-types"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -932,8 +938,10 @@ dependencies = [
  "nested-nullable-api",
  "reqwest",
  "rmp-serde",
+ "rust-btree-maps",
  "rust-error-payload-shapes-api",
  "rust-model-fields",
+ "rust-ordered-maps",
  "rust-tagged-first-match",
  "rust-tagged-raw",
  "rust-tagged-strict",
@@ -990,6 +998,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-btree-maps"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "rmp",
+ "serde",
+ "serde-xml-rs",
+ "serde_json",
+ "serde_repr",
+ "utoipa",
+]
+
+[[package]]
 name = "rust-error-payload-shapes-api"
 version = "0.1.0"
 dependencies = [
@@ -1009,6 +1030,20 @@ dependencies = [
  "serde-xml-rs",
  "serde_json",
  "serde_repr",
+]
+
+[[package]]
+name = "rust-ordered-maps"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "reqwest",
+ "rmp",
+ "serde",
+ "serde-xml-rs",
+ "serde_json",
+ "serde_repr",
+ "utoipa",
 ]
 
 [[package]]
@@ -1272,6 +1307,8 @@ version = "1.0.154"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
 dependencies = [
+ "foldhash",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",
