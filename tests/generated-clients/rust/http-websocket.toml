@@ -2,7 +2,7 @@
 formats = ["json", "messagepack"]
 
 [messagepack]
-exports = ["Record"]
+enabled = true
 
 [websocket]
 enabled = true

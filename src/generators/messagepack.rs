@@ -1,15 +1,24 @@
 //! Shared schema facts and validation for the bounded MessagePack profile.
 //!
-//! The plan only covers schemas reached from a MessagePack root (a standalone export,
-//! an HTTP body, or a WebSocket message). Unrelated schemas are never rejected
-//! for being outside the profile. Target generators decide how each shape maps
-//! to their public types.
+//! Standalone codecs cover every supported component. HTTP bodies and WebSocket
+//! messages are mandatory roots: an unsupported transport payload is an error,
+//! not a reason to silently drop the operation or channel.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use indexmap::IndexSet;
+
+mod profile;
+mod rejection;
+pub(crate) use profile::wire_models;
+use profile::{nullable_inner, permits_literals, permits_tag};
+pub(crate) use rejection::ExportRejection;
+use rejection::ProfileRejection as Rejection;
+
+use crate::config::{TransportConfig, UnknownFieldsPolicy, WireFormat};
 use crate::ir::types::{
-    IrEnumValueType, IrObject, IrOperation, IrPrimitive, IrSchemaKind, IrSpec, IrTaggedUnion,
-    IrTypeExpr, TaggingStyle,
+    IrEnumValueType, IrJsonKind, IrObject, IrOperation, IrPrimitive, IrSchemaKind, IrSpec,
+    IrTaggedUnion, IrTypeExpr, IrWireShape, TaggingStyle,
 };
 
 /// JavaScript's safe-integer bound, shared by every MessagePack target.
@@ -440,6 +449,8 @@ pub(crate) struct Record<'a> {
     pub(crate) fields: Vec<Field<'a>>,
     /// Values for keys outside `fields`, keyed by their string map key.
     pub(crate) additional: Option<Value<'a>>,
+    /// Keys mandated by `required` but typed by `additionalProperties`.
+    pub(crate) required_extra: Vec<&'a str>,
 }
 
 pub(crate) struct TaggedCase<'a> {
@@ -456,27 +467,130 @@ pub(crate) struct Field<'a> {
     pub(crate) value: Value<'a>,
 }
 
+/// Preserve the target width even in languages with a single numeric type.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum IntegerKind {
+    Int32,
+    Int64,
+    Uint32,
+    Uint64,
+}
+
+impl IntegerKind {
+    fn from_format(format: Option<&str>) -> Self {
+        match format {
+            Some("int32") => Self::Int32,
+            Some("uint32") => Self::Uint32,
+            Some("uint64") => Self::Uint64,
+            _ => Self::Int64,
+        }
+    }
+
+    fn enum_value(self, value: &serde_json::Value) -> Result<i64, Rejection> {
+        let value = value
+            .as_i64()
+            .filter(|n| n.unsigned_abs() <= MAX_SAFE_INTEGER as u64)
+            .ok_or(Rejection::UnsafeInteger)?;
+        let fits = match self {
+            Self::Int32 => i32::try_from(value).is_ok(),
+            Self::Uint32 => u32::try_from(value).is_ok(),
+            Self::Uint64 => value >= 0,
+            Self::Int64 => true,
+        };
+        if !fits {
+            return Err(Rejection::IntegerWidth {
+                value,
+                format: self.wire_name(),
+            });
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn wire_name(self) -> &'static str {
+        match self {
+            Self::Int32 => "int32",
+            Self::Int64 => "int64",
+            Self::Uint32 => "uint32",
+            Self::Uint64 => "uint64",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FloatKind {
+    Float32,
+    Float64,
+}
+
+impl FloatKind {
+    pub(crate) fn wire_name(self) -> &'static str {
+        match self {
+            Self::Float32 => "float32",
+            Self::Float64 => "float64",
+        }
+    }
+}
+
 pub(crate) enum Value<'a> {
-    Integer,
-    Number,
+    Integer(IntegerKind),
+    Number(FloatKind),
     String,
     Boolean,
     Binary,
     Named(&'a str),
     Array(Box<Self>),
-    /// A typed dictionary with string keys.
-    Map(Box<Self>),
+    /// A typed dictionary and the keys it must contain, including inline maps.
+    Map(Box<Self>, Vec<&'a str>),
     Nullable(Box<Self>),
+}
+
+/// Public codecs for component schemas, with private adapters for inline types.
+pub(crate) struct ExportPlan<'a> {
+    pub(crate) schema: Plan<'a>,
+    pub(crate) exports: BTreeSet<&'a str>,
+    pub(crate) unknown_fields: UnknownFieldsPolicy,
+}
+
+impl<'a> ExportPlan<'a> {
+    /// Targets with standalone codecs keep their existing JSON-only transport.
+    pub(crate) fn build(
+        ir: &'a IrSpec,
+        config: &TransportConfig,
+    ) -> Result<Option<Self>, ExportRejection> {
+        if config.http.enabled && config.http.formats != [WireFormat::Json] {
+            return Err(ExportRejection::NonJsonHttp);
+        }
+        if config.websocket.enabled && !config.websocket.channels.is_empty() {
+            return Err(ExportRejection::WebSocketChannels);
+        }
+        if !config.messagepack.enabled {
+            if !config.http.enabled {
+                return Err(ExportRejection::NoOutput);
+            }
+            return Ok(None);
+        }
+        let mut schema = Plan::new(ir);
+        let exports = schema.discover_components()?;
+        Ok(Some(Self {
+            schema,
+            exports,
+            unknown_fields: config.messagepack.unknown_fields,
+        }))
+    }
 }
 
 pub(crate) struct Plan<'a> {
     ir: &'a IrSpec,
+    /// Target-specific representations that need a JSON projection adapter.
+    tagged_adapters: HashSet<&'a str>,
     shapes: BTreeMap<&'a str, Shape<'a>>,
+    /// Successful visits, with dependencies before the first schema using them.
+    declaration_order: Vec<&'a str>,
     /// Tagged case schemas whose fields are inlined into a union shape.
-    cases: BTreeSet<&'a str>,
+    cases: IndexSet<&'a str>,
     /// Additional component schemas referenced only by skipped discriminator
     /// properties on standalone tagged case models (needed under `utoipa`).
-    retained_models: BTreeSet<&'a str>,
+    retained_models: IndexSet<&'a str>,
     /// First triggering export, HTTP operation, or WebSocket channel per schema.
     origins: BTreeMap<&'a str, String>,
     visiting: BTreeSet<&'a str>,
@@ -486,12 +600,66 @@ impl<'a> Plan<'a> {
     pub(crate) fn new(ir: &'a IrSpec) -> Self {
         Self {
             ir,
+            tagged_adapters: HashSet::new(),
             shapes: BTreeMap::new(),
-            cases: BTreeSet::new(),
-            retained_models: BTreeSet::new(),
+            declaration_order: Vec::new(),
+            cases: IndexSet::new(),
+            retained_models: IndexSet::new(),
             origins: BTreeMap::new(),
             visiting: BTreeSet::new(),
         }
+    }
+
+    pub(crate) fn with_tagged_adapters(mut self, adapters: HashSet<&'a str>) -> Self {
+        self.tagged_adapters = adapters;
+        self
+    }
+
+    /// Plan authored components, sharing completed dependencies. A failed root
+    /// must not leave anonymous helpers, tag cases or model imports behind.
+    pub(crate) fn discover_components(&mut self) -> Result<BTreeSet<&'a str>, ExportRejection> {
+        let mut roots = BTreeSet::new();
+        let mut failures = Vec::new();
+        // A false schema has no inhabitants and hence no lowered model.
+        for (name, wire) in &self.ir.wire_schemas {
+            if matches!(wire, IrWireShape::Never) && !self.ir.schemas.contains_key(name) {
+                let reason = Rejection::Never.at(name);
+                tracing::warn!("Skipping unsupported MessagePack component {reason}");
+                failures.push(reason);
+            }
+        }
+        for (name, schema) in &self.ir.schemas {
+            // Lowering can promote nested types during the component pass.
+            // Only authored roots are present in the original wire inventory.
+            if !schema.is_component || !self.ir.wire_schemas.contains_key(name) {
+                continue;
+            }
+            let start = self.declaration_order.len();
+            let cases = self.cases.len();
+            let retained = self.retained_models.len();
+            let origin = format!("MessagePack component {name:?}");
+            match self.require_with_origin(name, &origin) {
+                Ok(root) => {
+                    roots.insert(root);
+                }
+                Err(reason) => {
+                    for added in self.declaration_order.drain(start..) {
+                        self.shapes.remove(added);
+                        self.origins.remove(added);
+                    }
+                    self.cases.truncate(cases);
+                    self.retained_models.truncate(retained);
+                    tracing::warn!("Skipping unsupported MessagePack component {reason}");
+                    if roots.is_empty() {
+                        failures.push(reason);
+                    }
+                }
+            }
+        }
+        if roots.is_empty() {
+            return Err(ExportRejection::NoComponents(failures));
+        }
+        Ok(roots)
     }
 
     /// Add a named schema root while recording what triggered it.
@@ -499,9 +667,8 @@ impl<'a> Plan<'a> {
         &mut self,
         name: &str,
         origin: &str,
-    ) -> Result<&'a str, String> {
-        self.visit(name, origin)
-            .map_err(|err| format!("{name}: {err}"))
+    ) -> Result<&'a str, Rejection> {
+        self.visit(name, origin, None).map_err(|err| err.at(name))
     }
 
     /// Add an inline type root while recording what triggered it.
@@ -509,12 +676,19 @@ impl<'a> Plan<'a> {
         &mut self,
         ty: &'a IrTypeExpr,
         origin: &str,
-    ) -> Result<Value<'a>, String> {
-        self.value(ty, origin)
+    ) -> Result<Value<'a>, Rejection> {
+        self.value(ty, origin, None)
     }
 
     pub(crate) fn shapes(&self) -> &BTreeMap<&'a str, Shape<'a>> {
         &self.shapes
+    }
+
+    /// For targets that evaluate model declarations and validators at import time.
+    pub(crate) fn declarations(&self) -> impl Iterator<Item = (&'a str, &Shape<'a>)> {
+        self.declaration_order
+            .iter()
+            .map(|&name| (name, &self.shapes[name]))
     }
 
     /// The first export, HTTP operation, or WebSocket channel that reached `name`.
@@ -540,15 +714,20 @@ impl<'a> Plan<'a> {
 
     /// Validate that a tagged union's internal discriminator property is string-typed
     /// (so standalone MessagePack crates never introduce an untyped `serde_json::Value` model).
-    fn validate_discriminator_type(&mut self, ty: &'a IrTypeExpr) -> Result<(), String> {
-        self.validate_discriminator_type_inner(ty, &mut BTreeSet::new())
+    fn validate_discriminator_type(
+        &mut self,
+        ty: &'a IrTypeExpr,
+        tag: &str,
+    ) -> Result<(), Rejection> {
+        self.validate_discriminator_type_inner(ty, tag, &mut BTreeSet::new())
     }
 
     fn validate_discriminator_type_inner(
         &mut self,
         ty: &'a IrTypeExpr,
+        tag: &str,
         seen: &mut BTreeSet<&'a str>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Rejection> {
         match ty {
             IrTypeExpr::Primitive(
                 IrPrimitive::String
@@ -556,42 +735,56 @@ impl<'a> Plan<'a> {
                 | IrPrimitive::DateTime
                 | IrPrimitive::Uuid
                 | IrPrimitive::StringWithFormat(_),
-            )
-            | IrTypeExpr::StringLiteral(_)
-            | IrTypeExpr::StringEnum(_) => Ok(()),
+            ) => Ok(()),
+            IrTypeExpr::StringLiteral(value) if value == tag => Ok(()),
+            IrTypeExpr::StringEnum(values) if values.iter().any(|value| value == tag) => Ok(()),
+            IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => {
+                Err(Rejection::TagConflict(tag.into()))
+            }
             IrTypeExpr::Named(name) => {
                 let (key, schema) = self
                     .ir
                     .schemas
                     .get_key_value(name)
-                    .ok_or_else(|| format!("unresolved discriminator schema {name:?}"))?;
+                    .ok_or_else(|| Rejection::Unresolved(name.clone()))?;
                 if !seen.insert(key.as_str()) {
-                    return Err(format!(
-                        "recursive discriminator reference to {key:?} is not supported"
-                    ));
+                    return Err(Rejection::Recursive(key.clone()));
+                }
+                if self
+                    .ir
+                    .wire_schemas
+                    .get(key)
+                    .is_some_and(|s| !permits_tag(s, tag))
+                {
+                    return Err(Rejection::TagConflict(tag.into()).at(key));
                 }
                 match &schema.kind {
                     IrSchemaKind::Enum(en) => match en.value_type {
                         IrEnumValueType::String => {
+                            if !en
+                                .values
+                                .iter()
+                                .any(|entry| entry.value.as_str() == Some(tag))
+                            {
+                                return Err(Rejection::TagConflict(tag.into()).at(key));
+                            }
                             self.retained_models.insert(key);
                             Ok(())
                         }
                         IrEnumValueType::Integer
                         | IrEnumValueType::Number
-                        | IrEnumValueType::Mixed => Err(format!(
-                            "discriminator schema {key:?} must be a string or string enum"
-                        )),
+                        | IrEnumValueType::Mixed => Err(Rejection::NonStringTagSchema(key.clone())),
                     },
                     IrSchemaKind::Alias(inner) => {
                         self.retained_models.insert(key);
-                        self.validate_discriminator_type_inner(inner, seen)
+                        self.validate_discriminator_type_inner(inner, tag, seen)
                     }
                     IrSchemaKind::Object(_)
                     | IrSchemaKind::Union(_)
                     | IrSchemaKind::TaggedUnion(_)
-                    | IrSchemaKind::Intersection(_) => Err(format!(
-                        "discriminator schema {key:?} must be a string or string enum"
-                    )),
+                    | IrSchemaKind::Intersection(_) => {
+                        Err(Rejection::NonStringTagSchema(key.clone()))
+                    }
                 }
             }
             IrTypeExpr::Primitive(
@@ -607,82 +800,113 @@ impl<'a> Plan<'a> {
             | IrTypeExpr::Nullable(_)
             | IrTypeExpr::Union(_)
             | IrTypeExpr::Any
-            | IrTypeExpr::ScalarEnum { .. } => {
-                Err("internal discriminator property must be a non-null string".into())
-            }
+            | IrTypeExpr::ScalarEnum { .. } => Err(Rejection::NonStringTag),
         }
     }
 
-    fn visit(&mut self, name: &str, origin: &str) -> Result<&'a str, String> {
+    fn visit(
+        &mut self,
+        name: &str,
+        origin: &str,
+        inline: Option<&'a IrWireShape>,
+    ) -> Result<&'a str, Rejection> {
         let (key, schema) = self
             .ir
             .schemas
             .get_key_value(name)
-            .ok_or_else(|| format!("unresolved schema {name:?}"))?;
+            .ok_or_else(|| Rejection::Unresolved(name.into()))?;
         if self.shapes.contains_key(key.as_str()) {
             return Ok(key);
         }
         if !self.visiting.insert(key) {
-            return Err(format!("recursive reference to {key:?} is not supported"));
+            return Err(Rejection::Recursive(key.clone()));
         }
-        self.origins
-            .entry(key.as_str())
-            .or_insert_with(|| origin.to_owned());
+        // Lowering promotes inline types into the model graph, not the wire
+        // inventory. Follow the original property/item down to those types.
+        let wire = self.ir.wire_schemas.get(name).or(inline);
         let result = match &schema.kind {
-            IrSchemaKind::Alias(value) => self.value(value, origin).map(Shape::Alias),
-            IrSchemaKind::Object(object) => self.record(object, origin).map(Shape::Record),
+            IrSchemaKind::Alias(value) => self.value(value, origin, wire).map(Shape::Alias),
+            IrSchemaKind::Object(object) => {
+                self.record(object, None, origin, wire).map(Shape::Record)
+            }
             IrSchemaKind::Enum(en) => {
                 if en.values.is_empty() {
-                    Err("enum has no values".into())
+                    Err(Rejection::EmptyEnum)
+                } else if wire.is_some_and(|shape| !permits_literals(shape, Some(en))) {
+                    Err(Rejection::ConflictingEnum)
                 } else {
                     match en.value_type {
                         IrEnumValueType::String => en
                             .values
                             .iter()
-                            .map(|value| value.value.as_str().ok_or("enum value is not a string"))
+                            .map(|value| value.value.as_str().ok_or(Rejection::NonStringEnumValue))
                             .collect::<Result<_, _>>()
-                            .map(Shape::StringEnum)
-                            .map_err(str::to_owned),
-                        IrEnumValueType::Integer => en
-                            .values
-                            .iter()
-                            .map(|value| {
-                                value
-                                    .value
-                                    .as_i64()
-                                    .filter(|value| value.unsigned_abs() <= MAX_SAFE_INTEGER as u64)
-                                    .ok_or("enum value is outside the interoperable integer range")
-                            })
-                            .collect::<Result<_, _>>()
-                            .map(Shape::IntegerEnum)
-                            .map_err(str::to_owned),
-                        IrEnumValueType::Number | IrEnumValueType::Mixed => Err(
-                            "only string and integer enums are in the MessagePack profile".into(),
-                        ),
+                            .map(Shape::StringEnum),
+                        IrEnumValueType::Integer => {
+                            let kind = IntegerKind::from_format(en.format.as_deref());
+                            en.values
+                                .iter()
+                                .map(|entry| kind.enum_value(&entry.value))
+                                .collect::<Result<_, _>>()
+                                .map(Shape::IntegerEnum)
+                        }
+                        IrEnumValueType::Number | IrEnumValueType::Mixed => {
+                            Err(Rejection::UnsupportedEnum)
+                        }
                     }
                 }
             }
-            IrSchemaKind::TaggedUnion(union) => self.tagged(union, origin),
+            IrSchemaKind::TaggedUnion(_) if self.tagged_adapters.contains(key.as_str()) => {
+                Err(Rejection::TaggedAdapter)
+            }
+            IrSchemaKind::TaggedUnion(union) => self.tagged(wire, union, origin),
             IrSchemaKind::Union(_) | IrSchemaKind::Intersection(_) => {
-                Err("schema kind is outside the current MessagePack profile".into())
+                Err(Rejection::UnsupportedSchema)
             }
         };
         self.visiting.remove(key.as_str());
         self.shapes.insert(key, result?);
+        self.origins.insert(key, origin.to_owned());
+        self.declaration_order.push(key);
         Ok(key)
     }
 
-    fn record(&mut self, object: &'a IrObject, origin: &str) -> Result<Record<'a>, String> {
-        let fields = self.fields(object, None, origin)?;
+    fn record(
+        &mut self,
+        object: &'a IrObject,
+        discriminator: Option<&str>,
+        origin: &str,
+        wire: Option<&'a IrWireShape>,
+    ) -> Result<Record<'a>, Rejection> {
+        if wire.is_some_and(|shape| !permits_literals(shape, None)) {
+            return Err(Rejection::InlineLiteral);
+        }
+        let fields = self.fields(object, discriminator, origin, wire)?;
         let additional = object
             .additional_properties
             .as_ref()
             .map(|value| {
-                self.value(value, origin)
-                    .map_err(|err| format!("additionalProperties: {err}"))
+                self.value(value, origin, additional_shape(wire))
+                    .map_err(|err| err.at("additionalProperties"))
             })
             .transpose()?;
-        Ok(Record { fields, additional })
+        let mut required_extra = Vec::new();
+        if let Some(IrWireShape::Object(authored)) = wire {
+            for key in &authored.required {
+                // The discriminator can be supplied by the union itself.
+                if Some(key.as_str()) != discriminator && !object.properties.contains_key(key) {
+                    if additional.is_none() {
+                        return Err(Rejection::UntypedKey(key.clone()));
+                    }
+                    required_extra.push(key.as_str());
+                }
+            }
+        }
+        Ok(Record {
+            fields,
+            additional,
+            required_extra,
+        })
     }
 
     fn fields(
@@ -690,15 +914,28 @@ impl<'a> Plan<'a> {
         object: &'a IrObject,
         skip: Option<&str>,
         origin: &str,
-    ) -> Result<Vec<Field<'a>>, String> {
+        authored: Option<&'a IrWireShape>,
+    ) -> Result<Vec<Field<'a>>, Rejection> {
         object
             .properties
             .iter()
             .filter(|(wire, _)| Some(wire.as_str()) != skip)
             .map(|(wire, property)| {
+                let nested = match authored {
+                    Some(IrWireShape::Object(shape)) => shape.properties.get(wire),
+                    _ => None,
+                };
+                let nested = if property.nullable {
+                    nested
+                        .map(nullable_inner)
+                        .transpose()
+                        .map_err(|err| err.at(wire))?
+                } else {
+                    nested
+                };
                 let value = self
-                    .value(&property.type_expr, origin)
-                    .map_err(|err| format!("{wire}: {err}"))?;
+                    .value(&property.type_expr, origin, nested)
+                    .map_err(|err| err.at(wire))?;
                 Ok(Field {
                     wire,
                     required: property.required,
@@ -712,24 +949,64 @@ impl<'a> Plan<'a> {
             .collect()
     }
 
-    fn tagged(&mut self, union: &'a IrTaggedUnion, origin: &str) -> Result<Shape<'a>, String> {
+    fn tagged(
+        &mut self,
+        authored: Option<&'a IrWireShape>,
+        union: &'a IrTaggedUnion,
+        origin: &str,
+    ) -> Result<Shape<'a>, Rejection> {
         // Both an OpenAPI discriminator and a required single-value tag property
         // in every case (the shape utoipa emits for `#[serde(tag)]`) qualify.
         if !matches!(union.tagging, TaggingStyle::Internal) {
-            return Err(
-                "only discriminated unions with an internal tag are in the MessagePack profile"
-                    .into(),
-            );
+            return Err(Rejection::ExternalTag);
         }
         if union.variants.is_empty() {
-            return Err("tagged union has no variants".into());
+            return Err(Rejection::EmptyUnion);
         }
+        // Explicit discriminator mappings have no inferred wire plan. In the
+        // authored shape, constraints adjacent to the alternatives form AllOf.
+        let plain = |shape: &IrWireShape| {
+            matches!(
+                shape,
+                IrWireShape::Any | IrWireShape::Kind(IrJsonKind::Object)
+            )
+        };
         let field = union.discriminator_field.as_str();
+        let has_siblings = match (&union.inferred_wire, authored) {
+            (Some(wire), _) => !plain(&wire.common),
+            (None, Some(IrWireShape::AllOf(parts))) => parts.iter().any(|part| {
+                // An explicit discriminator selects the oneOf. An outer object
+                // may repeat that required string tag, but add no other rules.
+                if let IrWireShape::Object(record) = part {
+                    return !matches!(*record.additional_properties, IrWireShape::Any)
+                        || record.required.iter().any(|key| key != field)
+                        || record.properties.iter().any(|(key, shape)| {
+                            key != field
+                                || !matches!(
+                                    shape,
+                                    IrWireShape::Any | IrWireShape::Kind(IrJsonKind::String)
+                                )
+                        });
+                }
+                !plain(part) && !matches!(part, IrWireShape::OneOf(_))
+            }),
+            _ => false,
+        };
+        if has_siblings {
+            return Err(Rejection::UnionConstraints);
+        }
         let mut tags = BTreeSet::new();
         let cases = union
             .variants
             .iter()
-            .map(|case| self.plan_tagged_case(field, case, &mut tags, origin))
+            .enumerate()
+            .map(|(index, case)| {
+                let inline = union
+                    .inferred_wire
+                    .as_ref()
+                    .and_then(|wire| wire.branches.get(index));
+                self.plan_tagged_case(field, case, inline, &mut tags, origin)
+            })
             .collect::<Result<_, _>>()?;
         Ok(Shape::Tagged { field, cases })
     }
@@ -738,22 +1015,21 @@ impl<'a> Plan<'a> {
         &mut self,
         field: &'a str,
         case: &'a crate::ir::types::IrTaggedVariant,
+        inline: Option<&'a IrWireShape>,
         tags: &mut BTreeSet<&'a str>,
         origin: &str,
-    ) -> Result<TaggedCase<'a>, String> {
+    ) -> Result<TaggedCase<'a>, Rejection> {
         let tag = case.discriminator_value.as_str();
-        let context = |err: String| format!("{field}={tag:?}: {err}");
+        let context = |err: Rejection| err.at(format!("{field}={tag:?}"));
         if !case.discriminator_values.is_empty()
             || case.discriminator_optional
             || case.additional_properties.is_some()
             || !tags.insert(tag)
         {
-            return Err(context(
-                "the case needs exactly one required, unique tag value".into(),
-            ));
+            return Err(context(Rejection::AmbiguousTag));
         }
         let IrTypeExpr::Named(name) = &case.content_type else {
-            return Err(context("the case is not a referenced object schema".into()));
+            return Err(context(Rejection::UnnamedCase));
         };
         let Some((name, IrSchemaKind::Object(object))) = self
             .ir
@@ -761,38 +1037,61 @@ impl<'a> Plan<'a> {
             .get_key_value(name)
             .map(|(name, schema)| (name, &schema.kind))
         else {
-            return Err(context(format!("{name}: the case is not an object schema")));
+            return Err(context(Rejection::NonObjectCase.at(name)));
         };
         self.cases.insert(name);
+        let case_wire = self.ir.wire_schemas.get(name).or(inline);
+        if let Some(IrWireShape::Object(record)) = case_wire
+            && let Some(constraint) = record.properties.get(field)
+            && !permits_tag(constraint, tag)
+        {
+            return Err(context(
+                Rejection::TagConflict(tag.into()).at(field).at(name),
+            ));
+        }
         if let Some(tag_prop) = object.properties.get(field) {
             if tag_prop.nullable {
-                return Err(context(format!(
-                    "{name}: {field}: internal discriminator property cannot be nullable"
-                )));
+                return Err(context(Rejection::NullableTag.at(field).at(name)));
             }
-            self.validate_discriminator_type(&tag_prop.type_expr)
-                .map_err(|err| context(format!("{name}: {field}: {err}")))?;
+            self.validate_discriminator_type(&tag_prop.type_expr, tag)
+                .map_err(|err| context(err.at(field).at(name)))?;
         }
         if object.additional_properties.is_some() {
-            return Err(context(format!(
-                "{name}: additionalProperties in a tagged case is not supported"
-            )));
+            return Err(context(Rejection::OpenCase.at(name)));
         }
-        let fields = self
-            .fields(object, Some(field), origin)
-            .map_err(|err| context(format!("{name}: {err}")))?;
+        let record = self
+            .record(object, Some(field), origin, case_wire)
+            .map_err(|err| context(err.at(name)))?;
         Ok(TaggedCase {
             tag,
             schema: name,
-            fields,
+            fields: record.fields,
         })
     }
 
-    fn value(&mut self, ty: &'a IrTypeExpr, origin: &str) -> Result<Value<'a>, String> {
+    fn value(
+        &mut self,
+        ty: &'a IrTypeExpr,
+        origin: &str,
+        wire: Option<&'a IrWireShape>,
+    ) -> Result<Value<'a>, Rejection> {
+        if !matches!(ty, IrTypeExpr::Named(_))
+            && wire.is_some_and(|shape| !permits_literals(shape, None))
+        {
+            return Err(Rejection::InlineLiteral);
+        }
         match ty {
             IrTypeExpr::Primitive(primitive) => Ok(match primitive {
-                IrPrimitive::Integer | IrPrimitive::IntegerWithFormat(_) => Value::Integer,
-                IrPrimitive::Number | IrPrimitive::NumberWithFormat(_) => Value::Number,
+                IrPrimitive::Integer => Value::Integer(IntegerKind::Int64),
+                IrPrimitive::IntegerWithFormat(format) => {
+                    Value::Integer(IntegerKind::from_format(Some(format)))
+                }
+                IrPrimitive::NumberWithFormat(format) if format == "float" => {
+                    Value::Number(FloatKind::Float32)
+                }
+                IrPrimitive::Number | IrPrimitive::NumberWithFormat(_) => {
+                    Value::Number(FloatKind::Float64)
+                }
                 IrPrimitive::Boolean => Value::Boolean,
                 IrPrimitive::Binary => Value::Binary,
                 IrPrimitive::String
@@ -802,28 +1101,47 @@ impl<'a> Plan<'a> {
                 | IrPrimitive::StringWithFormat(_) => Value::String,
             }),
             IrTypeExpr::Array(inner) => self
-                .value(inner, origin)
+                .value(
+                    inner,
+                    origin,
+                    match wire {
+                        Some(IrWireShape::Array(item)) => Some(item.as_ref()),
+                        _ => None,
+                    },
+                )
                 .map(|value| Value::Array(Box::new(value)))
-                .map_err(|err| format!("items: {err}")),
+                .map_err(|err| err.at("items")),
             IrTypeExpr::Map(inner) => self
-                .value(inner, origin)
-                .map(|value| Value::Map(Box::new(value)))
-                .map_err(|err| format!("additionalProperties: {err}")),
+                .value(inner, origin, additional_shape(wire))
+                .map(|value| {
+                    let required = match wire {
+                        Some(IrWireShape::Object(object)) => {
+                            object.required.iter().map(String::as_str).collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    Value::Map(Box::new(value), required)
+                })
+                .map_err(|err| err.at("additionalProperties")),
             IrTypeExpr::Nullable(inner) => self
-                .value(inner, origin)
+                .value(inner, origin, wire.map(nullable_inner).transpose()?)
                 .map(|value| Value::Nullable(Box::new(value))),
             IrTypeExpr::Named(name) => self
-                .visit(name, origin)
+                .visit(name, origin, wire)
                 .map(Value::Named)
-                .map_err(|err| format!("{name}: {err}")),
-            IrTypeExpr::Union(_)
-            | IrTypeExpr::Any
-            | IrTypeExpr::ScalarEnum { .. }
+                .map_err(|err| err.at(name)),
+            IrTypeExpr::ScalarEnum { .. }
             | IrTypeExpr::StringLiteral(_)
-            | IrTypeExpr::StringEnum(_) => {
-                Err("type is outside the current MessagePack profile".into())
-            }
+            | IrTypeExpr::StringEnum(_) => Err(Rejection::InlineLiteral),
+            IrTypeExpr::Union(_) | IrTypeExpr::Any => Err(Rejection::UnsupportedType),
         }
+    }
+}
+
+fn additional_shape(wire: Option<&IrWireShape>) -> Option<&IrWireShape> {
+    match wire {
+        Some(IrWireShape::Object(object)) => Some(&object.additional_properties),
+        _ => None,
     }
 }
 
@@ -863,17 +1181,58 @@ mod tests {
     }
 
     #[test]
+    fn discovery_isolates_failed_dependencies_and_keeps_reused_components() {
+        use crate::ir::lower::lower;
+        use crate::parser::parse_content_yaml;
+
+        let source = r#"openapi: 3.1.0
+info: {title: Discovery, version: '1'}
+paths: {}
+components:
+  schemas:
+    Broken:
+      type: object
+      properties:
+        first: {$ref: '#/components/schemas/Private'}
+        second: {$ref: '#/components/schemas/Shared'}
+        third: {}
+    Good:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/Shared'}
+    Private: {type: string}
+    Shared: {type: integer}
+"#;
+        let mut ir = lower(parse_content_yaml(source).unwrap()).unwrap();
+        // Simulate a helper introduced by lowering rather than a named component.
+        ir.schemas["Private"].is_component = false;
+        let mut plan = Plan::new(&ir);
+        let roots = plan.discover_components().unwrap();
+        assert_eq!(roots, BTreeSet::from(["Good", "Shared"]));
+        assert_eq!(
+            plan.declarations()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>(),
+            ["Shared", "Good"]
+        );
+        assert!(!plan.uses_schema("Private", true));
+        assert!(plan.origin_of("Private").is_none());
+        assert!(!plan.origin_of("Shared").unwrap().contains("Broken"));
+    }
+
+    #[test]
     fn rejects_empty_ir_enum_and_empty_ir_tagged_union() {
         let empty_enum = spec_with_schema(
             "EmptyEnum",
             IrSchemaKind::Enum(IrEnum {
                 value_type: IrEnumValueType::String,
+                format: None,
                 values: Vec::new(),
             }),
         );
         let mut plan = Plan::new(&empty_enum);
         let err = plan.require_with_origin("EmptyEnum", "test").unwrap_err();
-        assert!(err.contains("enum has no values"), "{err}");
+        assert_eq!(err, Rejection::EmptyEnum.at("EmptyEnum"));
 
         let empty_tagged = spec_with_schema(
             "EmptyUnion",
@@ -886,7 +1245,7 @@ mod tests {
         );
         let mut plan = Plan::new(&empty_tagged);
         let err = plan.require_with_origin("EmptyUnion", "test").unwrap_err();
-        assert!(err.contains("tagged union has no variants"), "{err}");
+        assert_eq!(err, Rejection::EmptyUnion.at("EmptyUnion"));
     }
 
     #[test]

@@ -157,7 +157,7 @@ fn strip_server_path_prefix(path: &str, servers: &[crate::spec::oas31::spec::Ser
 struct LowerCtx<'a> {
     spec: &'a oas::OpenApiV31Spec,
     schemas: IndexMap<String, IrSchema>,
-    used_names: super::names::SchemaNames,
+    used_names: super::SchemaNames,
     false_schema_names: HashSet<String>,
     /// When true, promoted schemas are marked as component schemas.
     in_component_phase: bool,
@@ -165,7 +165,7 @@ struct LowerCtx<'a> {
 
 impl<'a> LowerCtx<'a> {
     fn new(spec: &'a oas::OpenApiV31Spec) -> Self {
-        let used_names = super::names::SchemaNames::from_authored(
+        let used_names = super::SchemaNames::from_authored(
             spec.components
                 .as_ref()
                 .into_iter()
@@ -344,7 +344,11 @@ impl<'a> LowerCtx<'a> {
                 description: None,
             })
             .collect();
-        IrEnum { value_type, values }
+        IrEnum {
+            value_type,
+            format: obj.format.clone(),
+            values,
+        }
     }
 
     fn try_lower_tagged_union(

@@ -43,9 +43,6 @@ impl_default_transport_factory!(
     GoHttpCodeGenerator,
     JavaOkhttpCodeGenerator,
     KotlinOkhttpCodeGenerator,
-    PythonHttpxCodeGenerator,
-    PythonRequestsCodeGenerator,
-    TypeScriptFetchCodeGenerator,
 );
 
 macro_rules! impl_transport_factory {
@@ -61,9 +58,12 @@ macro_rules! impl_transport_factory {
 }
 
 impl_transport_factory!(
+    PythonHttpxCodeGenerator,
+    PythonRequestsCodeGenerator,
     RustAioductCodeGenerator,
     RustReqwestCodeGenerator,
     RustUreqCodeGenerator,
+    TypeScriptFetchCodeGenerator,
 );
 
 pub fn run<G: GoldenGeneratorFactory>(backend: &str, cases: &[(&str, &str, bool, &str)]) {

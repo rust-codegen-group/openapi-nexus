@@ -2,7 +2,7 @@
 formats = ["json", "messagepack"]
 
 [messagepack]
-exports = ["ServerCount", "ServerRecord", "ServerEvent"]
+enabled = true
 
 [websocket]
 enabled = true

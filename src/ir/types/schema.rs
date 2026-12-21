@@ -65,6 +65,9 @@ pub struct IrProperty {
 #[derive(Debug, Clone, Serialize)]
 pub struct IrEnum {
     pub value_type: IrEnumValueType,
+    /// The authored scalar format, independent of the inferred enum value type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
     pub values: Vec<IrEnumValue>,
 }
 

@@ -3,7 +3,7 @@
 
 pub(in crate::generators::rust) mod error;
 
-use heck::{ToPascalCase, ToSnakeCase};
+use heck::ToPascalCase;
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::prelude::sigil_quote;
@@ -21,7 +21,7 @@ use sigil_stitch::type_name::TypeName;
 
 use super::config::RustGeneratorConfig;
 use super::project_files::with_header;
-use super::transport::schema_model_type;
+use super::transport::{AdapterNames, schema_model_type};
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::config::WireFormat;
 use crate::generators::websocket::Channel;
@@ -51,6 +51,7 @@ pub(in crate::generators::rust) fn files(
     ir: &IrSpec,
     config: &RustGeneratorConfig,
     channels: &[Channel<'_>],
+    adapters: &AdapterNames,
     header: &str,
 ) -> Result<Vec<FileInfo>, GeneratorError> {
     let any_multi = channels.iter().any(Channel::is_multi_format);
@@ -62,7 +63,7 @@ pub(in crate::generators::rust) fn files(
             file = file.add_type(wire_format_enum()?);
         }
         for channel in channels {
-            file = file.add_type(channel_client(backend, ir, config, channel)?);
+            file = file.add_type(channel_client(backend, ir, config, channel, adapters)?);
         }
         file.build()?.render(100)
     };
@@ -199,6 +200,7 @@ fn channel_client(
     ir: &IrSpec,
     config: &RustGeneratorConfig,
     channel: &Channel<'_>,
+    adapters: &AdapterNames,
 ) -> Result<TypeSpec, SigilStitchError> {
     let client_type = format!("{}Channel", channel.name.to_pascal_case());
     let protocols_summary = channel
@@ -237,10 +239,24 @@ fn channel_client(
     builder = builder.add_method(subprotocol_getter(channel)?);
 
     if let Some(schema) = channel.sends {
-        builder = builder.add_method(send_method(backend, ir, config, channel, schema)?);
+        builder = builder.add_method(send_method(
+            backend,
+            ir,
+            config,
+            channel,
+            schema,
+            &adapters.encoder(schema),
+        )?);
     }
     if let Some(schema) = channel.receives {
-        builder = builder.add_method(receive_method(backend, ir, config, channel, schema)?);
+        builder = builder.add_method(receive_method(
+            backend,
+            ir,
+            config,
+            channel,
+            schema,
+            &adapters.decoder(schema),
+        )?);
     }
 
     builder.add_method(close_method(backend)?).build()
@@ -430,11 +446,10 @@ fn subprotocol_getter(channel: &Channel<'_>) -> Result<FunSpec, SigilStitchError
 fn send_expr(
     is_async: bool,
     format: WireFormat,
-    schema: &str,
+    encode: &str,
 ) -> Result<CodeBlock, SigilStitchError> {
     match format {
         WireFormat::MessagePack => {
-            let encode = format!("encode_{}_into", schema.to_snake_case());
             sigil_quote!(Rust {
                 let payload = crate::messagepack_runtime::encode(message, crate::messagepack::$N(encode))?;
                 $if(is_async) {
@@ -458,11 +473,10 @@ fn send_expr(
 fn receive_expr(
     is_async: bool,
     format: WireFormat,
-    schema: &str,
+    decode: &str,
 ) -> Result<CodeBlock, SigilStitchError> {
     match format {
         WireFormat::MessagePack => {
-            let decode = format!("decode_{}_from", schema.to_snake_case());
             sigil_quote!(Rust {
                 $if(is_async) {
                     let payload = match self.socket.receive_binary().await? {
@@ -501,6 +515,7 @@ fn send_method(
     config: &RustGeneratorConfig,
     channel: &Channel<'_>,
     schema: &str,
+    encode: &str,
 ) -> Result<FunSpec, SigilStitchError> {
     let is_async = backend.is_async();
     let model = schema_model_type(ir, config, schema);
@@ -510,7 +525,7 @@ fn send_method(
             .iter()
             .map(|entry| {
                 let variant = format_variant(entry.format);
-                let expr = send_expr(is_async, entry.format, schema)?;
+                let expr = send_expr(is_async, entry.format, encode)?;
                 sigil_quote!(Rust {
                     WireFormat::$N(variant) => {
                         $C(expr)
@@ -524,7 +539,7 @@ fn send_method(
             }
         })?
     } else {
-        send_expr(is_async, channel.formats[0].format, schema)?
+        send_expr(is_async, channel.formats[0].format, encode)?
     };
     let doc = format!("Send one `{}` over the channel.", schema.to_pascal_case());
     let mut builder = FunSpec::builder("send").visibility(Visibility::Public);
@@ -546,6 +561,7 @@ fn receive_method(
     config: &RustGeneratorConfig,
     channel: &Channel<'_>,
     schema: &str,
+    decode: &str,
 ) -> Result<FunSpec, SigilStitchError> {
     let is_async = backend.is_async();
     let model = schema_model_type(ir, config, schema);
@@ -555,7 +571,7 @@ fn receive_method(
             .iter()
             .map(|entry| {
                 let variant = format_variant(entry.format);
-                let expr = receive_expr(is_async, entry.format, schema)?;
+                let expr = receive_expr(is_async, entry.format, decode)?;
                 sigil_quote!(Rust {
                     WireFormat::$N(variant) => {
                         $C(expr)
@@ -569,7 +585,7 @@ fn receive_method(
             }
         })?
     } else {
-        receive_expr(is_async, channel.formats[0].format, schema)?
+        receive_expr(is_async, channel.formats[0].format, decode)?
     };
     let doc = format!(
         "Receive the next `{}`, or `None` once the server closes the channel.",
@@ -665,8 +681,15 @@ mod tests {
             RustBackend::Reqwest,
             RustBackend::Ureq,
         ] {
-            let output = files(backend, &ir, &config, std::slice::from_ref(&channel), "")
-                .expect("WebSocket files render");
+            let output = files(
+                backend,
+                &ir,
+                &config,
+                std::slice::from_ref(&channel),
+                &AdapterNames::default(),
+                "",
+            )
+            .expect("WebSocket files render");
             for file in &output {
                 assert!(
                     file.content.contains("use crate::error::Error;"),
@@ -695,8 +718,14 @@ mod tests {
 
         let aioduct = FileSpec::builder("websocket.rs")
             .add_type(
-                channel_client(RustBackend::Aioduct, &ir, &config, &channel)
-                    .expect("aioduct channel client builds"),
+                channel_client(
+                    RustBackend::Aioduct,
+                    &ir,
+                    &config,
+                    &channel,
+                    &AdapterNames::default(),
+                )
+                .expect("aioduct channel client builds"),
             )
             .build()
             .expect("file builds")
@@ -715,8 +744,14 @@ mod tests {
 
         let reqwest = FileSpec::builder("websocket.rs")
             .add_type(
-                channel_client(RustBackend::Reqwest, &ir, &config, &channel)
-                    .expect("reqwest channel client builds"),
+                channel_client(
+                    RustBackend::Reqwest,
+                    &ir,
+                    &config,
+                    &channel,
+                    &AdapterNames::default(),
+                )
+                .expect("reqwest channel client builds"),
             )
             .build()
             .expect("file builds")
@@ -733,8 +768,14 @@ mod tests {
 
         let ureq = FileSpec::builder("websocket.rs")
             .add_type(
-                channel_client(RustBackend::Ureq, &ir, &config, &channel)
-                    .expect("ureq channel client builds"),
+                channel_client(
+                    RustBackend::Ureq,
+                    &ir,
+                    &config,
+                    &channel,
+                    &AdapterNames::default(),
+                )
+                .expect("ureq channel client builds"),
             )
             .build()
             .expect("file builds")

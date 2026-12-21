@@ -9,6 +9,7 @@ mod jvm_tagged_literal_codecs;
 mod kotlin_additional_properties;
 mod kotlin_allof_composition;
 mod kotlin_dictionaries;
+mod messagepack_exports;
 mod multipart_runtime_smoke;
 mod nested_nullable_generation;
 mod python_additional_properties;

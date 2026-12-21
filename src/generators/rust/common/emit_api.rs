@@ -45,7 +45,7 @@ use super::config::{ExtraDeriveConfig, RustMapType};
 use super::emit_models::nullable_type;
 use super::field_names::FieldNames;
 use super::messagepack;
-use super::transport::TransportPlan;
+use super::transport::{AdapterNames, TransportPlan};
 
 // ---------------------------------------------------------------------------
 // Backend configuration
@@ -96,7 +96,7 @@ pub fn generate_api_files(
         header,
         config,
         response_extra_derives,
-        &|plan, _, _| Ok(body_emitter(plan)),
+        &|plan, _, _, _| Ok(body_emitter(plan)),
     )
 }
 
@@ -172,9 +172,12 @@ impl<'a> HttpApi<'a> {
             &OpPlan<'_>,
             Option<&BodyBinding>,
             Option<&HttpOperation<'_>>,
+            &AdapterNames,
         ) -> Result<CodeBlock, SigilStitchError>,
     ) -> Result<Vec<FileInfo>, crate::generators::GeneratorError> {
         let transport = self.transport;
+        let defaults = AdapterNames::default();
+        let adapters = transport.map_or(&defaults, |plan| &plan.adapters);
         let by_tag = group_by_tag(&self.operations);
         let mut files = Vec::with_capacity(by_tag.len());
         let mut mod_entries = Vec::new();
@@ -202,6 +205,7 @@ impl<'a> HttpApi<'a> {
                         plan,
                         body,
                         transport.and_then(|t| t.http_operation(plan.op)),
+                        adapters,
                     )
                 },
             )
@@ -1717,6 +1721,7 @@ impl ResponseBodyBytes {
         b: &mut CodeBlockBuilder,
         plan: &OpPlan<'_>,
         messagepack: Option<&HttpOperation<'_>>,
+        adapters: &AdapterNames,
         read_body: CodeBlock,
     ) -> Result<(), SigilStitchError> {
         b.add_code(sigil_quote!(Rust { let status_code = resp.status().as_u16(); })?);
@@ -1729,7 +1734,9 @@ impl ResponseBodyBytes {
         let decode = |status: &str, default: CodeBlock| match negotiated
             .and_then(|http| http.responses.get(status))
         {
-            Some(representations) => messagepack::http_response_body(representations, default),
+            Some(representations) => {
+                messagepack::http_response_body(representations, default, adapters)
+            }
             None => Ok(default),
         };
 

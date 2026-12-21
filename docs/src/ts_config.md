@@ -1,9 +1,15 @@
 # TypeScript Generator Configuration
 
+Set top-level `[messagepack] enabled = true` to generate [standalone codecs](transports_and_formats.md#standalone-messagepack-exports)
+for every supported component schema. Wire keys keep their original names
+regardless of JSON property naming. The codecs use `TextEncoder` and
+`TextDecoder`; keep `DOM` in `ts_lib` (the default) or supply equivalent
+ambient declarations for your runtime.
+
 ## Full Example
 
 ```toml
-[generators.typescript-fetch]
+[typescript-fetch]
 file_naming_convention = "PascalCase"
 package_scope = "@myorg"
 package_name = "my-api-client"
@@ -142,7 +148,7 @@ manual edits. The generated configuration excludes `dist/`, so checks also pass
 after packing. Generation itself requires only Rust, without Node.js or Vite+.
 
 ```toml
-[generators.typescript-fetch]
+[typescript-fetch]
 toolchain = "vp"
 ```
 
@@ -151,7 +157,7 @@ toolchain = "vp"
 Controls the indentation string used in generated TypeScript files. Accepts any string; common values are `"  "` (2 spaces, default), `"    "` (4 spaces), or `"\t"` (tabs).
 
 ```toml
-[generators.typescript-fetch]
+[typescript-fetch]
 indent = "    "
 ```
 
@@ -165,7 +171,7 @@ Controls the naming convention for properties in generated interfaces. When set 
 - `nameToJSON(value: Name): Name$Wire` converter function
 
 ```toml
-[generators.typescript-fetch]
+[typescript-fetch]
 property_naming = "camelCase"
 ```
 
@@ -243,7 +249,7 @@ Controls untagged-union conversion when `property_naming = "camelCase"`:
   enclosing objects and sibling properties still convert normally.
 
 ```toml
-[generators.typescript-fetch]
+[typescript-fetch]
 property_naming = "camelCase"
 untagged_union_strategy = "strict"
 ```
@@ -360,7 +366,7 @@ when the specification contains a union that uses this policy; generation report
 an error instead of silently bypassing runtime checks.
 
 ```toml
-[generators.typescript-fetch]
+[typescript-fetch]
 property_naming = "camelCase"
 tagged_union_strategy = "strict"
 ```

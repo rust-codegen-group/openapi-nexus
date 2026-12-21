@@ -27,14 +27,14 @@ components:
       type: object
       required: [choices]
       properties:
-        choices: {type: object, additionalProperties: {type: string}}
+        choices: {type: object, required: [z], additionalProperties: {type: string}}
         when_false:
           oneOf:
             - {type: string}
             - {type: 'null'}
     OpenRecord:
       type: object
-      required: [name]
+      required: [name, a]
       properties:
         name: {type: string}
       additionalProperties: {type: object, additionalProperties: {type: integer}}

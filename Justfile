@@ -11,6 +11,7 @@ mod golden-python-clients 'just/golden-python-clients.just'
 mod golden-java 'just/golden-java.just'
 mod golden-kotlin 'just/golden-kotlin.just'
 mod golden-jvm 'just/golden-jvm.just'
+mod messagepack 'just/messagepack.just'
 
 # ---------- Build ----------
 
@@ -39,12 +40,12 @@ msrv:
 # Apply formatting
 fmt:
     cargo fmt --all
-    rustfmt --edition 2024 tests/generated-clients/rust/support/*.rs tests/generated-clients/rust/support/*/*.rs tests/generated-clients/rust/*/tests/*.rs
+    rustfmt --edition 2024 tests/generated-clients/rust/support/*.rs tests/generated-clients/rust/support/*/*.rs tests/generated-clients/rust/*/tests/*.rs tests/generated-clients/messagepack/wire.rs
 
 # Check formatting
 fmt-check:
     cargo fmt --all -- --check
-    rustfmt --edition 2024 --check tests/generated-clients/rust/support/*.rs tests/generated-clients/rust/support/*/*.rs tests/generated-clients/rust/*/tests/*.rs
+    rustfmt --edition 2024 --check tests/generated-clients/rust/support/*.rs tests/generated-clients/rust/support/*/*.rs tests/generated-clients/rust/*/tests/*.rs tests/generated-clients/messagepack/wire.rs
 
 # Run clippy with warnings as errors
 clippy:
@@ -181,4 +182,4 @@ publish:
 # ---------- CI (run everything locally) ----------
 
 # Run the full CI pipeline locally
-ci: fmt-check clippy doc-check book msrv script-check test-all coverage-lcov golden-build-all golden-typescript-clients::test golden-rust::test golden-jvm::test
+ci: fmt-check clippy doc-check book msrv script-check test-all coverage-lcov golden-build-all golden-typescript-clients::test golden-rust::test golden-jvm::test messagepack::test

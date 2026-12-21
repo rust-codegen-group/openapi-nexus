@@ -3,6 +3,7 @@ mod composition;
 pub mod config;
 mod layout;
 mod matching;
+mod messagepack;
 mod plan;
 pub mod project_files;
 pub mod sigil_emit;

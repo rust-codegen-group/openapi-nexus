@@ -45,6 +45,9 @@ each affected row. Follow the language links for setup and fixture registration.
 consumers. It does not run the other consumer suites. See the [Justfile](Justfile)
 and [CI matrix](.github/workflows/ci.yml) for the full set of checks.
 
+For MessagePack changes, also run [`just messagepack::test`](tests/generated-clients/messagepack/README.md).
+It exchanges real messages between newly generated Rust, TypeScript and Python packages.
+
 ## Before opening a pull request
 
 - Explain the observable change, including any difference between the generated

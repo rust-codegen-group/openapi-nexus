@@ -19,8 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   helpers are also removed. Generate the crate root and runtime together so
   they agree on the SDK error type and enabled protocols.
 
+### Added
+
+- Set `[messagepack] enabled = true` to generate [standalone MessagePack codecs](docs/src/transports_and_formats.md#standalone-messagepack-exports)
+  for every supported component schema in Rust, TypeScript and Python, with or
+  without a JSON HTTP client. ([#231](https://github.com/rust-codegen-group/openapi-nexus/issues/231))
+
 ### Fixed
 
+- Rust MessagePack decoders check the wire format even in ignored fields
+  and reject unsafe integer markers before converting them to floats.
 - Rust clients without `serde_json` reject non-finite buffered numbers at
   the destination type's precision and preserve numeric parse errors.
 

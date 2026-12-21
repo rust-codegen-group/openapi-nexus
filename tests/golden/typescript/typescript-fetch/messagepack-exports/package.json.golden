@@ -1,0 +1,30 @@
+{
+  "name": "message-pack-exports-fixture",
+  "version": "1.0.0",
+  "description": "TypeScript client for MessagePack Exports Fixture",
+  "keywords": [
+    "api-client",
+    "generated",
+    "openapi",
+    "typescript"
+  ],
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "default": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./messagepack": {
+      "default": "./dist/messagepack.js",
+      "types": "./dist/messagepack.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc"
+  }
+}

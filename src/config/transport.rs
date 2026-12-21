@@ -82,9 +82,10 @@ pub enum UnknownFieldsPolicy {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MessagePackConfig {
-    /// OpenAPI component schemas to export as public standalone encode/decode functions.
+    /// Generate standalone codecs for every supported component schema.
+    /// HTTP and WebSocket codecs are driven by their own format settings.
     #[serde(default)]
-    pub exports: Vec<String>,
+    pub enabled: bool,
     /// Policy for undeclared map keys on closed records and tagged union cases.
     #[serde(default)]
     pub unknown_fields: UnknownFieldsPolicy,
@@ -179,7 +180,7 @@ mod tests {
         assert_eq!(cfg.http.formats, vec![WireFormat::Json]);
         assert!(cfg.websocket.enabled);
         assert!(cfg.websocket.channels.is_empty());
-        assert!(cfg.messagepack.exports.is_empty());
+        assert!(!cfg.messagepack.enabled);
         assert_eq!(cfg.messagepack.unknown_fields, UnknownFieldsPolicy::Ignore);
     }
 

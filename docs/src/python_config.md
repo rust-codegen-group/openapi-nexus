@@ -3,13 +3,17 @@
 Both `python-httpx` and `python-requests` accept the same options. Generated
 clients require Python 3.12 or newer.
 
+Set top-level `[messagepack] enabled = true` to generate [standalone codecs](transports_and_formats.md#standalone-messagepack-exports)
+for every supported component schema. Add `[http] enabled = false` to omit
+the HTTP client and its dependencies.
+
 ```toml
-[generators.python-httpx]
+[python-httpx]
 package_name = "my_client"
 untagged_union_strategy = "firstMatch"
 tagged_union_strategy = "firstMatch"
 
-[generators.python-requests]
+[python-requests]
 package_name = "my_client"
 untagged_union_strategy = "strict"
 ```

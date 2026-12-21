@@ -7,8 +7,10 @@ MessagePack, or both on one endpoint), or export standalone MessagePack
 `encode_*` / `decode_*` functions — independently of target-specific sections
 such as `[rust-reqwest]`, `[rust-ureq]`, or `[rust-aioduct]`.
 
-Every section composes orthogonally, and the generated crate includes only the
-modules and dependencies needed by your active configuration.
+Rust supports all three sections. TypeScript and Python support
+[standalone MessagePack exports](#standalone-messagepack-exports), with or
+without a JSON HTTP client. Enabling exports does not change which media types
+an HTTP client sends or accepts.
 
 The Rust examples use async calls (`rust-aioduct` or `rust-reqwest`). With
 `rust-ureq`, omit `.await` on HTTP operations and WebSocket methods. For
@@ -29,7 +31,7 @@ enabled = true
 formats = ["json", "messagepack"]
 
 [messagepack]
-exports = ["Record"]
+enabled = true
 unknown_fields = "ignore"
 
 [websocket]
@@ -76,7 +78,7 @@ standalone codec does not require a transport error conversion.
 | `[websocket.channels.<name>]` | `sends` / `receives` | optional (at least one) | OpenAPI component schema names for outbound and inbound messages |
 | `[websocket.channels.<name>]` | `formats` | `["json"]` | Ordered list of wire formats offered during the handshake |
 | `[websocket.channels.<name>]` | `subprotocols` | required | Map from every enabled format to a unique RFC 9110 `Sec-WebSocket-Protocol` token |
-| `[messagepack]` | `exports` | `[]` | OpenAPI component schemas exported as public `encode_<schema>` / `decode_<schema>` functions |
+| `[messagepack]` | `enabled` | `false` | Generate public encoders and decoders for every supported schema in `components.schemas` |
 | `[messagepack]` | `unknown_fields` | `"ignore"` | Policy for undeclared map keys on closed objects and tagged union cases: `"ignore"` or `"reject"` |
 
 `formats` always uses array syntax (`formats = [...]`), and every WebSocket
@@ -91,9 +93,10 @@ format unambiguously on shared paths.
 | JSON HTTP SDK (default) | Default `[http]` (`enabled = true`, `formats = ["json"]`) | Standard HTTP APIs and models |
 | JSON + MessagePack HTTP SDK | `[http] formats = ["json", "messagepack"]` | HTTP APIs with JSON and MessagePack negotiation, plus shared models |
 | MessagePack-only HTTP SDK | `[http] formats = ["messagepack"]` | MessagePack HTTP APIs and models |
-| Standalone MessagePack exports | `[http] enabled = false` + `[messagepack] exports = [...]` | Selected models and public `encode_*` / `decode_*` functions with minimal dependencies |
+| JSON HTTP SDK with standalone codecs | `[messagepack] enabled = true` | JSON client plus public MessagePack encoders and decoders |
+| Standalone MessagePack package | `[http] enabled = false` + `[messagepack] enabled = true` | Supported models and codecs without an HTTP client |
 | WebSocket-only client | `[http] enabled = false` + `[websocket.channels.*]` | Transport client, typed WebSocket channels, and models |
-| Full multi-transport SDK | `[http]` + `[websocket]` + `[messagepack]` | Shared models served by HTTP APIs, WebSocket channels, and standalone exports |
+| Full multi-transport SDK | `[http]` + `[websocket.channels.*]` + `[messagepack] enabled = true` | Shared models served by HTTP APIs, WebSocket channels, and standalone exports |
 
 ## HTTP Content Negotiation
 
@@ -213,70 +216,167 @@ WebPKI roots and do not change the process-wide crypto provider.
 
 ## Standalone MessagePack Exports
 
-Disable HTTP and list component schema names under `[messagepack] exports` to
-generate a lightweight crate containing only the reached models and their
-`encode_<schema>` / `decode_<schema>` functions:
+Add one top-level setting to a Rust, TypeScript or Python SDK:
+
+```toml
+[messagepack]
+enabled = true
+```
+
+The generator discovers every named schema in `components.schemas` and emits
+a public encoder and decoder for each that fits the [wire profile](#messagepack-schema-and-wire-rules).
+It warns and skips unsupported schemas. If none qualify, generation fails:
+add a supported component or disable standalone codecs.
+
+This switch defaults to `false`. Rust HTTP operations and WebSocket channels
+derive their codecs from their own format settings, even when standalone
+codecs are disabled. An unsupported payload required by either transport is
+an error, not a skipped schema. `unknown_fields` controls decoding independently
+of the switch and does not enable standalone codecs.
+
+For example, the [shared fixture](../../tests/fixtures/valid/messagepack-exports.yaml)
+defines a `Packet` with an integer `count` and a binary `raw-data` property.
+Save this configuration in `openapi-nexus-config.toml`:
 
 ```toml
 [http]
 enabled = false
 
 [messagepack]
-exports = ["Record"]
+enabled = true
 unknown_fields = "ignore" # or "reject"
 
 [rust-aioduct]
 crate_name = "my-wire-types"
+
+[typescript-fetch]
+package_name = "my-wire-types"
+
+[python-httpx]
+package_name = "my_wire_types"
 ```
+
+```sh
+for target in rust-aioduct typescript-fetch python-httpx; do
+  openapi-nexus generate -i tests/fixtures/valid/messagepack-exports.yaml \
+    --config openapi-nexus-config.toml -g "$target" -o "generated/$target"
+done
+```
+
+With `[http] enabled = false`, these packages need no HTTP client. Omit that
+section to keep the JSON client and add the codecs. Omit `[messagepack]` as
+well to keep the default JSON-only output. The TypeScript and Python wire types
+live in their own module: use the **original property names** even when JSON
+models use camel case or Python attributes.
+
+### Rust
 
 ```rust
-use my_wire_types::messagepack::{decode_record, encode_record};
+use my_wire_types::messagepack::{decode_packet, encode_packet};
+use my_wire_types::models::Packet;
 
-let bytes = encode_record(&record)?;
-let decoded = decode_record(&bytes)?;
+let packet = Packet { count: 7, raw_data: vec![0, 255] };
+let bytes = encode_packet(&packet)?;
+assert_eq!(decode_packet(&bytes)?.raw_data, [0, 255]);
 ```
 
-- `unknown_fields = "ignore"` (default) skips undeclared map keys on closed
-  objects and tagged union cases while still validating markers and nesting
-  depth.
-- `unknown_fields = "reject"` fails with `MyWireTypesError::UnknownField` on
-  undeclared keys for closed objects and tagged union cases. Import the error
-  from `my_wire_types`, not from its `messagepack` module.
-- Objects with typed `additionalProperties` store extra keys in
-  `additional_properties` under both settings.
+### TypeScript
+
+Import the `messagepack` subpath after building the generated package. There
+is no runtime package dependency. The codecs accept and return `Uint8Array`
+for both the complete message and binary fields.
+
+```typescript
+import { encodePacket, decodePacket, type Packet } from 'my-wire-types/messagepack';
+
+const packet: Packet = { count: 7, 'raw-data': Uint8Array.of(0, 255) };
+const bytes = encodePacket(packet);
+const decoded = decodePacket(bytes);
+```
+
+### Python
+
+Install the generated project to pick up `msgpack` and, for records combining
+declared and typed additional properties, `typing-extensions`. Wire records
+are typed dictionaries. The message and binary fields are `bytes`.
+
+```python
+from my_wire_types.messagepack import Packet, encode_packet, decode_packet
+
+packet: Packet = {"count": 7, "raw-data": b"\x00\xff"}
+data = encode_packet(packet)
+assert decode_packet(data) == packet
+```
+
+### Validation and unknown fields
+
+The TypeScript and Python modules export `MessagePackError`. Both encoding
+and decoding check the schema at runtime. To express an omitted optional
+property, leave it out of the object or dictionary. To supply `nil`, use
+`null` in TypeScript or `None` in Python; the property must be nullable.
+
+- `unknown_fields = "ignore"` (default) omits undeclared properties when encoding
+  closed objects and tagged union cases. Decoding still applies wire checks
+  such as valid UTF-8, safe integers, unique string keys and bounded nesting.
+- `unknown_fields = "reject"` rejects undeclared keys on closed objects and
+  tagged union cases. In the Rust example, match `MyWireTypesError::UnknownField`
+  using the error from `my_wire_types`, not its `messagepack` module.
+- Typed `additionalProperties` are validated under both settings. Rust stores
+  them in `additional_properties`; TypeScript and Python keep the extra keys
+  alongside declared properties. All three use the same flat map on the wire.
 
 ## MessagePack Schema and Wire Rules
 
-MessagePack encoding and decoding apply the following contract to every schema
-reached by `[messagepack] exports`, MessagePack HTTP operations, or
-MessagePack WebSocket channels:
+Standalone codecs, MessagePack HTTP operations and MessagePack WebSocket
+channels use the same wire contract:
 
 - **Objects:** Encoded as named-key UTF-8 maps. The same [Rust field types](rust_config.md#model-fields)
   apply to JSON and MessagePack. `Nullable::Null` writes `nil` for a required
   nullable field. `OptionalNullable::Missing` omits the key, whereas
   `OptionalNullable::Null` writes the key with `nil`. A non-nullable typed
   field rejects `nil` even when the key may be omitted. Typed
-  `additionalProperties` entries reject collisions with declared fields. Rust
-  writes dictionary entries in ascending key order with `hashmap` (default)
-  or `btreemap`, and in insertion order with `indexmap`. See the Rust
-  [dictionary order settings](rust_config.md#dictionary-order).
+  `additionalProperties` cannot replace declared fields. A key named in
+  `required` must be present even if its type comes from `additionalProperties`.
+  Nullable object references distinguish omission, explicit `nil` and a record,
+  just like nullable inline properties.
+- **Dictionary order:** Rust encodes each dictionary in ascending key order
+  with `hashmap` (default) or `btreemap`, and in insertion order with `indexmap`.
+  This also applies to nested dictionaries and typed extra keys in standalone
+  codecs. See the Rust [dictionary order settings](rust_config.md#dictionary-order).
+  Across languages, compare decoded messages rather than assuming byte-for-byte
+  equality or a common key order.
 - **Scalars and containers:** Typed arrays, string-keyed maps, booleans, UTF-8
   strings, finite floating-point numbers (`f32`/`f64`), native MessagePack
   binary (`bin` for `type: string, format: binary`), and interoperable safe
   integers (`[-(2^53 - 1), 2^53 - 1]` intersected with the target integer
-  width).
-- **Enums, aliases, and unions:** String and safe-integer enums, local `$ref`
+  width). Even for a `number` field, an integer marker outside the safe range
+  is rejected before conversion. For `format: float`, an integer marker must
+  also be exactly representable as `f32`. This also applies to Python `int`
+  and integer-valued TypeScript `number` inputs when encoding. Fractional
+  inputs and floating-point markers may round to the nearest finite `f32`.
+  A floating-point marker never satisfies an `integer` field. Integer enum
+  values must fit both the safe range and their declared integer format.
+- **Enums, aliases, and unions:** Named string and safe-integer enums, local `$ref`
   aliases, and internally tagged discriminated unions with unique required
-  string tags and closed case objects.
-- **Wire safety:** Single-pass streaming over `rmp` in Rust with bounded
-  nesting depth (`64`), bounds-checked length prefixes, reserved marker
-  (`0xc1`) rejection, duplicate map-key rejection, and trailing-byte rejection.
+  string tags and closed case objects. For enum-valued fields, reference a
+  component enum with `$ref`; inline enums and literals outside tags are not
+  supported. A discriminator mapping must agree with the case's `const` or
+  enum values. Unions that would drop common fields are unsupported, including
+  when wrapped in a nullable `oneOf` or `anyOf`.
+- **Wire safety:** Decode one complete message. Truncation, duplicate map
+  keys, invalid UTF-8, reserved markers (`0xc1`), nesting beyond 64 containers
+  and trailing bytes are errors. Extension values are not part of the profile.
+
+Recursive references, unconstrained values, untagged unions and arbitrary
+`allOf` compositions are outside this profile.
 
 ## Generator Support
 
-| Generator | `[http] formats` | `[websocket]` | `[messagepack] exports` | Notes |
+| Generator | `[http] formats` | `[websocket]` | Standalone codecs | Notes |
 | --- | --- | --- | --- | --- |
 | `rust-aioduct` | `["json"]`, `["json", "messagepack"]`, `["messagepack"]` | Async JSON, MessagePack, and multi-format channels | Supported | WebSocket upgrades run over `aioduct` with `aioduct.runtime = "tokio"` (default); streaming MessagePack uses `rmp` |
 | `rust-reqwest` | `["json"]`, `["json", "messagepack"]`, `["messagepack"]` | Async JSON, MessagePack, and multi-format channels | Supported | WebSocket upgrades run over `reqwest` HTTP/1.1 (`Client::new` configures an HTTP/1.1 WebSocket client; custom clients can override via `with_websocket_client`); streaming MessagePack uses `rmp` |
 | `rust-ureq` | `["json"]`, `["json", "messagepack"]`, `["messagepack"]` | Synchronous JSON, MessagePack, and multi-format channels | Supported | WebSocket channels run synchronously over `tungstenite` + `rustls` (reusing `Client` base URL and `Authenticator`, without requiring `ureq` when `[http] enabled = false`); streaming MessagePack uses `rmp` |
-| Other generators | `["json"]` (default) | — | — | Shared top-level `[http]`, `[websocket]`, and `[messagepack]` config contract for upcoming backend and language adoption |
+| `typescript-fetch` | `["json"]` | — | Supported | Import the `messagepack` subpath; supports `tsc` and `vp` |
+| `python-httpx`, `python-requests` | `["json"]` | — | Supported | Import the `messagepack` submodule |
+| Other generators | `["json"]` (default) | — | — | No standalone MessagePack codecs |

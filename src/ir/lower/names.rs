@@ -12,12 +12,12 @@ use heck::ToPascalCase;
 /// making target-specific escaping or auxiliary-artifact naming decisions here.
 /// Authored names are never renamed; only synthetic candidates are allocated.
 #[derive(Debug, Default)]
-pub(super) struct SchemaNames {
+pub(crate) struct SchemaNames {
     reserved_models: HashSet<String>,
 }
 
 impl SchemaNames {
-    pub(super) fn from_authored<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+    pub(crate) fn from_authored<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
         Self {
             reserved_models: names
                 .into_iter()
@@ -28,7 +28,7 @@ impl SchemaNames {
 
     /// Preserve the candidate's original spelling and the existing `base2`,
     /// `base3`, ... suffix policy, avoiding both authored and promoted identities.
-    pub(super) fn allocate(&mut self, base: &str) -> String {
+    pub(crate) fn allocate(&mut self, base: &str) -> String {
         if self.reserve(base) {
             return base.to_string();
         }

@@ -132,7 +132,7 @@ mod tests {
             subprotocols = { json = "records.v1.json" }
 
             [messagepack]
-            exports = ["Record"]
+            enabled = true
             unknown_fields = "reject"
 
             [rust-aioduct]
@@ -152,7 +152,7 @@ mod tests {
             cfg.transport.websocket.channels["my_records1"].formats,
             vec![WireFormat::Json]
         );
-        assert_eq!(cfg.transport.messagepack.exports, vec!["Record"]);
+        assert!(cfg.transport.messagepack.enabled);
         assert_eq!(
             cfg.transport.messagepack.unknown_fields,
             UnknownFieldsPolicy::Reject

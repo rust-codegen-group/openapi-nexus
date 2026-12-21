@@ -1,0 +1,287 @@
+import { createCodecs } from './messagepack.runtime.js';
+
+export { MessagePackError } from './messagepack.runtime.js';
+
+const codecs = createCodecs(false);
+
+interface Choice$Case0 {
+  readonly kind: 'variant-a';
+  readonly note?: string;
+  readonly 'opt-note'?: string | null;
+  readonly value: number;
+}
+
+interface Choice$Case1 {
+  readonly kind: 'variant-b';
+}
+
+export type Choice = Choice$Case0 | Choice$Case1;
+
+codecs.define('Choice', [
+  'tagged',
+  'kind',
+  [
+    [
+      'variant-a',
+      [
+        ['note', false, 'string'],
+        ['opt-note', false, ['nullable', 'string']],
+        ['value', true, 'int64'],
+      ],
+    ],
+    ['variant-b', []],
+  ],
+]);
+
+export type Count = number;
+
+codecs.define('Count', 'int64');
+
+export interface Envelope {
+  readonly items: Packet[];
+  readonly 'maybe-count'?: number | null;
+  readonly revision: number | null;
+  readonly seq?: number;
+}
+
+codecs.define('Envelope', [
+  'record',
+  [
+    ['items', true, ['array', ['ref', 'Packet']]],
+    ['maybe-count', false, ['nullable', 'int64']],
+    ['revision', true, ['nullable', 'int64']],
+    ['seq', false, 'int64'],
+  ],
+]);
+
+export interface Extensible extends Record<string, number | string> {
+  readonly name: string;
+}
+
+codecs.define('Extensible', ['record', [['name', true, 'string']], 'int64']);
+
+export interface Family {
+  readonly child?: MaybeChild;
+}
+
+codecs.define('Family', ['record', [['child', false, ['ref', 'MaybeChild']]]]);
+
+export type Level = 1 | 2 | -3;
+
+codecs.define('Level', ['enum', [1, 2, -3]]);
+
+export interface MapHolder {
+  readonly values: Record<string, number> & Record<'id', number>;
+}
+
+codecs.define('MapHolder', [
+  'record',
+  [['values', true, ['record', [['id', true, 'int64']], 'int64']]],
+]);
+
+export type MaybeChild = MaybeChildValue | null;
+
+codecs.define('MaybeChild', ['nullable', ['ref', 'MaybeChildValue']]);
+
+export interface MaybeChildValue {
+  readonly id: number;
+}
+
+codecs.define('MaybeChildValue', ['record', [['id', true, 'int64']]]);
+
+export type Mode = 'alpha' | 'beta-mode';
+
+codecs.define('Mode', ['enum', ['alpha', 'beta-mode']]);
+
+export interface NamedMap extends Record<string, number> {
+  readonly id: number;
+}
+
+codecs.define('NamedMap', ['record', [['id', true, 'int64']], 'int64']);
+
+export interface Packet {
+  readonly count: Count;
+  readonly 'raw-data': PayloadBytes;
+}
+
+codecs.define('Packet', [
+  'record',
+  [
+    ['count', true, ['ref', 'Count']],
+    ['raw-data', true, ['ref', 'PayloadBytes']],
+  ],
+]);
+
+export type PayloadBytes = Uint8Array;
+
+codecs.define('PayloadBytes', 'binary');
+
+export interface Scalars {
+  readonly flag: boolean;
+  readonly label: string;
+  readonly level: Level;
+  readonly mode: Mode;
+  readonly narrow?: number;
+  readonly ratio: number;
+  readonly small: number;
+  readonly stamp: string;
+  readonly weights: Record<string, number>;
+}
+
+codecs.define('Scalars', [
+  'record',
+  [
+    ['flag', true, 'boolean'],
+    ['label', true, 'string'],
+    ['level', true, ['ref', 'Level']],
+    ['mode', true, ['ref', 'Mode']],
+    ['narrow', false, 'float32'],
+    ['ratio', true, 'float64'],
+    ['small', true, 'int32'],
+    ['stamp', true, 'string'],
+    ['weights', true, ['map', 'int64']],
+  ],
+]);
+
+export interface VariantA {
+  readonly kind: string;
+  readonly note?: string;
+  readonly 'opt-note'?: string | null;
+  readonly value: number;
+}
+
+codecs.define('VariantA', [
+  'record',
+  [
+    ['kind', true, 'string'],
+    ['note', false, 'string'],
+    ['opt-note', false, ['nullable', 'string']],
+    ['value', true, 'int64'],
+  ],
+]);
+
+export interface VariantB {
+  readonly kind: string;
+}
+
+codecs.define('VariantB', ['record', [['kind', true, 'string']]]);
+
+export function encodeChoice(value: Choice): Uint8Array {
+  return codecs.encode('Choice', value);
+}
+
+export function decodeChoice(bytes: Uint8Array): Choice {
+  return codecs.decode('Choice', bytes);
+}
+
+export function encodeCount(value: Count): Uint8Array {
+  return codecs.encode('Count', value);
+}
+
+export function decodeCount(bytes: Uint8Array): Count {
+  return codecs.decode('Count', bytes);
+}
+
+export function encodeEnvelope(value: Envelope): Uint8Array {
+  return codecs.encode('Envelope', value);
+}
+
+export function decodeEnvelope(bytes: Uint8Array): Envelope {
+  return codecs.decode('Envelope', bytes);
+}
+
+export function encodeExtensible(value: Extensible): Uint8Array {
+  return codecs.encode('Extensible', value);
+}
+
+export function decodeExtensible(bytes: Uint8Array): Extensible {
+  return codecs.decode('Extensible', bytes);
+}
+
+export function encodeFamily(value: Family): Uint8Array {
+  return codecs.encode('Family', value);
+}
+
+export function decodeFamily(bytes: Uint8Array): Family {
+  return codecs.decode('Family', bytes);
+}
+
+export function encodeLevel(value: Level): Uint8Array {
+  return codecs.encode('Level', value);
+}
+
+export function decodeLevel(bytes: Uint8Array): Level {
+  return codecs.decode('Level', bytes);
+}
+
+export function encodeMapHolder(value: MapHolder): Uint8Array {
+  return codecs.encode('MapHolder', value);
+}
+
+export function decodeMapHolder(bytes: Uint8Array): MapHolder {
+  return codecs.decode('MapHolder', bytes);
+}
+
+export function encodeMaybeChild(value: MaybeChild): Uint8Array {
+  return codecs.encode('MaybeChild', value);
+}
+
+export function decodeMaybeChild(bytes: Uint8Array): MaybeChild {
+  return codecs.decode('MaybeChild', bytes);
+}
+
+export function encodeMode(value: Mode): Uint8Array {
+  return codecs.encode('Mode', value);
+}
+
+export function decodeMode(bytes: Uint8Array): Mode {
+  return codecs.decode('Mode', bytes);
+}
+
+export function encodeNamedMap(value: NamedMap): Uint8Array {
+  return codecs.encode('NamedMap', value);
+}
+
+export function decodeNamedMap(bytes: Uint8Array): NamedMap {
+  return codecs.decode('NamedMap', bytes);
+}
+
+export function encodePacket(value: Packet): Uint8Array {
+  return codecs.encode('Packet', value);
+}
+
+export function decodePacket(bytes: Uint8Array): Packet {
+  return codecs.decode('Packet', bytes);
+}
+
+export function encodePayloadBytes(value: PayloadBytes): Uint8Array {
+  return codecs.encode('PayloadBytes', value);
+}
+
+export function decodePayloadBytes(bytes: Uint8Array): PayloadBytes {
+  return codecs.decode('PayloadBytes', bytes);
+}
+
+export function encodeScalars(value: Scalars): Uint8Array {
+  return codecs.encode('Scalars', value);
+}
+
+export function decodeScalars(bytes: Uint8Array): Scalars {
+  return codecs.decode('Scalars', bytes);
+}
+
+export function encodeVariantA(value: VariantA): Uint8Array {
+  return codecs.encode('VariantA', value);
+}
+
+export function decodeVariantA(bytes: Uint8Array): VariantA {
+  return codecs.decode('VariantA', bytes);
+}
+
+export function encodeVariantB(value: VariantB): Uint8Array {
+  return codecs.encode('VariantB', value);
+}
+
+export function decodeVariantB(bytes: Uint8Array): VariantB {
+  return codecs.decode('VariantB', bytes);
+}

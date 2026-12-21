@@ -1,4 +1,7 @@
-use openapi_nexus::ir::{lower::lower, types::IrSchemaKind};
+use openapi_nexus::ir::{
+    lower::lower,
+    types::{IrEnumValueType, IrSchemaKind},
+};
 use openapi_nexus::parser::parse_content_yaml;
 use serde_json::json;
 
@@ -13,6 +16,37 @@ use openapi_nexus::generators::{
         ureq::RustUreqCodeGenerator,
     },
 };
+
+#[test]
+fn named_integer_enums_retain_the_declared_format_across_versions() {
+    for version in ["3.0.3", "3.1.0", "3.2.0"] {
+        let source = format!(
+            r#"openapi: {version}
+info: {{title: Integer enums, version: '1'}}
+paths: {{}}
+components:
+  schemas:
+    Signed: {{type: integer, format: int32, enum: [1, 2147483648]}}
+    Counter: {{type: integer, format: uint32, enum: [1, 2]}}
+    Wide: {{type: integer, format: uint64, enum: [1, 2]}}
+    Plain: {{type: integer, enum: [1, 2]}}
+"#
+        );
+        let ir = lower(parse_content_yaml(&source).unwrap()).unwrap();
+        for (name, format) in [
+            ("Signed", Some("int32")),
+            ("Counter", Some("uint32")),
+            ("Wide", Some("uint64")),
+            ("Plain", None),
+        ] {
+            let IrSchemaKind::Enum(en) = &ir.schemas[name].kind else {
+                panic!("{version} {name} must remain an enum");
+            };
+            assert_eq!(en.value_type, IrEnumValueType::Integer, "{version} {name}");
+            assert_eq!(en.format.as_deref(), format, "{version} {name}");
+        }
+    }
+}
 
 #[test]
 fn untyped_scalar_enum_values_do_not_inherit_a_synthetic_type_constraint() {

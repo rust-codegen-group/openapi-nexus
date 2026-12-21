@@ -32,7 +32,7 @@ pub(crate) fn encode_choice_into(writer: &mut crate::messagepack_runtime::Writer
             if !field_1.is_missing() {
                 len += 1;
             }
-            writer.write_map_len(len)?;
+            writer.enter_map(len)?;
             writer.write_string("kind")?;
             writer.write_string("variant-a")?;
             if let Some(present) = field_0 {
@@ -42,12 +42,14 @@ pub(crate) fn encode_choice_into(writer: &mut crate::messagepack_runtime::Writer
             writer.write_optional_nullable_field("opt-note", field_1, crate::messagepack_runtime::Writer::write_string)?;
             writer.write_string("value")?;
             writer.write_integer(field_2).map_err(|error| error.at_field("value"))?;
+            writer.leave_container();
             Ok(())
         }
         crate::models::Choice::VariantB => {
-            writer.write_map_len(1)?;
+            writer.enter_map(1)?;
             writer.write_string("kind")?;
             writer.write_string("variant-b")?;
+            writer.leave_container();
             Ok(())
         }
     }
@@ -174,7 +176,7 @@ pub(crate) fn encode_envelope_into(writer: &mut crate::messagepack_runtime::Writ
     if value.seq.is_some() {
         len += 1;
     }
-    writer.write_map_len(len)?;
+    writer.enter_map(len)?;
     writer.write_string("items")?;
     writer.write_array(&value.items, encode_packet_into).map_err(|error| error.at_field("items"))?;
     writer.write_optional_nullable_field("maybe-count", &value.maybe_count, crate::messagepack_runtime::Writer::write_integer)?;
@@ -184,6 +186,7 @@ pub(crate) fn encode_envelope_into(writer: &mut crate::messagepack_runtime::Writ
         writer.write_string("seq")?;
         writer.write_integer(present).map_err(|error| error.at_field("seq"))?;
     }
+    writer.leave_container();
     Ok(())
 }
 
@@ -254,10 +257,11 @@ pub(crate) fn encode_extensible_into(writer: &mut crate::messagepack_runtime::Wr
     crate::messagepack_runtime::Writer::check_additional_keys(
     &["name"], &value.additional_properties,)?;
     let len = 1usize + value.additional_properties.len();
-    writer.write_map_len(len)?;
+    writer.enter_map(len)?;
     writer.write_string("name")?;
     writer.write_string(&value.name).map_err(|error| error.at_field("name"))?;
     writer.write_additional_entries(&value.additional_properties, crate::messagepack_runtime::Writer::write_integer)?;
+    writer.leave_container();
     Ok(())
 }
 
@@ -287,6 +291,66 @@ Error> {
     Ok(output)
 }
 
+/// Encode `Family` into MessagePack bytes.
+pub fn encode_family(value: &crate::models::Family) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_family_into)
+}
+
+/// Decode `Family` from MessagePack bytes.
+pub fn decode_family(bytes: &[u8]) -> Result<crate::models::Family, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_family_from)
+}
+
+#[allow(dead_code)]
+pub(crate) fn encode_family_into(writer: &mut crate::messagepack_runtime::Writer,
+    value: &crate::models::Family) -> Result<(), Error> {
+    let mut len = 0usize;
+    if !value.child.is_missing() {
+        len += 1;
+    }
+    writer.enter_map(len)?;
+    writer.write_optional_nullable_field("child", &value.child, encode_maybe_child_value_into)?;
+    writer.leave_container();
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_family_from(reader: &mut crate::messagepack_runtime::Reader<'_>) -> Result<crate::models::Family,
+Error> {
+    let len = reader.enter_map()?;
+    let mut decoded_0 = None;
+    let mut unknown = crate::messagepack_runtime::UnknownKeySet::new();
+    for _ in 0..len {
+        match reader.read_key_str()? {
+            "child" => {
+                if decoded_0.is_some() {
+                    return Err(Error::DuplicateField("child".to_owned()));
+                }
+                decoded_0 = Some(reader.read_optional_nullable(decode_maybe_child_value_from).map_err(|error| error.at_field("child"))?);
+            }
+            key => {
+                unknown.insert(key)?;
+                reader.skip_value()?;
+            }
+        }
+    }
+    reader.leave_container();
+    let output = crate::models::Family {
+        child: decoded_0.unwrap_or_default(),
+    };
+    Ok(output)
+}
+
+/// Encode `Level` into MessagePack bytes.
+pub fn encode_level(value: &crate::models::Level) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_level_into)
+}
+
+/// Decode `Level` from MessagePack bytes.
+pub fn decode_level(bytes: &[u8]) -> Result<crate::models::Level, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_level_from)
+}
+
 #[allow(dead_code)]
 pub(crate) fn encode_level_into(writer: &mut crate::messagepack_runtime::Writer,
     value: &crate::models::Level) -> Result<(), Error> {
@@ -303,6 +367,124 @@ Error> {
         -3 => Ok(crate::models::Level::Neg3),
         other => Err(Error::UnknownVariant(other.to_string())),
     }
+}
+
+/// Encode `MapHolder` into MessagePack bytes.
+pub fn encode_map_holder(value: &crate::models::MapHolder) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_map_holder_into)
+}
+
+/// Decode `MapHolder` from MessagePack bytes.
+pub fn decode_map_holder(bytes: &[u8]) -> Result<crate::models::MapHolder, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_map_holder_from)
+}
+
+#[allow(dead_code)]
+pub(crate) fn encode_map_holder_into(writer: &mut crate::messagepack_runtime::Writer,
+    value: &crate::models::MapHolder) -> Result<(), Error> {
+    let len = 1usize;
+    writer.enter_map(len)?;
+    writer.write_string("values")?;
+    {let entries = &value.values; if let Some(key) = ["id"].into_iter().find(|key| !entries.contains_key(*key)) {Err(crate::error::Error::MissingField(key))} else {writer.write_map(entries, crate::messagepack_runtime::Writer::write_integer)}}.map_err(|error| error.at_field("values"))?;
+    writer.leave_container();
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_map_holder_from(reader: &mut crate::messagepack_runtime::Reader<'_>) -> Result<crate::models::MapHolder,
+Error> {
+    let len = reader.enter_map()?;
+    let mut decoded_0 = None;
+    let mut unknown = crate::messagepack_runtime::UnknownKeySet::new();
+    for _ in 0..len {
+        match reader.read_key_str()? {
+            "values" => {
+                if decoded_0.is_some() {
+                    return Err(Error::DuplicateField("values".to_owned()));
+                }
+                decoded_0 = Some(reader.read_map(crate::messagepack_runtime::Reader::read_integer).and_then(|entries|{if!entries.contains_key("id") {return Err(crate::error::Error::MissingField("id"));} Ok(entries)}).map_err(|error| error.at_field("values"))?);
+            }
+            key => {
+                unknown.insert(key)?;
+                reader.skip_value()?;
+            }
+        }
+    }
+    reader.leave_container();
+    let output = crate::models::MapHolder {
+        values: decoded_0.ok_or(Error::MissingField("values"))?,
+    };
+    Ok(output)
+}
+
+/// Encode `MaybeChild` into MessagePack bytes.
+pub fn encode_maybe_child(value: &crate::models::MaybeChild) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_maybe_child_into)
+}
+
+/// Decode `MaybeChild` from MessagePack bytes.
+pub fn decode_maybe_child(bytes: &[u8]) -> Result<crate::models::MaybeChild, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_maybe_child_from)
+}
+
+#[allow(dead_code)]
+pub(crate) fn encode_maybe_child_into(writer: &mut crate::messagepack_runtime::Writer,
+    value: &crate::models::MaybeChild) -> Result<(), Error> {
+    writer.write_nullable(value, encode_maybe_child_value_into)
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_maybe_child_from(reader: &mut crate::messagepack_runtime::Reader<'_>) -> Result<crate::models::MaybeChild,
+Error> {
+    reader.read_nullable(decode_maybe_child_value_from)
+}
+
+#[allow(dead_code)]
+pub(crate) fn encode_maybe_child_value_into(writer: &mut crate::messagepack_runtime::Writer,
+    value: &crate::models::MaybeChildValue) -> Result<(), Error> {
+    let len = 1usize;
+    writer.enter_map(len)?;
+    writer.write_string("id")?;
+    writer.write_integer(&value.id).map_err(|error| error.at_field("id"))?;
+    writer.leave_container();
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_maybe_child_value_from(reader: &mut crate::messagepack_runtime::Reader<'_>) -> Result<crate::models::MaybeChildValue,
+Error> {
+    let len = reader.enter_map()?;
+    let mut decoded_0 = None;
+    let mut unknown = crate::messagepack_runtime::UnknownKeySet::new();
+    for _ in 0..len {
+        match reader.read_key_str()? {
+            "id" => {
+                if decoded_0.is_some() {
+                    return Err(Error::DuplicateField("id".to_owned()));
+                }
+                decoded_0 = Some(reader.read_integer().map_err(|error| error.at_field("id"))?);
+            }
+            key => {
+                unknown.insert(key)?;
+                reader.skip_value()?;
+            }
+        }
+    }
+    reader.leave_container();
+    let output = crate::models::MaybeChildValue {
+        id: decoded_0.ok_or(Error::MissingField("id"))?,
+    };
+    Ok(output)
+}
+
+/// Encode `Mode` into MessagePack bytes.
+pub fn encode_mode(value: &crate::models::Mode) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_mode_into)
+}
+
+/// Decode `Mode` from MessagePack bytes.
+pub fn decode_mode(bytes: &[u8]) -> Result<crate::models::Mode, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_mode_from)
 }
 
 #[allow(dead_code)]
@@ -326,6 +508,52 @@ Error> {
     }
 }
 
+/// Encode `NamedMap` into MessagePack bytes.
+pub fn encode_named_map(value: &crate::models::NamedMap) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_named_map_into)
+}
+
+/// Decode `NamedMap` from MessagePack bytes.
+pub fn decode_named_map(bytes: &[u8]) -> Result<crate::models::NamedMap, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_named_map_from)
+}
+
+#[allow(dead_code)]
+pub(crate) fn encode_named_map_into(writer: &mut crate::messagepack_runtime::Writer,
+    value: &crate::models::NamedMap) -> Result<(), Error> {
+    crate::messagepack_runtime::Writer::check_additional_keys(
+    &[], &value.additional_properties,)?;
+    if!value.additional_properties.contains_key("id") {
+        return Err(Error::MissingField("id"));
+    }
+    let len = 0usize + value.additional_properties.len();
+    writer.enter_map(len)?;
+    writer.write_additional_entries(&value.additional_properties, crate::messagepack_runtime::Writer::write_integer)?;
+    writer.leave_container();
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_named_map_from(reader: &mut crate::messagepack_runtime::Reader<'_>) -> Result<crate::models::NamedMap,
+Error> {
+    let len = reader.enter_map()?;
+    let mut additional_properties = crate::messagepack_runtime::new_dictionary(
+    len.saturating_sub(0usize).min(256),);
+    for _ in 0..len {
+        match reader.read_key_str()? {
+            key => reader.insert_entry(&mut additional_properties, key, crate::messagepack_runtime::Reader::read_integer)?,
+        }
+    }
+    reader.leave_container();
+    if!additional_properties.contains_key("id") {
+        return Err(Error::MissingField("id"));
+    }
+    let output = crate::models::NamedMap {
+        additional_properties,
+    };
+    Ok(output)
+}
+
 /// Encode `Packet` into MessagePack bytes.
 pub fn encode_packet(value: &crate::models::Packet) -> Result<Vec<u8>, Error> {
     crate::messagepack_runtime::encode(value, encode_packet_into)
@@ -340,11 +568,12 @@ pub fn decode_packet(bytes: &[u8]) -> Result<crate::models::Packet, Error> {
 pub(crate) fn encode_packet_into(writer: &mut crate::messagepack_runtime::Writer,
     value: &crate::models::Packet) -> Result<(), Error> {
     let len = 2usize;
-    writer.write_map_len(len)?;
+    writer.enter_map(len)?;
     writer.write_string("count")?;
     encode_count_into(writer, &value.count).map_err(|error| error.at_field("count"))?;
     writer.write_string("raw-data")?;
     encode_payload_bytes_into(writer, &value.raw_data).map_err(|error| error.at_field("raw-data"))?;
+    writer.leave_container();
     Ok(())
 }
 
@@ -383,6 +612,16 @@ Error> {
     Ok(output)
 }
 
+/// Encode `PayloadBytes` into MessagePack bytes.
+pub fn encode_payload_bytes(value: &crate::models::PayloadBytes) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_payload_bytes_into)
+}
+
+/// Decode `PayloadBytes` from MessagePack bytes.
+pub fn decode_payload_bytes(bytes: &[u8]) -> Result<crate::models::PayloadBytes, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_payload_bytes_from)
+}
+
 #[allow(dead_code)]
 pub(crate) fn encode_payload_bytes_into(writer: &mut crate::messagepack_runtime::Writer,
     value: &crate::models::PayloadBytes) -> Result<(), Error> {
@@ -412,7 +651,7 @@ pub(crate) fn encode_scalars_into(writer: &mut crate::messagepack_runtime::Write
     if value.narrow.is_some() {
         len += 1;
     }
-    writer.write_map_len(len)?;
+    writer.enter_map(len)?;
     writer.write_string("flag")?;
     writer.write_boolean(&value.flag).map_err(|error| error.at_field("flag"))?;
     writer.write_string("label")?;
@@ -433,6 +672,7 @@ pub(crate) fn encode_scalars_into(writer: &mut crate::messagepack_runtime::Write
     writer.write_string(&value.stamp).map_err(|error| error.at_field("stamp"))?;
     writer.write_string("weights")?;
     writer.write_map(&value.weights, crate::messagepack_runtime::Writer::write_integer).map_err(|error| error.at_field("weights"))?;
+    writer.leave_container();
     Ok(())
 }
 
@@ -523,6 +763,139 @@ Error> {
         small: decoded_6.ok_or(Error::MissingField("small"))?,
         stamp: decoded_7.ok_or(Error::MissingField("stamp"))?,
         weights: decoded_8.ok_or(Error::MissingField("weights"))?,
+    };
+    Ok(output)
+}
+
+/// Encode `VariantA` into MessagePack bytes.
+pub fn encode_variant_a(value: &crate::models::VariantA) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_variant_a_into)
+}
+
+/// Decode `VariantA` from MessagePack bytes.
+pub fn decode_variant_a(bytes: &[u8]) -> Result<crate::models::VariantA, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_variant_a_from)
+}
+
+#[allow(dead_code)]
+pub(crate) fn encode_variant_a_into(writer: &mut crate::messagepack_runtime::Writer,
+    value: &crate::models::VariantA) -> Result<(), Error> {
+    let mut len = 2usize;
+    if value.note.is_some() {
+        len += 1;
+    }
+    if !value.opt_note.is_missing() {
+        len += 1;
+    }
+    writer.enter_map(len)?;
+    writer.write_string("kind")?;
+    writer.write_string(&value.kind).map_err(|error| error.at_field("kind"))?;
+    if let Some(present) = &value.note {
+        writer.write_string("note")?;
+        writer.write_string(present).map_err(|error| error.at_field("note"))?;
+    }
+    writer.write_optional_nullable_field("opt-note", &value.opt_note, crate::messagepack_runtime::Writer::write_string)?;
+    writer.write_string("value")?;
+    writer.write_integer(&value.value).map_err(|error| error.at_field("value"))?;
+    writer.leave_container();
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_variant_a_from(reader: &mut crate::messagepack_runtime::Reader<'_>) -> Result<crate::models::VariantA,
+Error> {
+    let len = reader.enter_map()?;
+    let mut decoded_0 = None;
+    let mut decoded_1 = None;
+    let mut decoded_2 = None;
+    let mut decoded_3 = None;
+    let mut unknown = crate::messagepack_runtime::UnknownKeySet::new();
+    for _ in 0..len {
+        match reader.read_key_str()? {
+            "kind" => {
+                if decoded_0.is_some() {
+                    return Err(Error::DuplicateField("kind".to_owned()));
+                }
+                decoded_0 = Some(reader.read_string().map_err(|error| error.at_field("kind"))?);
+            }
+            "note" => {
+                if decoded_1.is_some() {
+                    return Err(Error::DuplicateField("note".to_owned()));
+                }
+                decoded_1 = Some(reader.read_string().map_err(|error| error.at_field("note"))?);
+            }
+            "opt-note" => {
+                if decoded_2.is_some() {
+                    return Err(Error::DuplicateField("opt-note".to_owned()));
+                }
+                decoded_2 = Some(reader.read_optional_nullable(crate::messagepack_runtime::Reader::read_string).map_err(|error| error.at_field("opt-note"))?);
+            }
+            "value" => {
+                if decoded_3.is_some() {
+                    return Err(Error::DuplicateField("value".to_owned()));
+                }
+                decoded_3 = Some(reader.read_integer().map_err(|error| error.at_field("value"))?);
+            }
+            key => {
+                unknown.insert(key)?;
+                reader.skip_value()?;
+            }
+        }
+    }
+    reader.leave_container();
+    let output = crate::models::VariantA {
+        kind: decoded_0.ok_or(Error::MissingField("kind"))?,
+        note: decoded_1,
+        opt_note: decoded_2.unwrap_or_default(),
+        value: decoded_3.ok_or(Error::MissingField("value"))?,
+    };
+    Ok(output)
+}
+
+/// Encode `VariantB` into MessagePack bytes.
+pub fn encode_variant_b(value: &crate::models::VariantB) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_variant_b_into)
+}
+
+/// Decode `VariantB` from MessagePack bytes.
+pub fn decode_variant_b(bytes: &[u8]) -> Result<crate::models::VariantB, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_variant_b_from)
+}
+
+#[allow(dead_code)]
+pub(crate) fn encode_variant_b_into(writer: &mut crate::messagepack_runtime::Writer,
+    value: &crate::models::VariantB) -> Result<(), Error> {
+    let len = 1usize;
+    writer.enter_map(len)?;
+    writer.write_string("kind")?;
+    writer.write_string(&value.kind).map_err(|error| error.at_field("kind"))?;
+    writer.leave_container();
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_variant_b_from(reader: &mut crate::messagepack_runtime::Reader<'_>) -> Result<crate::models::VariantB,
+Error> {
+    let len = reader.enter_map()?;
+    let mut decoded_0 = None;
+    let mut unknown = crate::messagepack_runtime::UnknownKeySet::new();
+    for _ in 0..len {
+        match reader.read_key_str()? {
+            "kind" => {
+                if decoded_0.is_some() {
+                    return Err(Error::DuplicateField("kind".to_owned()));
+                }
+                decoded_0 = Some(reader.read_string().map_err(|error| error.at_field("kind"))?);
+            }
+            key => {
+                unknown.insert(key)?;
+                reader.skip_value()?;
+            }
+        }
+    }
+    reader.leave_container();
+    let output = crate::models::VariantB {
+        kind: decoded_0.ok_or(Error::MissingField("kind"))?,
     };
     Ok(output)
 }

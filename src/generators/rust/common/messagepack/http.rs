@@ -11,6 +11,7 @@ use crate::generators::messagepack::{
     AcceptPreference, HttpOperation, Representation, Value, is_messagepack_media_type,
 };
 use crate::generators::rust::common::emit_api::{BodyBinding, ParamBinding};
+use crate::generators::rust::common::transport::AdapterNames;
 
 /// How a Rust HTTP client sets a request header on `req`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,8 +59,9 @@ pub(in crate::generators::rust) fn http_request_body(
     body_var: &str,
     media_type: &str,
     header_style: HttpHeaderStyle,
+    adapters: &AdapterNames,
 ) -> Result<CodeBlock, SigilStitchError> {
-    let payload = http_request_payload(value, body_var, media_type, header_style)?;
+    let payload = http_request_payload(value, body_var, media_type, header_style, adapters)?;
     sigil_quote!(Rust {
         $C(payload)
         req = req.body(request_payload);
@@ -72,8 +74,9 @@ pub(in crate::generators::rust) fn http_request_payload(
     body_var: &str,
     media_type: &str,
     header_style: HttpHeaderStyle,
+    adapters: &AdapterNames,
 ) -> Result<CodeBlock, SigilStitchError> {
-    let encoder_fn = adapt_fn(value, WireDirection::Encode, WireScope::Qualified)?;
+    let encoder_fn = adapt_fn(value, WireDirection::Encode, WireScope::Qualified(adapters))?;
     let set_content_type = set_header_literal(header_style, "Content-Type", media_type)?;
     sigil_quote!(Rust {
         let request_payload = crate::messagepack_runtime::encode($N(body_var), $C(encoder_fn))?;
@@ -162,6 +165,7 @@ pub(in crate::generators::rust) fn http_content_type() -> Result<CodeBlock, Sigi
 pub(in crate::generators::rust) fn http_response_body(
     representations: &[(String, Representation<'_>)],
     primary: CodeBlock,
+    adapters: &AdapterNames,
 ) -> Result<CodeBlock, SigilStitchError> {
     // A missing Content-Type keeps the earlier JSON behavior when JSON is
     // declared, or uses the only declared representation.
@@ -180,7 +184,8 @@ pub(in crate::generators::rust) fn http_response_body(
                     serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)
                 })?,
                 Representation::MessagePack(value) => {
-                    let decoder_fn = adapt_fn(value, WireDirection::Decode, WireScope::Qualified)?;
+                    let decoder_fn =
+                        adapt_fn(value, WireDirection::Decode, WireScope::Qualified(adapters))?;
                     sigil_quote!(Rust {
                         crate::messagepack_runtime::decode(&body_bytes, $C(decoder_fn))
                     })?
@@ -221,6 +226,7 @@ mod tests {
                 ),
             ],
             sigil_quote!(Rust { primary() }).unwrap(),
+            &AdapterNames::default(),
         )
         .expect("http response body builds");
         assert_rendered!(
@@ -243,6 +249,7 @@ mod tests {
             "body",
             "application/msgpack",
             HttpHeaderStyle::FallibleHeaderStr,
+            &AdapterNames::default(),
         )
         .expect("aioduct http request body builds");
         assert_rendered!(
@@ -260,6 +267,7 @@ req = req.body(request_payload);
             "body",
             "application/msgpack",
             HttpHeaderStyle::InfallibleHeader,
+            &AdapterNames::default(),
         )
         .expect("reqwest http request body builds");
         assert_rendered!(
@@ -277,6 +285,7 @@ req = req.body(request_payload);
             "body",
             "application/msgpack",
             HttpHeaderStyle::InfallibleHeader,
+            &AdapterNames::default(),
         )
         .expect("ureq http request payload builds");
         assert_rendered!(
