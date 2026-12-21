@@ -42,6 +42,107 @@ fn generate_for_backend(
 }
 
 #[test]
+fn standalone_exports_only_depend_on_indexmap_for_reachable_dictionaries() {
+    let ir = lower(
+        parse_content_yaml(include_str!("../fixtures/valid/messagepack-exports.yaml")).unwrap(),
+    )
+    .unwrap();
+    for (schema, uses_map) in [("Scalars", true), ("Extensible", true), ("Count", false)] {
+        let files = generate_from_toml(
+            &ir,
+            &format!(
+                r#"
+            [http]
+            enabled = false
+            [messagepack]
+            exports = ["{schema}"]
+            [rust-aioduct]
+            map_type = "indexmap"
+        "#
+            ),
+        )
+        .unwrap();
+        let manifest: toml::Table = files
+            .iter()
+            .find(|f| f.filename == "Cargo.toml")
+            .unwrap()
+            .content
+            .parse()
+            .unwrap();
+        let deps = manifest["dependencies"].as_table().unwrap();
+        assert_eq!(deps.contains_key("indexmap"), uses_map, "{schema}");
+        assert!(!deps.contains_key("serde_json"));
+        assert!(!deps.contains_key("aioduct"));
+        let runtime = files
+            .iter()
+            .find(|f| f.filename == "src/messagepack_runtime.rs")
+            .unwrap();
+        assert_eq!(
+            runtime.content.contains("indexmap::IndexMap"),
+            uses_map,
+            "{schema}"
+        );
+    }
+}
+
+#[test]
+fn standalone_dictionaries_resolve_omitted_primitive_aliases() {
+    let ir = lower(
+        parse_content_yaml(
+            r#"
+openapi: 3.1.0
+info: {title: Dictionary, version: '1'}
+paths: {}
+components:
+  schemas:
+    String: {type: string}
+    Labels:
+      type: object
+      additionalProperties: {$ref: '#/components/schemas/String'}
+"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    for (mode, path) in [
+        ("indexmap", "indexmap::IndexMap"),
+        ("btreemap", "std::collections::BTreeMap"),
+        ("hashmap", "std::collections::HashMap"),
+    ] {
+        let files = generate_from_toml(
+            &ir,
+            &format!(
+                r#"
+            http.enabled = false
+            messagepack.exports = ["Labels"]
+            rust-aioduct.map_type = "{mode}"
+        "#
+            ),
+        )
+        .unwrap();
+        let model = &files
+            .iter()
+            .find(|f| f.filename == "labels.rs")
+            .unwrap()
+            .content;
+        assert!(
+            model.contains(&format!(
+                "pub additional_properties: {path}<String, String>"
+            )),
+            "{model}"
+        );
+        for file in &files {
+            assert!(!file.content.contains("super::String"), "{}", file.filename);
+            assert!(
+                !file.content.contains("crate::models::String"),
+                "{}",
+                file.filename
+            );
+        }
+    }
+}
+
+#[test]
 fn exports_selected_messagepack_without_a_transport() {
     let ir = lower(
         parse_content_yaml(include_str!("../fixtures/valid/messagepack-exports.yaml")).unwrap(),

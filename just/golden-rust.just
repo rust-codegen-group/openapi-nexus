@@ -48,12 +48,14 @@ test: test-reqwest test-ureq test-aioduct
 # CI restores the consumer cache between preparation and testing.
 @test-prepared BACKEND:
     CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/rust-clients}" cargo test --locked --manifest-path {{ quote("tests/generated-clients/rust/" + BACKEND + "/Cargo.toml") }}
+    # Keep preserve_order out of the default suite's Cargo feature graph.
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/rust-clients}" cargo test --locked --manifest-path {{ quote("tests/generated-clients/rust/" + BACKEND + "/Cargo.toml") }} --features rust-ordered-maps --test ordered_maps
     # Check buffered numbers with sorted keys and projected records with ordered keys.
     if [ {{ quote(BACKEND) }} = aioduct ]; then \
         export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/rust-clients}"; \
         manifest={{ quote("tests/generated-clients/rust/" + BACKEND + "/Cargo.toml") }}; \
         cargo test --locked --manifest-path "$manifest" --test union_selection --test model_fields \
             --features serde_json/arbitrary_precision && \
-        cargo test --locked --manifest-path "$manifest" --test tagged_union_policies --test union_policies \
-            --features serde_json/arbitrary_precision,serde_json/preserve_order; \
+        cargo test --locked --manifest-path "$manifest" --test tagged_union_policies --test union_policies --test ordered_maps \
+            --features serde_json/arbitrary_precision,rust-ordered-maps; \
     fi

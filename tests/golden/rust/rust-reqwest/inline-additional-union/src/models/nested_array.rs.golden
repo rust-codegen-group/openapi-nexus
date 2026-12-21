@@ -20,7 +20,8 @@ impl serde::Serialize for NestedArray {
 impl<'de> serde::Deserialize<'de> for NestedArray {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
     D::Error> {
-        < std::collections::HashMap<String, Vec<std::collections::HashMap<String,
+        <std::collections::HashMap<String,
+        Vec<std::collections::HashMap<String,
         super::NestedArrayAdditionalPropertyItemAdditionalProperty>>> as serde::Deserialize >::deserialize(
         deserializer,).map(| additional_properties | Self {additional_properties})
     }

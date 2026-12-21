@@ -1,0 +1,93 @@
+openapi: 3.1.0
+info: {title: Rust Ordered Maps, version: '1.0.0'}
+paths:
+  /maps:
+    post:
+      operationId: echoMaps
+      tags: [maps]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: {type: string}}
+      responses:
+        '200':
+          description: Echoed choices
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: {type: string}}
+        '400':
+          description: Error codes by key
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: {type: integer}}
+components:
+  schemas:
+    Input:
+      type: object
+      required: [choices]
+      properties:
+        choices: {type: object, additionalProperties: {type: string}}
+        when_false:
+          oneOf:
+            - {type: string}
+            - {type: 'null'}
+    OpenRecord:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+      additionalProperties: {type: object, additionalProperties: {type: integer}}
+    CombinedInputs:
+      allOf:
+        - {$ref: '#/components/schemas/Input'}
+        - {$ref: '#/components/schemas/Input'}
+    CombinedChoices:
+      allOf:
+        - {type: object, additionalProperties: {type: object, additionalProperties: {type: string}}}
+        - {type: object, additionalProperties: {type: object, additionalProperties: {type: string}}}
+    CombinedViews:
+      allOf:
+        - {$ref: '#/components/schemas/CombinedChoices'}
+        - {type: object, additionalProperties: {type: object, additionalProperties: {type: string}}}
+    NativeScores:
+      oneOf:
+        - type: object
+          required: [kind, total]
+          properties:
+            kind: {type: string, enum: [scores]}
+            total: {type: integer}
+          additionalProperties: {type: integer}
+        - type: object
+          required: [kind]
+          properties:
+            kind: {type: string, enum: [average]}
+          additionalProperties: {type: integer}
+    MapOne:
+      type: object
+      additionalProperties: {type: integer, enum: [1]}
+    MapTwo:
+      type: object
+      additionalProperties: {type: integer, enum: [2]}
+    MapChoice:
+      oneOf:
+        - {$ref: '#/components/schemas/MapOne'}
+        - {$ref: '#/components/schemas/MapTwo'}
+    InputChoice:
+      oneOf:
+        - {$ref: '#/components/schemas/Input'}
+        - {type: integer}
+    TaggedScores:
+      oneOf:
+        - allOf:
+            - type: object
+              required: [kind]
+              properties:
+                kind: {type: string, enum: [scores, ratings]}
+              additionalProperties: {type: integer}
+        - allOf:
+            - type: object
+              required: [kind, label]
+              properties:
+                kind: {type: string, enum: [note]}
+                label: {type: string}

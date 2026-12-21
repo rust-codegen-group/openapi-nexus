@@ -1,0 +1,3 @@
+fn dictionary_entries<T>(values: &Dictionary<T>) -> impl Iterator<Item = (&str, &T)> {
+    values.iter().map(|(k, v)| (k.as_str(), v))
+}

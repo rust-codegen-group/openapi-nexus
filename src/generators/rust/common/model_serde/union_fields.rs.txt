@@ -1,16 +1,13 @@
 /// Read known keys into bounded slots, retaining the final value of a repeated
 /// key just like the JSON object matcher. Never borrow a key past its visit.
-pub(crate) fn read_union_fields<'de, D, V, M, const N: usize>(
+pub(crate) fn read_union_fields<'de, D, const N: usize>(
     deserializer: D,
     names: &'static [&'static str; N],
     unmatched: &'static str,
-    into_object: fn(V) -> Option<M>,
-    fallback: Option<(&mut M, &mut [usize; N])>,
-) -> Result<[Option<V>; N], D::Error>
+    fallback: Option<(&mut UnionObject, &mut [usize; N])>,
+) -> Result<[Option<serde_json::Value>; N], D::Error>
 where
     D: serde::Deserializer<'de>,
-    V: serde::Deserialize<'de>,
-    M: IntoIterator<Item = (String, V)> + Extend<(String, V)>,
 {
     struct Key(&'static [&'static str]);
 
@@ -51,19 +48,14 @@ where
         }
     }
 
-    struct Fields<'a, V, M, const N: usize> {
+    struct Fields<'a, const N: usize> {
         names: &'static [&'static str; N],
         unmatched: &'static str,
-        into_object: fn(V) -> Option<M>,
-        fallback: Option<(&'a mut M, &'a mut [usize; N])>,
+        fallback: Option<(&'a mut UnionObject, &'a mut [usize; N])>,
     }
 
-    impl<'de, V, M, const N: usize> serde::de::Visitor<'de> for Fields<'_, V, M, N>
-    where
-        V: serde::Deserialize<'de>,
-        M: IntoIterator<Item = (String, V)> + Extend<(String, V)>,
-    {
-        type Value = [Option<V>; N];
+    impl<'de, const N: usize> serde::de::Visitor<'de> for Fields<'_, N> {
+        type Value = [Option<serde_json::Value>; N];
 
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.unmatched)
@@ -84,19 +76,13 @@ where
                         FieldKey::Unknown(name) => name.as_str(),
                     };
                     if name.starts_with('$') {
-                        let replay = WithFirstKey {
-                            first: Some(match key {
-                                FieldKey::Known(index) => self.names[index].to_owned(),
-                                FieldKey::Unknown(name) => name,
-                            }),
-                            rest: map,
+                        let first = match key {
+                            FieldKey::Known(index) => self.names[index].to_owned(),
+                            FieldKey::Unknown(name) => name,
                         };
-                        let value =
-                            V::deserialize(serde::de::value::MapAccessDeserializer::new(replay))?;
-                        let object = (self.into_object)(value)
-                            .ok_or_else(|| serde::de::Error::custom(self.unmatched))?;
-                        // Move the decoded values. Deserializing again could
-                        // reclassify a nested object after its keys were sorted.
+                        let serde_json::Value::Object(object) = read_union_object(first, map)? else {
+                            return Err(serde::de::Error::custom(self.unmatched));
+                        };
                         if let Some((target, _)) = self.fallback {
                             *target = object;
                         } else {
@@ -109,7 +95,7 @@ where
                         return Ok(fields);
                     }
                 }
-                let value = map.next_value()?;
+                let value = map.next_value_seed(UNION_VALUE)?;
                 match key {
                     FieldKey::Known(index) => {
                         if let Some((_, order)) = &mut self.fallback {
@@ -129,10 +115,8 @@ where
                         object.extend(order[..seen].iter().filter_map(|&i| {
                             fields[i].take().map(|v| (self.names[i].to_owned(), v))
                         }));
-                        object.extend(std::iter::once((name, value)));
-                        while let Some(entry) = map.next_entry::<String, V>()? {
-                            object.extend(std::iter::once(entry));
-                        }
+                        object.insert(name, value);
+                        read_remaining_entries(object, map)?;
                         return Ok(fields);
                     }
                 }
@@ -146,7 +130,6 @@ where
     deserializer.deserialize_map(Fields {
         names,
         unmatched,
-        into_object,
         fallback,
     })
 }

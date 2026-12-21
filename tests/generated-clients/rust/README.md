@@ -22,7 +22,9 @@ just golden-rust::test-aioduct  # one backend
 
 The recipe uses the public CLI to generate fixture crates into the backend's
 ignored `generated/` directory, then runs `cargo test --locked` for that
-consumer project. The aioduct project also checks JSON feature combinations.
+consumer project. The `ordered_maps` target runs separately with the
+`rust-ordered-maps` feature so that its `serde_json/preserve_order` dependency
+does not change the default suite. The aioduct project also checks JSON feature combinations.
 Each run inherits the active toolchain, `RUSTFLAGS`, Cargo settings,
 and test concurrency settings. Generated client files are never edited.
 
@@ -59,6 +61,7 @@ clients to make a test pass.
 | `typed-error-responses` | SDK error propagation, operation IDs, HTTP metadata, distinct typed response bodies for shared schemas, error sources, success dispatch and layout |
 | `nested-nullable` | Seven shared HTTP decoding cases per backend, including strict controls and invalid-body preservation |
 | `rust-model-fields` | Required nullable keys, keyword and colliding field names in structs and inline variants, and multipart field access |
+| `rust-ordered-maps` & `rust-btree-maps` | Key sequences in JSON requests, responses and typed errors, tagged and buffered unions, nested `allOf` dictionaries, MessagePack ordering and duplicate rejection, and utoipa dictionary schemas |
 | `rust-error-payload-shapes` | Compiles as a dev-dependency of every consumer project, retaining the previous composite-payload compile checks |
 | `rust-union-policies` | Structural member selection, recursive and opaque branches, and raw untagged unions |
 | `rust-inferred-tagged-wire` | Wire-preserving discriminator state, composed tag ownership, nested unions, and independent first-match, strict, and raw tagged policies |

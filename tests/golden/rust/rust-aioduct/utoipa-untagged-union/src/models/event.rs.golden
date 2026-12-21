@@ -19,7 +19,7 @@ impl<'de> serde::Deserialize<'de> for Event {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let names = &["amount", "currency", "element_id", "item_id", "referrer", "url", "x", "y"];
         let fields = crate::serde_runtime::read_union_fields(
-        deserializer, names, "value does not match any member of untagged union Event", | value | if let serde_json::Value::Object(map) = value {Some(map)} else {None}, None,)?;
+        deserializer, names, "value does not match any member of untagged union Event", None,)?;
         let mut selected = None;
         if selected.is_none() && fields[2].as_ref().is_some_and(| _item | __nexus_matches_0(_item))
          && fields[6].as_ref().is_some_and(| _item | __nexus_matches_1(_item))

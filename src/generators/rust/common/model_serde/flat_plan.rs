@@ -12,9 +12,7 @@ use crate::ir::types::{IrIntersection, IrObject, IrSchema, IrSchemaKind, IrTypeE
 
 use super::ModelSerdeContext;
 use super::record_codec::{AdditionalBinding, FieldBinding};
-use crate::generators::rust::common::emit_models::{
-    AliasRepresentation, alias_representation, property_type, rust_model_type,
-};
+use crate::generators::rust::common::emit_models::{AliasRepresentation, alias_representation};
 use crate::generators::rust::common::field_names::FieldNames;
 use crate::generators::rust::common::record_shape::{property_kind, shared_nullable_record};
 
@@ -249,7 +247,11 @@ impl<'a> FlatRecordBuilder<'a> {
             let access_expr = sigil_quote!(RustLang { $C(access.clone()).$N(&field_name) })?;
             self.fields.push(FieldBinding {
                 wire: wire.clone(),
-                field_type: property_type(kind, base),
+                field_type: self
+                    .ctx
+                    .config
+                    .map_type
+                    .property_type(kind, base, self.ctx.ir),
                 kind,
                 serialize_ref,
                 access_expr,
@@ -266,8 +268,10 @@ impl<'a> FlatRecordBuilder<'a> {
             let serialize_ref =
                 sigil_quote!(RustLang { &$C(access.clone()).additional_properties })?;
             let access_expr = sigil_quote!(RustLang { $C(access).additional_properties })?;
+            let map_type = self.ctx.config.map_type;
             self.additional = Some(AdditionalBinding {
-                value_type: rust_model_type(add_expr),
+                map_type,
+                value_type: map_type.model_type(add_expr, self.ctx.ir),
                 serialize_ref,
                 access_expr,
                 slot: slot.clone(),

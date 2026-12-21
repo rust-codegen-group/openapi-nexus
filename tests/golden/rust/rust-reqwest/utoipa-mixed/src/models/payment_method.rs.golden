@@ -18,7 +18,7 @@ impl<'de> serde::Deserialize<'de> for PaymentMethod {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let names = &["account_number", "card_number", "cvv", "expiry", "routing_number"];
         let fields = crate::serde_runtime::read_union_fields(
-        deserializer, names, "value does not match any member of untagged union PaymentMethod", | value | if let serde_json::Value::Object(map) = value {Some(map)} else {None}, None,)?;
+        deserializer, names, "value does not match any member of untagged union PaymentMethod", None,)?;
         let mut selected = None;
         if selected.is_none() && fields[1].as_ref().is_some_and(| _item | __nexus_matches_0(_item))
          && fields[2].as_ref().is_some_and(| _item | __nexus_matches_0(_item))

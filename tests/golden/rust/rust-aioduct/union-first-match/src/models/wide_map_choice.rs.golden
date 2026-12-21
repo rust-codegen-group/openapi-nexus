@@ -15,7 +15,7 @@ pub enum WideMapChoice {
 impl<'de> serde::Deserialize<'de> for WideMapChoice {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let additional_properties = crate::serde_runtime::read_union_map(
-        deserializer, "value does not match any member of untagged union WideMapChoice", | value | if let serde_json::Value::Object(map) = value {Some(map)} else {None}, | value | value.as_u64(),)?;
+        deserializer, "value does not match any member of untagged union WideMapChoice", | value | value.as_u64(),)?;
         let mut selected = None;
         if selected.is_none() && additional_properties.values().all(| item | matches!(*item, 1 | 9007199254740992)) {
             selected = Some(0);

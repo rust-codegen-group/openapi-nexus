@@ -24,7 +24,6 @@ use super::TaggingForm;
 use crate::generators::rust::common::config::RustGeneratorConfig;
 use crate::generators::rust::common::emit_models::{
     AliasRepresentation, alias_representation, build_utoipa_schema_pair, resolve_object,
-    rust_model_type,
 };
 use crate::generators::rust::common::record_shape::{PropertyKind, property_kind};
 
@@ -105,7 +104,9 @@ impl<'a> SchemaRefCollector<'a> {
             IrTypeExpr::Primitive(_)
             | IrTypeExpr::StringLiteral(_)
             | IrTypeExpr::StringEnum(_)
-            | IrTypeExpr::Any => partial_schema(rust_model_type(expr), nullable),
+            | IrTypeExpr::Any => {
+                partial_schema(self.config.map_type.model_type(expr, self.ir), nullable)
+            }
         }
     }
 

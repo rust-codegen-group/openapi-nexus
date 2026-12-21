@@ -3,16 +3,14 @@
 //
 // Open tagged additional properties — 1.0.0
 
-use std::collections::HashMap;
-
 #[derive(Debug, Clone)]
 pub enum Event {
     Active {
         sequence_number: i64,
-        additional_properties: HashMap<String, serde_json::Value>,
+        additional_properties: std::collections::HashMap<String, serde_json::Value>,
     },
     Completed {
-        additional_properties: HashMap<String, serde_json::Value>,
+        additional_properties: std::collections::HashMap<String, serde_json::Value>,
     },
 }
 
@@ -164,7 +162,8 @@ impl<'de> serde::Deserialize<'de> for Event {
             }
             let mut __f0: Option<i64> = std::option::Option::None;
             let mut __additional: std::collections::HashMap<String,
-            serde_json::Value> = std::collections::HashMap::with_capacity(serde::de::MapAccess::size_hint(&__map).unwrap_or(0).saturating_sub(1usize).min(4096usize));
+            serde_json::Value> = std::collections::HashMap::with_capacity(serde::de::MapAccess::size_hint(&__map).unwrap_or(0)
+            .saturating_sub(1usize).min(4096usize));
             while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                 match __field {
                     __Field::F0 => {
@@ -236,7 +235,8 @@ impl<'de> serde::Deserialize<'de> for Event {
                 }
             }
             let mut __additional: std::collections::HashMap<String,
-            serde_json::Value> = std::collections::HashMap::with_capacity(serde::de::MapAccess::size_hint(&__map).unwrap_or(0).min(4096usize));
+            serde_json::Value> = std::collections::HashMap::with_capacity(serde::de::MapAccess::size_hint(&__map).unwrap_or(0)
+            .min(4096usize));
             while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                 match __field {
                     __Field::Tag => {

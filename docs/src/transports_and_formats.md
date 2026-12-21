@@ -256,8 +256,10 @@ MessagePack WebSocket channels:
   nullable field. `OptionalNullable::Missing` omits the key, whereas
   `OptionalNullable::Null` writes the key with `nil`. A non-nullable typed
   field rejects `nil` even when the key may be omitted. Typed
-  `additionalProperties` entries are written in sorted key order and reject
-  collisions with declared fields.
+  `additionalProperties` entries reject collisions with declared fields. Rust
+  writes dictionary entries in ascending key order with `hashmap` (default)
+  or `btreemap`, and in insertion order with `indexmap`. See the Rust
+  [dictionary order settings](rust_config.md#dictionary-order).
 - **Scalars and containers:** Typed arrays, string-keyed maps, booleans, UTF-8
   strings, finite floating-point numbers (`f32`/`f64`), native MessagePack
   binary (`bin` for `type: string, format: binary`), and interoperable safe

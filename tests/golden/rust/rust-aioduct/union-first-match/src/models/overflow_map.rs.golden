@@ -18,7 +18,7 @@ impl serde::Serialize for OverflowMap {
 impl<'de> serde::Deserialize<'de> for OverflowMap {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self,
     D::Error> {
-        < std::collections::HashMap<String, i64> as serde::Deserialize >::deserialize(
+        <std::collections::HashMap<String, i64> as serde::Deserialize >::deserialize(
         deserializer,).map(| additional_properties | Self {additional_properties})
     }
 }

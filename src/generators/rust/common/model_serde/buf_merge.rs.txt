@@ -142,6 +142,7 @@ fn merge_entries<E: serde::ser::Error>(
     target: &mut Vec<(BufValue<'static>, BufValue<'static>)>,
     incoming: Vec<(BufValue<'static>, BufValue<'static>)>,
 ) -> Result<(), E> {
+    let original_len = target.len();
     let mut str_index: Option<std::collections::HashMap<String, usize>> =
         if target.len().saturating_add(incoming.len()) > 16 {
             let mut map = std::collections::HashMap::with_capacity(
@@ -179,6 +180,18 @@ fn merge_entries<E: serde::ser::Error>(
             }
             target.push((k, v));
         }
+    }
+    // A pair of sorted projections need not be sorted after concatenation.
+    // Only reorder objects that gained keys from another projection, including
+    // shared fields merged recursively. Leave untouched subtrees alone.
+    if SORT_MERGED_KEYS && original_len != 0 && target.len() > original_len {
+        fn key<'a>(value: &'a BufValue<'_>) -> Option<&'a str> {
+            match value {
+                BufValue::Str(text) => Some(text),
+                _ => None,
+            }
+        }
+        target.sort_unstable_by(|(a, _), (b, _)| key(a).cmp(&key(b)));
     }
     Ok(())
 }

@@ -2,6 +2,7 @@
 //! only when at least one model needs cold-path buffering, prefix replay,
 //! overlapping-intersection map merging or specialized union storage.
 
+use super::super::config::RustMapType;
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::ir::types::{IrObject, IrOperation, IrProperty, IrTypeExpr};
 
@@ -21,6 +22,7 @@ const UNION_MAP: &str = include_str!("union_map.rs.txt");
 /// Tracks dependencies and private runtime helpers used by emitted models.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SerdeSupportUsage {
+    pub(crate) dictionary: bool,
     pub(crate) nullable: bool,
     pub(crate) deserialize_optional: bool,
     pub(crate) needs_serde_json: bool,
@@ -30,6 +32,7 @@ pub(crate) struct SerdeSupportUsage {
     pub(crate) buf_merge: bool,
     pub(crate) union_fields: bool,
     pub(crate) union_map: bool,
+    pub(crate) ordered_union_value: bool,
 }
 
 impl SerdeSupportUsage {
@@ -42,8 +45,11 @@ impl SerdeSupportUsage {
                 self.nullable = true;
                 self.note_type(inner);
             }
+            IrTypeExpr::Map(inner) => {
+                self.dictionary = true;
+                self.note_type(inner);
+            }
             IrTypeExpr::Array(inner)
-            | IrTypeExpr::Map(inner)
             | IrTypeExpr::ScalarEnum {
                 representation: inner,
                 ..
@@ -65,6 +71,7 @@ impl SerdeSupportUsage {
             self.note_property(property);
         }
         if let Some(additional) = &object.additional_properties {
+            self.dictionary = true;
             self.note_type(additional);
         }
     }
@@ -113,7 +120,7 @@ impl SerdeSupportUsage {
     }
 
     pub(crate) fn needs_runtime(&self) -> bool {
-        self.buf_value || self.union_fields || self.union_map
+        self.buf_value || self.union_fields || self.union_map || self.ordered_union_value
     }
 
     /// The error variants and parser must agree without adding a JSON dependency.
@@ -122,7 +129,12 @@ impl SerdeSupportUsage {
     }
 
     /// Render `src/serde_runtime.rs` if any helper was requested.
-    pub(crate) fn build_file(&self, header: &str, transport_uses_json: bool) -> Option<FileInfo> {
+    pub(crate) fn build_file(
+        &self,
+        header: &str,
+        transport_uses_json: bool,
+        map_type: RustMapType,
+    ) -> Option<FileInfo> {
         if !self.needs_runtime() {
             return None;
         }
@@ -148,17 +160,29 @@ impl SerdeSupportUsage {
         }
         if self.buf_merge {
             content.push('\n');
+            content.push_str(if self.dictionary && map_type == RustMapType::BTreeMap {
+                "const SORT_MERGED_KEYS: bool = true;\n\n"
+            } else {
+                "const SORT_MERGED_KEYS: bool = false;\n\n"
+            });
             content.push_str(BUF_MERGE);
         }
-        if self.union_fields || self.union_map {
+        if self.union_fields || self.union_map || self.ordered_union_value {
             content.push('\n');
             content.push_str(UNION_FIRST_KEY);
+            content.push('\n');
+            content.push_str(match map_type {
+                RustMapType::HashMap => "const UNION_VALUE: std::marker::PhantomData<serde_json::Value> = std::marker::PhantomData;\n",
+                RustMapType::IndexMap | RustMapType::BTreeMap => include_str!("union_value.rs.txt"),
+            });
         }
         if self.union_fields {
             content.push('\n');
             content.push_str(UNION_FIELDS);
         }
         if self.union_map {
+            content.push('\n');
+            content.push_str(map_type.dictionary_runtime());
             content.push('\n');
             content.push_str(UNION_MAP);
         }

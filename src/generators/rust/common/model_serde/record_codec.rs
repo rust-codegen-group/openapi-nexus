@@ -11,6 +11,7 @@ use sigil_stitch::spec::{
     where_spec::GenericParamSpec,
 };
 
+use crate::generators::rust::common::config::RustMapType;
 use crate::generators::rust::common::record_shape::PropertyKind;
 use crate::generators::type_application;
 
@@ -74,14 +75,21 @@ impl FieldBinding {
 
 /// Optional `additionalProperties` map participating in a flat single-pass codec.
 pub(super) struct AdditionalBinding {
-    /// Value type `V` of `HashMap<String, V>`.
+    /// The same map policy supplies the type annotation and constructor.
+    pub(super) map_type: RustMapType,
     pub(super) value_type: TypeName,
-    /// Expression yielding `&HashMap<String, V>` during `Serialize`.
+    /// Expression borrowing the dictionary during `Serialize`.
     pub(super) serialize_ref: CodeBlock,
     /// Expression on which `.len()` can be called directly (without extra `&` / parens).
     pub(super) access_expr: CodeBlock,
     /// Unique local variable name during `Deserialize`.
     pub(super) slot: String,
+}
+
+impl AdditionalBinding {
+    pub(super) fn dictionary(&self) -> TypeName {
+        self.map_type.dictionary(self.value_type.clone())
+    }
 }
 
 /// Build a structured `serde::Serialize::serialize` or `serde::Deserialize::deserialize`
@@ -346,18 +354,31 @@ pub(super) fn emit_deserialize_map_body(
         };
     }
 
+    let declare = |add: &AdditionalBinding| {
+        let constructor = add.map_type.constructor();
+        let init = match add.map_type {
+            RustMapType::BTreeMap => sigil_quote!(RustLang { $T(constructor)::new() })?,
+            RustMapType::HashMap | RustMapType::IndexMap => {
+                let declared_count = format!("{}usize", fields.len());
+                sigil_quote!(RustLang {
+                    $T(constructor)::with_capacity(serde::de::MapAccess::size_hint(&__map)
+                        .unwrap_or(0)
+                        $if(!fields.is_empty()) { .saturating_sub($L(declared_count.as_str())) }
+                        .min(4096usize))
+                })?
+            }
+        };
+        sigil_quote!(RustLang {
+            let mut $N(&add.slot): $T(add.dictionary()) = $C(init);
+        })
+    };
     if fields.is_empty()
         && duplicate_tag.is_none()
         && let Some(add) = additional
     {
-        let map_ty = type_application(
-            TypeName::qualified("std::collections", "HashMap"),
-            vec![TypeName::primitive("String"), add.value_type.clone()],
-        );
+        let declaration = declare(add)?;
         return sigil_quote!(RustLang {
-            let mut $N(&add.slot): $T(map_ty) = std::collections::HashMap::with_capacity(
-                serde::de::MapAccess::size_hint(&__map).unwrap_or(0).min(4096usize),
-            );
+            $C(declaration)
             while let std::option::Option::Some((__k, __v)) = serde::de::MapAccess::next_entry(&mut __map)? {
                 $N(&add.slot).insert(__k, __v);
             }
@@ -365,6 +386,7 @@ pub(super) fn emit_deserialize_map_body(
         });
     }
 
+    let additional_decl = additional.map(declare).transpose()?;
     let field_variants: Vec<String> = (0..fields.len()).map(|i| format!("F{i}")).collect();
     let has_additional = additional.is_some();
     let has_dup_tag = duplicate_tag.is_some();
@@ -521,31 +543,6 @@ pub(super) fn emit_deserialize_map_body(
             })
         })
         .collect::<Result<_, _>>()?;
-
-    let additional_decl = additional
-        .map(|add| {
-            let declared_count = format!("{}usize", fields.len());
-            let cap = if fields.is_empty() {
-                sigil_quote!(RustLang {
-                    serde::de::MapAccess::size_hint(&__map).unwrap_or(0).min(4096usize)
-                })?
-            } else {
-                sigil_quote!(RustLang {
-                    serde::de::MapAccess::size_hint(&__map)
-                        .unwrap_or(0)
-                        .saturating_sub($L(declared_count.as_str()))
-                        .min(4096usize)
-                })?
-            };
-            let map_ty = type_application(
-                TypeName::qualified("std::collections", "HashMap"),
-                vec![TypeName::primitive("String"), add.value_type.clone()],
-            );
-            sigil_quote!(RustLang {
-                let mut $N(&add.slot): $T(map_ty) = std::collections::HashMap::with_capacity($C(cap));
-            })
-        })
-        .transpose()?;
 
     let map_arms: Vec<CodeBlock> = fields
         .iter()

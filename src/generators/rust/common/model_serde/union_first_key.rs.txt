@@ -1,31 +1,39 @@
-// A buffered input (for example, inside an untagged enum) can present an
-// arbitrary-precision number or raw JSON as a map even to deserialize_map.
-// Give the original value decoder the first key back before reading its
-// value, so its enabled features decide whether this is a real object.
-struct WithFirstKey<A> {
-    first: Option<String>,
-    rest: A,
-}
+type UnionObject = serde_json::Map<String, serde_json::Value>;
 
-impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for WithFirstKey<A> {
-    type Error = A::Error;
-
-    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
-        &mut self,
-        seed: K,
-    ) -> Result<Option<K::Value>, A::Error> {
-        match self.first.take() {
-            Some(key) => seed
-                .deserialize(serde::de::value::StringDeserializer::new(key))
-                .map(Some),
-            None => self.rest.next_key_seed(seed),
+// An outer untagged enum can replay a synthetic number as an ordinary
+// single-entry map. Only that shape needs serde_json's classifier. Never
+// reclassify a multi-key object just because a marker key sorted first.
+fn read_union_object<'de, A: serde::de::MapAccess<'de>>(
+    first: String,
+    mut map: A,
+) -> Result<serde_json::Value, A::Error> {
+    let value = map.next_value_seed(UNION_VALUE)?;
+    let next = map.next_key::<String>()?;
+    if first.starts_with('$') && next.is_none() {
+        if let serde_json::Value::String(text) = value {
+            return classify_union_token(first, text);
         }
     }
-
-    fn next_value_seed<T: serde::de::DeserializeSeed<'de>>(
-        &mut self,
-        seed: T,
-    ) -> Result<T::Value, A::Error> {
-        self.rest.next_value_seed(seed)
+    let mut object = UnionObject::new();
+    object.insert(first, value);
+    if let Some(key) = next {
+        object.insert(key, map.next_value_seed(UNION_VALUE)?);
+        read_remaining_entries(&mut object, map)?;
     }
+    Ok(serde_json::Value::Object(object))
+}
+
+fn classify_union_token<E: serde::de::Error>(first: String, text: String) -> Result<serde_json::Value, E> {
+    let entries = std::iter::once((first, text));
+    serde::Deserialize::deserialize(serde::de::value::MapDeserializer::new(entries))
+}
+
+fn read_remaining_entries<'de, A: serde::de::MapAccess<'de>>(
+    object: &mut UnionObject,
+    mut map: A,
+) -> Result<(), A::Error> {
+    while let Some(key) = map.next_key()? {
+        object.insert(key, map.next_value_seed(UNION_VALUE)?);
+    }
+    Ok(())
 }

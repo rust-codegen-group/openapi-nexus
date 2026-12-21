@@ -1,0 +1,5 @@
+fn dictionary_entries<T>(values: &Dictionary<T>) -> impl Iterator<Item = (&str, &T)> {
+    let mut entries: Vec<_> = values.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    entries.sort_unstable_by_key(|&(k, _)| k);
+    entries.into_iter()
+}

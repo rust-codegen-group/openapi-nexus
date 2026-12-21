@@ -27,10 +27,9 @@ use crate::ir::types::{
     TaggingStyle,
 };
 
-use super::config::ExtraDeriveConfig;
+use super::config::{ExtraDeriveConfig, RustMapType};
 use super::emit_models::{
     build_utoipa_one_of_impl, nullable_type, optional_nullable_type, resolve_object,
-    rust_model_type,
 };
 use super::model_serde::union_object::{Keys, TaggedRecord};
 use super::model_serde::{ModelSerdeContext, SerdeSupportUsage};
@@ -242,7 +241,7 @@ pub(super) fn emit(
                 .as_ref()
                 .is_none_or(|content| content.keep_envelope)
                 || deep_nulls == DeepNulls::Project;
-            let payload_type = rust_model_type(&variant.content_type);
+            let payload_type = ctx.config.map_type.model_type(&variant.content_type, ir);
             let projected_decoder = (whole_model || adjacent.is_some() && raw_payload)
                 .then(|| (payload_type.clone(), TagRead::Keep));
             let tag = if whole_model {
@@ -323,8 +322,12 @@ pub(super) fn emit(
         // multiple flattened readers can consume the same key in Serde; their
         // original allOf model is not a compatible decoder for this projection.
         let projected_decoder =
-            (raw_payload && !unit && owner != TagOwner::CaseWithPayloadProjection)
-                .then(|| (rust_model_type(&variant.content_type), read));
+            (raw_payload && !unit && owner != TagOwner::CaseWithPayloadProjection).then(|| {
+                (
+                    ctx.config.map_type.model_type(&variant.content_type, ir),
+                    read,
+                )
+            });
         let mut required_nullable_keys = BTreeSet::new();
         let payload = if raw_payload {
             // A projected JSON object can drop the discriminator even when the
@@ -339,7 +342,7 @@ pub(super) fn emit(
                 &mut required_nullable_keys,
             );
             required_nullable_keys.remove(field);
-            rust_model_type(&variant.content_type)
+            ctx.config.map_type.model_type(&variant.content_type, ir)
         };
         let tag = if payload_can_hold_tag || !root.object {
             None
@@ -435,6 +438,12 @@ pub(super) fn emit(
             })?
         });
     }
+    // With serde_json/preserve_order, `remove` swaps the last key into the
+    // removed tag's slot, changing the order of the remaining dictionary.
+    let remove = match ctx.config.map_type {
+        RustMapType::HashMap | RustMapType::BTreeMap => "remove",
+        RustMapType::IndexMap => "shift_remove",
+    };
     let decode = variants.iter().enumerate().map(|(index, variant)| {
         let name = &variant.name;
         let payload = &variant.payload;
@@ -455,7 +464,7 @@ pub(super) fn emit(
                         let content = candidate.get($S(key))
                             .ok_or_else(|| serde::de::Error::missing_field($S(key)))?;
                     } $else {
-                        let candidate = candidate.as_object_mut().and_then(|object| object.remove($S(key)))
+                        let candidate = candidate.as_object_mut().and_then(|object| object.$N(remove)($S(key)))
                             .ok_or_else(|| serde::de::Error::missing_field($S(key)))?;
                     }
                     $if(decoder.is_some()) {
@@ -471,7 +480,7 @@ pub(super) fn emit(
                         let _: $T(validate_before.unwrap().clone()) = serde::Deserialize::deserialize(&candidate).map_err(serde::de::Error::custom)?;
                     }
                     let mut candidate = candidate;
-                    let discriminator = candidate.as_object_mut().and_then(|object| object.remove($S(wire)));
+                    let discriminator = candidate.as_object_mut().and_then(|object| object.$N(remove)($S(wire)));
                     $if(validate_after.is_some()) {
                         let _: $T(validate_after.unwrap().clone()) = serde::Deserialize::deserialize(&candidate).map_err(serde::de::Error::custom)?;
                     }
@@ -542,6 +551,11 @@ pub(super) fn emit(
             }
             let candidate = serde_json::Value::Object(object);
         })?
+    } else if ctx.config.map_type != RustMapType::HashMap {
+        usage.ordered_union_value = true;
+        sigil_quote!(RustLang {
+            let candidate = serde::de::DeserializeSeed::deserialize(crate::serde_runtime::UNION_VALUE, deserializer)?;
+        })?
     } else {
         sigil_quote!(RustLang {
             let candidate = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
@@ -596,7 +610,7 @@ pub(super) fn emit(
             sigil_quote!(RustLang {
                 $if(field.is_some()) {
                     let mut projected = value.clone();
-                    if let Some(object) = projected.as_object_mut() { object.remove($S(field.unwrap())); }
+                    if let Some(object) = projected.as_object_mut() { object.$N(remove)($S(field.unwrap())); }
                 } $else_if(content.is_some()) {
                     let projected = value.get($S(content.unwrap()))
                         .ok_or_else(|| serde::ser::Error::custom($S(&invalid)))?;

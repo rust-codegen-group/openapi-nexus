@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use tracing::error;
 
+use crate::generators::{ArtifactKind, GeneratorError};
+
 /// Extra derives for a single type-kind (structs, enums, unions, or response structs).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExtraDeriveConfig {
@@ -111,6 +113,19 @@ pub enum WorkspaceDepsMode {
     Full,
 }
 
+/// Dictionary representation in generated Rust clients.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RustMapType {
+    /// Standard-library dictionaries with unspecified iteration order (default).
+    #[default]
+    HashMap,
+    /// Preserve the insertion order of keys with `indexmap::IndexMap`.
+    IndexMap,
+    /// Iterate string keys in ascending order with `std::collections::BTreeMap`.
+    BTreeMap,
+}
+
 /// Utoipa integration configuration.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UtoipaConfig {
@@ -156,6 +171,9 @@ pub struct RustGeneratorConfig {
     pub workspace_mode: Option<bool>,
     #[serde(default)]
     pub workspace_deps: Option<WorkspaceDepsMode>,
+    /// Use `hashmap` (default), `indexmap` or `btreemap` for schema dictionaries.
+    #[serde(default)]
+    pub map_type: RustMapType,
     #[serde(default)]
     pub utoipa: Option<UtoipaConfig>,
     #[serde(default)]
@@ -179,6 +197,53 @@ impl From<toml::value::Table> for RustGeneratorConfig {
                 Self::default()
             }
         }
+    }
+}
+
+/// Generator registration is infallible. Keep a rejected setting until the
+/// caller actually selects this backend, rather than losing it in the legacy
+/// whole-table fallback or failing unrelated targets during registration.
+#[derive(Clone, Debug)]
+pub(in crate::generators::rust) struct MapTypeRejection {
+    found: String,
+}
+
+impl MapTypeRejection {
+    pub(in crate::generators::rust) fn error(&self) -> GeneratorError {
+        GeneratorError::Invalid {
+            artifact: ArtifactKind::Project,
+            name: "map_type".into(),
+            reason: format!(
+                "expected \"hashmap\", \"indexmap\" or \"btreemap\", got {}",
+                self.found
+            ),
+        }
+    }
+}
+
+impl RustGeneratorConfig {
+    pub(in crate::generators::rust) fn for_generator(
+        mut table: toml::Table,
+    ) -> Result<Self, MapTypeRejection> {
+        let Some(value) = table.remove("map_type") else {
+            return Ok(Self::from(table));
+        };
+        let map_type = match value {
+            toml::Value::String(name) => {
+                serde_plain::from_str(&name).map_err(|_| MapTypeRejection {
+                    found: format!("{name:?}"),
+                })?
+            }
+            other => {
+                return Err(MapTypeRejection {
+                    found: other.type_str().into(),
+                });
+            }
+        };
+        Ok(Self {
+            map_type,
+            ..Self::from(table)
+        })
     }
 }
 
@@ -248,6 +313,48 @@ mod tests {
         let config = RustGeneratorConfig::from(toml::value::Table::new());
         assert!(config.crate_name.is_none());
         assert!(config.extra_derives.is_none());
+        assert_eq!(config.map_type, RustMapType::HashMap);
+    }
+
+    #[test]
+    fn map_type_uses_exact_lowercase_names_and_rejects_non_strings() {
+        for (name, expected) in [
+            ("hashmap", RustMapType::HashMap),
+            ("indexmap", RustMapType::IndexMap),
+            ("btreemap", RustMapType::BTreeMap),
+        ] {
+            let config =
+                RustGeneratorConfig::for_generator(table(&format!("map_type = '{name}'"))).unwrap();
+            assert_eq!(config.map_type, expected);
+            assert_eq!(serde_plain::to_string(&expected).unwrap(), name);
+        }
+        for value in [
+            "'IndexMap'",
+            "'btree'",
+            "true",
+            "42",
+            "[]",
+            "{indexmap = {}}",
+        ] {
+            let config = table(&format!("map_type = {value}"));
+            let err = RustGeneratorConfig::for_generator(config)
+                .unwrap_err()
+                .error();
+            assert!(
+                matches!(err, GeneratorError::Invalid { artifact: ArtifactKind::Project, ref name, .. } if name == "map_type")
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_fallback_does_not_discard_an_explicit_map_choice() {
+        let config = RustGeneratorConfig::for_generator(toml::toml! {
+            crate_name = 9
+            map_type = "indexmap"
+        })
+        .unwrap();
+        assert!(config.crate_name.is_none());
+        assert_eq!(config.map_type, RustMapType::IndexMap);
     }
 
     #[test]

@@ -1,0 +1,5 @@
+type Dictionary<T> = indexmap::IndexMap<String, T>;
+
+pub(crate) fn new_dictionary<T>(capacity: usize) -> Dictionary<T> {
+    Dictionary::with_capacity(capacity)
+}

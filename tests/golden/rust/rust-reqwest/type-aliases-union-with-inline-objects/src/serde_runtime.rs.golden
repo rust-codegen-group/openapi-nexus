@@ -5,51 +5,58 @@
 // Test fixture for union types (oneOf) with inline object schemas that should generate named interfaces
 
 
-// A buffered input (for example, inside an untagged enum) can present an
-// arbitrary-precision number or raw JSON as a map even to deserialize_map.
-// Give the original value decoder the first key back before reading its
-// value, so its enabled features decide whether this is a real object.
-struct WithFirstKey<A> {
-    first: Option<String>,
-    rest: A,
-}
+type UnionObject = serde_json::Map<String, serde_json::Value>;
 
-impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for WithFirstKey<A> {
-    type Error = A::Error;
-
-    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
-        &mut self,
-        seed: K,
-    ) -> Result<Option<K::Value>, A::Error> {
-        match self.first.take() {
-            Some(key) => seed
-                .deserialize(serde::de::value::StringDeserializer::new(key))
-                .map(Some),
-            None => self.rest.next_key_seed(seed),
+// An outer untagged enum can replay a synthetic number as an ordinary
+// single-entry map. Only that shape needs serde_json's classifier. Never
+// reclassify a multi-key object just because a marker key sorted first.
+fn read_union_object<'de, A: serde::de::MapAccess<'de>>(
+    first: String,
+    mut map: A,
+) -> Result<serde_json::Value, A::Error> {
+    let value = map.next_value_seed(UNION_VALUE)?;
+    let next = map.next_key::<String>()?;
+    if first.starts_with('$') && next.is_none() {
+        if let serde_json::Value::String(text) = value {
+            return classify_union_token(first, text);
         }
     }
-
-    fn next_value_seed<T: serde::de::DeserializeSeed<'de>>(
-        &mut self,
-        seed: T,
-    ) -> Result<T::Value, A::Error> {
-        self.rest.next_value_seed(seed)
+    let mut object = UnionObject::new();
+    object.insert(first, value);
+    if let Some(key) = next {
+        object.insert(key, map.next_value_seed(UNION_VALUE)?);
+        read_remaining_entries(&mut object, map)?;
     }
+    Ok(serde_json::Value::Object(object))
 }
+
+fn classify_union_token<E: serde::de::Error>(first: String, text: String) -> Result<serde_json::Value, E> {
+    let entries = std::iter::once((first, text));
+    serde::Deserialize::deserialize(serde::de::value::MapDeserializer::new(entries))
+}
+
+fn read_remaining_entries<'de, A: serde::de::MapAccess<'de>>(
+    object: &mut UnionObject,
+    mut map: A,
+) -> Result<(), A::Error> {
+    while let Some(key) = map.next_key()? {
+        object.insert(key, map.next_value_seed(UNION_VALUE)?);
+    }
+    Ok(())
+}
+
+const UNION_VALUE: std::marker::PhantomData<serde_json::Value> = std::marker::PhantomData;
 
 /// Read known keys into bounded slots, retaining the final value of a repeated
 /// key just like the JSON object matcher. Never borrow a key past its visit.
-pub(crate) fn read_union_fields<'de, D, V, M, const N: usize>(
+pub(crate) fn read_union_fields<'de, D, const N: usize>(
     deserializer: D,
     names: &'static [&'static str; N],
     unmatched: &'static str,
-    into_object: fn(V) -> Option<M>,
-    fallback: Option<(&mut M, &mut [usize; N])>,
-) -> Result<[Option<V>; N], D::Error>
+    fallback: Option<(&mut UnionObject, &mut [usize; N])>,
+) -> Result<[Option<serde_json::Value>; N], D::Error>
 where
     D: serde::Deserializer<'de>,
-    V: serde::Deserialize<'de>,
-    M: IntoIterator<Item = (String, V)> + Extend<(String, V)>,
 {
     struct Key(&'static [&'static str]);
 
@@ -90,19 +97,14 @@ where
         }
     }
 
-    struct Fields<'a, V, M, const N: usize> {
+    struct Fields<'a, const N: usize> {
         names: &'static [&'static str; N],
         unmatched: &'static str,
-        into_object: fn(V) -> Option<M>,
-        fallback: Option<(&'a mut M, &'a mut [usize; N])>,
+        fallback: Option<(&'a mut UnionObject, &'a mut [usize; N])>,
     }
 
-    impl<'de, V, M, const N: usize> serde::de::Visitor<'de> for Fields<'_, V, M, N>
-    where
-        V: serde::Deserialize<'de>,
-        M: IntoIterator<Item = (String, V)> + Extend<(String, V)>,
-    {
-        type Value = [Option<V>; N];
+    impl<'de, const N: usize> serde::de::Visitor<'de> for Fields<'_, N> {
+        type Value = [Option<serde_json::Value>; N];
 
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.unmatched)
@@ -123,19 +125,13 @@ where
                         FieldKey::Unknown(name) => name.as_str(),
                     };
                     if name.starts_with('$') {
-                        let replay = WithFirstKey {
-                            first: Some(match key {
-                                FieldKey::Known(index) => self.names[index].to_owned(),
-                                FieldKey::Unknown(name) => name,
-                            }),
-                            rest: map,
+                        let first = match key {
+                            FieldKey::Known(index) => self.names[index].to_owned(),
+                            FieldKey::Unknown(name) => name,
                         };
-                        let value =
-                            V::deserialize(serde::de::value::MapAccessDeserializer::new(replay))?;
-                        let object = (self.into_object)(value)
-                            .ok_or_else(|| serde::de::Error::custom(self.unmatched))?;
-                        // Move the decoded values. Deserializing again could
-                        // reclassify a nested object after its keys were sorted.
+                        let serde_json::Value::Object(object) = read_union_object(first, map)? else {
+                            return Err(serde::de::Error::custom(self.unmatched));
+                        };
                         if let Some((target, _)) = self.fallback {
                             *target = object;
                         } else {
@@ -148,7 +144,7 @@ where
                         return Ok(fields);
                     }
                 }
-                let value = map.next_value()?;
+                let value = map.next_value_seed(UNION_VALUE)?;
                 match key {
                     FieldKey::Known(index) => {
                         if let Some((_, order)) = &mut self.fallback {
@@ -168,10 +164,8 @@ where
                         object.extend(order[..seen].iter().filter_map(|&i| {
                             fields[i].take().map(|v| (self.names[i].to_owned(), v))
                         }));
-                        object.extend(std::iter::once((name, value)));
-                        while let Some(entry) = map.next_entry::<String, V>()? {
-                            object.extend(std::iter::once(entry));
-                        }
+                        object.insert(name, value);
+                        read_remaining_entries(object, map)?;
                         return Ok(fields);
                     }
                 }
@@ -185,7 +179,6 @@ where
     deserializer.deserialize_map(Fields {
         names,
         unmatched,
-        into_object,
         fallback,
     })
 }

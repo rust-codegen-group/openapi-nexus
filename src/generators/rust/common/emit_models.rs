@@ -35,7 +35,7 @@ use sigil_stitch::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use sigil_stitch::spec::type_spec::{TypeSpec, TypeSpecBuilder};
 use sigil_stitch::type_name::TypeName;
 
-use super::config::{ExtraDeriveConfig, RustGeneratorConfig};
+use super::config::{ExtraDeriveConfig, RustGeneratorConfig, RustMapType};
 use super::field_names::FieldNames;
 use super::model_serde::{self, SerdeSupportUsage};
 use super::record_shape::{
@@ -212,7 +212,7 @@ pub(super) fn generate_model_files_with_messagepack(
             }
         }
         let stem = model.name.to_snake_case();
-        let file = request_input_model_file(model, header, &stem)
+        let file = request_input_model_file(model, header, &stem, config.map_type, ir)
             .map_err(|source| GeneratorError::emission(ArtifactKind::Model, &model.name, source))?;
         mod_entries.push(stem);
         files.push(file);
@@ -220,7 +220,8 @@ pub(super) fn generate_model_files_with_messagepack(
 
     // mod.rs that re-exports all model modules
     let mut mod_content = String::from(header);
-    if let Some(runtime_file) = serde_usage.build_file(header, transport_uses_json) {
+    if let Some(runtime_file) = serde_usage.build_file(header, transport_uses_json, config.map_type)
+    {
         files.push(runtime_file);
     }
     for entry in &mod_entries {
@@ -238,6 +239,8 @@ fn request_input_model_file(
     model: &RequestInputModel,
     header: &str,
     stem: &str,
+    map_type: RustMapType,
+    ir: &IrSpec,
 ) -> Result<FileInfo, SigilStitchError> {
     let mut declaration = TypeSpec::builder(&model.name.to_pascal_case(), TypeKind::Struct)
         .visibility(Visibility::Public)
@@ -246,7 +249,7 @@ fn request_input_model_file(
     for field in &model.fields {
         let field_name = names.allocate(&field.wire_name);
         declaration = declaration.add_field(
-            FieldSpec::builder(&field_name, request_input_rust_type(field))
+            FieldSpec::builder(&field_name, request_input_rust_type(field, map_type, ir))
                 .visibility(Visibility::Public)
                 .build()?,
         );
@@ -263,12 +266,16 @@ fn request_input_model_file(
     Ok(FileInfo::model(filename, content))
 }
 
-fn request_input_rust_type(field: &RequestInputField) -> TypeName {
+fn request_input_rust_type(
+    field: &RequestInputField,
+    map_type: RustMapType,
+    ir: &IrSpec,
+) -> TypeName {
     let ty = match field.kind {
         RequestInputFieldKind::UploadFile { .. } => {
             TypeName::importable("crate::runtime", "UploadFile")
         }
-        RequestInputFieldKind::SchemaValue => rust_model_type(&field.type_expr),
+        RequestInputFieldKind::SchemaValue => map_type.model_type(&field.type_expr, ir),
     };
     if field.required {
         ty
@@ -311,7 +318,7 @@ fn emit_model_file(
                 )
                 .map(Some);
             }
-            return emit_object(schema, obj, derives.as_ref(), ir, serde_usage).map(Some);
+            return emit_object(schema, obj, derives.as_ref(), &serde_ctx, serde_usage).map(Some);
         }
         IrSchemaKind::Enum(en) => {
             let derives = merge_utoipa(
@@ -321,7 +328,7 @@ fn emit_model_file(
             emit_enum(schema, en, derives.as_ref(), serde_usage)
         }
         IrSchemaKind::Alias(expr) => {
-            emit_alias(schema, expr, config).inspect(|_| serde_usage.note_type(expr))
+            emit_alias(schema, expr, config, ir).inspect(|_| serde_usage.note_type(expr))
         }
         IrSchemaKind::Union(u) => {
             // Both the typed matcher and the raw fallback consume JSON values.
@@ -354,7 +361,8 @@ fn emit_model_file(
                     )
                     .map(Some);
                 }
-                return emit_object(schema, &record, derives.as_ref(), ir, serde_usage).map(Some);
+                return emit_object(schema, &record, derives.as_ref(), &serde_ctx, serde_usage)
+                    .map(Some);
             }
             for member in &i.members {
                 serde_usage.note_type(member);
@@ -407,7 +415,14 @@ fn emit_model_file(
                     for variant in &tu.variants {
                         serde_usage.note_type(&variant.content_type);
                     }
-                    return emit_external_tagged_union(schema, tu, derives, utoipa_enabled);
+                    return emit_external_tagged_union(
+                        schema,
+                        tu,
+                        derives,
+                        utoipa_enabled,
+                        config.map_type,
+                        ir,
+                    );
                 }
             }
         }
@@ -496,13 +511,20 @@ pub(super) fn optional_nullable_type(inner: TypeName) -> TypeName {
     )
 }
 
-pub(super) fn property_type(kind: PropertyKind, base: &IrTypeExpr) -> TypeName {
-    let ty = rust_model_type(base);
-    match kind {
-        PropertyKind::Required => ty,
-        PropertyKind::RequiredNullable => nullable_type(ty),
-        PropertyKind::Optional => TypeName::optional(ty),
-        PropertyKind::OptionalNullable => optional_nullable_type(ty),
+impl RustMapType {
+    pub(super) fn property_type(
+        self,
+        kind: PropertyKind,
+        base: &IrTypeExpr,
+        ir: &IrSpec,
+    ) -> TypeName {
+        let ty = self.model_type(base, ir);
+        match kind {
+            PropertyKind::Required => ty,
+            PropertyKind::RequiredNullable => nullable_type(ty),
+            PropertyKind::Optional => TypeName::optional(ty),
+            PropertyKind::OptionalNullable => optional_nullable_type(ty),
+        }
     }
 }
 
@@ -510,6 +532,7 @@ fn object_fields(
     obj: &IrObject,
     utoipa: bool,
     ir: &IrSpec,
+    map_type: RustMapType,
     usage: &mut SerdeSupportUsage,
 ) -> Result<Vec<FieldSpec>, SigilStitchError> {
     let mut names = FieldNames::for_record(false);
@@ -517,8 +540,8 @@ fn object_fields(
     for (wire, prop) in &obj.properties {
         let name = names.allocate(wire);
         let (kind, base) = property_kind(prop, ir);
-        let mut field =
-            FieldSpec::builder(&name, property_type(kind, base)).visibility(Visibility::Public);
+        let mut field = FieldSpec::builder(&name, map_type.property_type(kind, base, ir))
+            .visibility(Visibility::Public);
         if let Some(description) = &prop.description {
             for line in description.lines() {
                 field = field.doc(line);
@@ -576,7 +599,7 @@ fn emit_object(
     schema: &IrSchema,
     obj: &IrObject,
     extra: Option<&ExtraDeriveConfig>,
-    ir: &IrSpec,
+    ctx: &model_serde::ModelSerdeContext<'_>,
     usage: &mut SerdeSupportUsage,
 ) -> Result<FileSpec, SigilStitchError> {
     let utoipa = extra.is_some_and(|cfg| {
@@ -584,7 +607,7 @@ fn emit_object(
             .iter()
             .any(|path| path.trim_start_matches("::") == "utoipa::ToSchema")
     });
-    let fields = object_fields(obj, utoipa, ir, usage)?;
+    let fields = object_fields(obj, utoipa, ctx.ir, ctx.config.map_type, usage)?;
     let mut declaration = model_declaration(schema, TypeKind::Struct, extra);
     for field in fields {
         declaration = declaration.add_field(field);
@@ -727,6 +750,7 @@ fn emit_alias(
     schema: &IrSchema,
     expr: &IrTypeExpr,
     config: &RustGeneratorConfig,
+    ir: &IrSpec,
 ) -> Option<FileSpec> {
     let representation = alias_representation(schema, expr, config);
     if representation == AliasRepresentation::Suppressed {
@@ -736,7 +760,7 @@ fn emit_alias(
     let name = schema.name.to_pascal_case();
     let stem = schema.name.to_snake_case();
     let mut fsb = FileSpec::builder(&format!("{stem}.rs"));
-    let rhs_type = rust_model_type(expr);
+    let rhs_type = config.map_type.model_type(expr, ir);
 
     if representation == AliasRepresentation::Newtype {
         let derives = alias_derives(schema, config);
@@ -810,7 +834,7 @@ pub(crate) fn alias_representation(
     {
         return AliasRepresentation::Suppressed;
     }
-    if schema.name.to_pascal_case() == rust_type_str_model(expr) {
+    if shadows_primitive(&schema.name, expr) {
         return AliasRepresentation::Suppressed;
     }
     if has_alias_derives(schema, config) {
@@ -913,6 +937,8 @@ fn emit_external_tagged_union(
     tu: &IrTaggedUnion,
     extra: Option<&ExtraDeriveConfig>,
     utoipa_enabled: bool,
+    map_type: RustMapType,
+    ir: &IrSpec,
 ) -> Result<Option<FileSpec>, SigilStitchError> {
     if tu.variants.is_empty() {
         return Ok(None);
@@ -924,7 +950,7 @@ fn emit_external_tagged_union(
         if variant_name != variant.discriminator_value {
             case = case.annotation(serde_rename(&variant.discriminator_value)?);
         }
-        case = case.positional_payload(rust_model_type(&variant.content_type));
+        case = case.positional_payload(map_type.model_type(&variant.content_type, ir));
         declaration = declaration.add_variant(case.build()?);
     }
 
@@ -933,7 +959,7 @@ fn emit_external_tagged_union(
         let variant_types: Vec<TypeName> = tu
             .variants
             .iter()
-            .map(|v| rust_model_type(&v.content_type))
+            .map(|v| map_type.model_type(&v.content_type, ir))
             .collect();
         let impl_block = build_utoipa_one_of_impl(&schema.name.to_pascal_case(), &variant_types)?;
         fsb = fsb.add_code(impl_block);
@@ -1072,99 +1098,127 @@ pub(super) fn resolve_object<'a>(expr: &IrTypeExpr, ir: &'a IrSpec) -> Option<&'
 // Type mapping helpers
 // ---------------------------------------------------------------------------
 
+fn shadows_primitive(name: &str, expr: &IrTypeExpr) -> bool {
+    // Qualified names and generic applications cannot collide with a bare identifier.
+    let atom = match expr.representation() {
+        IrTypeExpr::Primitive(p) => rust_primitive(p),
+        IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => "String",
+        IrTypeExpr::Named(_)
+        | IrTypeExpr::ScalarEnum { .. }
+        | IrTypeExpr::Array(_)
+        | IrTypeExpr::Map(_)
+        | IrTypeExpr::Nullable(_)
+        | IrTypeExpr::Union(_)
+        | IrTypeExpr::Any => return false,
+    };
+    name.to_pascal_case() == atom
+}
+
+/// Unqualified type spelling for callers using the default Rust configuration.
 pub fn rust_type_str(expr: &IrTypeExpr) -> String {
-    match expr {
-        IrTypeExpr::ScalarEnum { representation, .. } => rust_type_str(representation),
-        IrTypeExpr::Named(name) => name.to_pascal_case(),
-        IrTypeExpr::Primitive(p) => rust_primitive(p).to_string(),
-        IrTypeExpr::Array(inner) => format!("Vec<{}>", rust_type_str(inner)),
-        IrTypeExpr::Map(inner) => format!(
-            "std::collections::HashMap<String, {}>",
-            rust_type_str(inner)
-        ),
-        IrTypeExpr::Nullable(inner) => {
-            format!("crate::runtime::Nullable<{}>", rust_type_str(inner))
-        }
-        IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => "String".to_string(),
-        IrTypeExpr::Union(_) | IrTypeExpr::Any => "serde_json::Value".to_string(),
-    }
+    RustMapType::default().type_str(expr, None)
+}
+
+/// Primitive aliases named after their own representation have no model file.
+pub(super) fn omitted_primitive_alias(ir: &IrSpec, name: &str) -> bool {
+    ir.schemas.get(name).is_some_and(|schema| {
+        matches!(&schema.kind, IrSchemaKind::Alias(inner) if shadows_primitive(name, inner))
+    })
 }
 
 /// Map an IR type to a Rust type string, qualified for use from API modules.
 /// Named references to suppressed primitive aliases are resolved to the primitive type.
 pub fn rust_type_str_qualified(expr: &IrTypeExpr, ir: &IrSpec) -> String {
-    match expr.representation() {
-        IrTypeExpr::Named(name) => {
-            if let Some(schema) = ir.schemas.get(name)
-                && let IrSchemaKind::Alias(inner) = &schema.kind
-                && name.to_pascal_case() == rust_type_str_model(inner)
-            {
-                return rust_type_str(inner);
+    RustMapType::default().rust_type_str_qualified(expr, ir)
+}
+
+impl RustMapType {
+    fn path(self) -> (&'static str, &'static str) {
+        match self {
+            Self::HashMap => ("std::collections", "HashMap"),
+            Self::IndexMap => ("indexmap", "IndexMap"),
+            Self::BTreeMap => ("std::collections", "BTreeMap"),
+        }
+    }
+
+    pub(super) fn constructor(self) -> TypeName {
+        let (module, name) = self.path();
+        TypeName::qualified(module, name)
+    }
+
+    pub(super) fn dictionary(self, value: TypeName) -> TypeName {
+        crate::generators::type_application(
+            self.constructor(),
+            vec![TypeName::primitive("String"), value],
+        )
+    }
+
+    pub(super) fn rust_type_str_qualified(self, expr: &IrTypeExpr, ir: &IrSpec) -> String {
+        self.type_str(expr, Some(ir))
+    }
+
+    fn type_str(self, expr: &IrTypeExpr, ir: Option<&IrSpec>) -> String {
+        match expr.representation() {
+            IrTypeExpr::Named(name) => {
+                let Some(ir) = ir else {
+                    return name.to_pascal_case();
+                };
+                if omitted_primitive_alias(ir, name) {
+                    return name.to_pascal_case();
+                }
+                format!("crate::models::{}", name.to_pascal_case())
             }
-            format!("crate::models::{}", name.to_pascal_case())
+            IrTypeExpr::Primitive(p) => rust_primitive(p).to_string(),
+            IrTypeExpr::Array(inner) => format!("Vec<{}>", self.type_str(inner, ir)),
+            IrTypeExpr::Map(inner) => {
+                let (module, name) = self.path();
+                format!("{module}::{name}<String, {}>", self.type_str(inner, ir))
+            }
+            IrTypeExpr::Nullable(inner) => {
+                format!("crate::runtime::Nullable<{}>", self.type_str(inner, ir))
+            }
+            IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => "String".to_string(),
+            IrTypeExpr::Union(_) | IrTypeExpr::Any => "serde_json::Value".to_string(),
+            IrTypeExpr::ScalarEnum { .. } => unreachable!("representation unwraps scalar enums"),
         }
-        IrTypeExpr::Array(inner) => format!("Vec<{}>", rust_type_str_qualified(inner, ir)),
-        IrTypeExpr::Map(inner) => format!(
-            "std::collections::HashMap<String, {}>",
-            rust_type_str_qualified(inner, ir)
-        ),
-        IrTypeExpr::Nullable(inner) => format!(
-            "crate::runtime::Nullable<{}>",
-            rust_type_str_qualified(inner, ir)
-        ),
-        other => rust_type_str(other),
     }
-}
 
-/// Map an IR type for use within model files (sibling references use `super::`).
-pub(super) fn rust_model_type(expr: &IrTypeExpr) -> TypeName {
-    rust_type_name_in(expr, "super")
-}
-
-/// Map an IR type for use outside `crate::models` (references use `crate::models::`).
-pub(crate) fn rust_qualified_type(expr: &IrTypeExpr) -> TypeName {
-    rust_type_name_in(expr, "crate::models")
-}
-
-fn rust_type_name_in(expr: &IrTypeExpr, model_module: &str) -> TypeName {
-    use crate::generators::type_application;
-
-    match expr.representation() {
-        IrTypeExpr::Named(name) => TypeName::qualified(model_module, &name.to_pascal_case()),
-        IrTypeExpr::Array(inner) => type_application(
-            TypeName::primitive("Vec"),
-            vec![rust_type_name_in(inner, model_module)],
-        ),
-        IrTypeExpr::Map(inner) => type_application(
-            TypeName::qualified("std::collections", "HashMap"),
-            vec![
-                TypeName::primitive("String"),
-                rust_type_name_in(inner, model_module),
-            ],
-        ),
-        IrTypeExpr::Nullable(inner) => nullable_type(rust_type_name_in(inner, model_module)),
-        IrTypeExpr::Primitive(IrPrimitive::Binary) => {
-            type_application(TypeName::primitive("Vec"), vec![TypeName::primitive("u8")])
-        }
-        IrTypeExpr::Primitive(primitive) => TypeName::primitive(rust_primitive(primitive)),
-        IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => TypeName::primitive("String"),
-        IrTypeExpr::Union(_) | IrTypeExpr::Any => TypeName::qualified("serde_json", "Value"),
-        IrTypeExpr::ScalarEnum { .. } => unreachable!("representation unwraps scalar enums"),
+    pub(super) fn model_type(self, expr: &IrTypeExpr, ir: &IrSpec) -> TypeName {
+        self.rust_type_name_in(expr, "super", ir)
     }
-}
 
-fn rust_type_str_model(expr: &IrTypeExpr) -> String {
-    match expr.representation() {
-        IrTypeExpr::Named(name) => format!("super::{}", name.to_pascal_case()),
-        IrTypeExpr::Array(inner) => format!("Vec<{}>", rust_type_str_model(inner)),
-        IrTypeExpr::Map(inner) => format!(
-            "std::collections::HashMap<String, {}>",
-            rust_type_str_model(inner)
-        ),
-        IrTypeExpr::Nullable(inner) => {
-            format!("crate::runtime::Nullable<{}>", rust_type_str_model(inner))
+    pub(super) fn qualified_type(self, expr: &IrTypeExpr, ir: &IrSpec) -> TypeName {
+        self.rust_type_name_in(expr, "crate::models", ir)
+    }
+
+    fn rust_type_name_in(self, expr: &IrTypeExpr, model_module: &str, ir: &IrSpec) -> TypeName {
+        use crate::generators::type_application;
+
+        match expr.representation() {
+            IrTypeExpr::Named(name) if omitted_primitive_alias(ir, name) => {
+                TypeName::primitive(&name.to_pascal_case())
+            }
+            IrTypeExpr::Named(name) => TypeName::qualified(model_module, &name.to_pascal_case()),
+            IrTypeExpr::Array(inner) => type_application(
+                TypeName::primitive("Vec"),
+                vec![self.rust_type_name_in(inner, model_module, ir)],
+            ),
+            IrTypeExpr::Map(inner) => {
+                self.dictionary(self.rust_type_name_in(inner, model_module, ir))
+            }
+            IrTypeExpr::Nullable(inner) => {
+                nullable_type(self.rust_type_name_in(inner, model_module, ir))
+            }
+            IrTypeExpr::Primitive(IrPrimitive::Binary) => {
+                type_application(TypeName::primitive("Vec"), vec![TypeName::primitive("u8")])
+            }
+            IrTypeExpr::Primitive(primitive) => TypeName::primitive(rust_primitive(primitive)),
+            IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => {
+                TypeName::primitive("String")
+            }
+            IrTypeExpr::Union(_) | IrTypeExpr::Any => TypeName::qualified("serde_json", "Value"),
+            IrTypeExpr::ScalarEnum { .. } => unreachable!("representation unwraps scalar enums"),
         }
-        other => rust_type_str(other),
     }
 }
 
@@ -1279,7 +1333,14 @@ components:
         let IrSchemaKind::Object(obj) = &ir.schemas["Item"].kind else {
             panic!("expected an object")
         };
-        let fields = object_fields(obj, false, &ir, &mut SerdeSupportUsage::default()).unwrap();
+        let fields = object_fields(
+            obj,
+            false,
+            &ir,
+            RustMapType::default(),
+            &mut SerdeSupportUsage::default(),
+        )
+        .unwrap();
         let mut declaration = TypeSpec::builder("Item", TypeKind::Struct);
         for field in fields {
             declaration = declaration.add_field(field);
@@ -1344,7 +1405,21 @@ components:
                 ),
             ],
         };
-        let file = request_input_model_file(&model, "// Tests\n\n", "multipart_input").unwrap();
+        let ir = crate::ir::lower::lower(
+            crate::parser::parse_content_yaml(
+                "openapi: 3.1.0\ninfo: {title: Upload, version: '1'}\npaths: {}",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let file = request_input_model_file(
+            &model,
+            "// Tests\n\n",
+            "multipart_input",
+            RustMapType::default(),
+            &ir,
+        )
+        .unwrap();
         assert_eq!(file.filename, "multipart_input.rs");
         assert_eq!(
             file.content,
