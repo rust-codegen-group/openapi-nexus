@@ -12,12 +12,12 @@ pub struct RootLevel {
     /// Child nodes by name (additionalProperties: MiddleLevel).
     pub children: std::collections::HashMap<String, super::MiddleLevel>,
     /// Free-form additional properties (additionalProperties: true).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub extras: Option<std::collections::HashMap<String, serde_json::Value>>,
     /// Root id.
     pub id: i64,
     /// Labels by key (additionalProperties: array of string).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub labels: Option<std::collections::HashMap<String, Vec<String>>>,
     /// Root name.
     pub name: String,

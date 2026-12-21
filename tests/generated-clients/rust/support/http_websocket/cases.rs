@@ -9,6 +9,7 @@ use http_websocket_fixture::HttpWebsocketFixtureError;
 use http_websocket_fixture::apis::DefaultApi;
 use http_websocket_fixture::messagepack::{decode_record, encode_record};
 use http_websocket_fixture::models::{Kind, Problem, Record, Status};
+use http_websocket_fixture::runtime::OptionalNullable;
 use http_websocket_fixture::websocket::{
     EventsChannel, HybridChannel, NotificationsChannel, RecordsChannel, WireFormat,
 };
@@ -40,7 +41,7 @@ fn sample_record() -> Record {
         id: 42,
         kind: Kind::First,
         payload: vec![0x00, 0xfe, 0xff],
-        label: Some(None),
+        label: OptionalNullable::Null,
     }
 }
 
@@ -55,7 +56,7 @@ async fn same_schema_works_across_standalone_http_and_bidirectional_websocket()
     assert_eq!(standalone_decoded.id, 42);
     assert_eq!(standalone_decoded.kind, Kind::First);
     assert_eq!(standalone_decoded.payload, [0x00, 0xfe, 0xff]);
-    assert_eq!(standalone_decoded.label, Some(None));
+    assert_eq!(standalone_decoded.label, OptionalNullable::Null);
 
     // 2. Real local WebSocket server verifying path, echoing binary MessagePack,
     //    and sending back a modified Record (with omitted label) before closing.
@@ -86,7 +87,7 @@ async fn same_schema_works_across_standalone_http_and_bidirectional_websocket()
         let echoed = decode_record(&bytes).expect("server decodes client message");
         assert_eq!(echoed.id, 42);
         assert_eq!(echoed.payload, [0x00, 0xfe, 0xff]);
-        assert_eq!(echoed.label, Some(None));
+        assert_eq!(echoed.label, OptionalNullable::Null);
 
         // Send a Ping frame (client must ignore transparently) then a Record with omitted label.
         ws.send(Message::Ping(vec![1, 2, 3].into())).await.unwrap();
@@ -94,7 +95,7 @@ async fn same_schema_works_across_standalone_http_and_bidirectional_websocket()
             id: 99,
             kind: Kind::Second,
             payload: vec![0xaa, 0xbb],
-            label: None,
+            label: OptionalNullable::Missing,
         };
         ws.send(Message::Binary(encode_record(&reply).unwrap().into()))
             .await
@@ -119,7 +120,7 @@ async fn same_schema_works_across_standalone_http_and_bidirectional_websocket()
     assert_eq!(received.id, 99);
     assert_eq!(received.kind, Kind::Second);
     assert_eq!(received.payload, [0xaa, 0xbb]);
-    assert_eq!(received.label, None, "omitted field stays None");
+    assert_eq!(received.label, OptionalNullable::Missing);
     channel.close().await?;
     assert!(channel.receive().await.is_none());
     server.await.unwrap();
@@ -345,7 +346,7 @@ async fn reassembles_fragmented_binary_frames_and_handles_large_payloads() {
         id: 777,
         kind: Kind::Second,
         payload: vec![0x10, 0x20, 0x30, 0x40, 0x50, 0x60],
-        label: Some(Some("fragmented".into())),
+        label: OptionalNullable::Value("fragmented".into()),
     };
     let encoded = encode_record(&expected).unwrap();
     assert!(encoded.len() >= 12);
@@ -404,13 +405,13 @@ async fn reassembles_fragmented_binary_frames_and_handles_large_payloads() {
         id: 100,
         kind: Kind::First,
         payload: (0..70_000).map(|i| (i % 251) as u8).collect(),
-        label: Some(Some("large-send".into())),
+        label: OptionalNullable::Value("large-send".into()),
     };
     let large_reply = Record {
         id: 200,
         kind: Kind::Second,
         payload: (0..70_000).map(|i| ((i * 7 + 3) % 251) as u8).collect(),
-        label: None,
+        label: OptionalNullable::Missing,
     };
     let expected_send_payload = large_send.payload.clone();
     let reply_clone = large_reply.clone();
@@ -449,7 +450,7 @@ async fn reassembles_fragmented_binary_frames_and_handles_large_payloads() {
     assert_eq!(received.id, 200);
     assert_eq!(received.kind, Kind::Second);
     assert_eq!(received.payload, large_reply.payload);
-    assert_eq!(received.label, None);
+    assert_eq!(received.label, OptionalNullable::Missing);
     channel.close().await.unwrap();
     server.await.unwrap();
     // The server dropped its queued reply. Sending Close is not evidence of peer closure.
@@ -797,7 +798,7 @@ async fn dual_format_websocket_channel_negotiates_subprotocol_and_enforces_frame
     mp_channel.send(&original).await.unwrap();
     let received = mp_channel.receive().await.unwrap().unwrap();
     assert_eq!(received.id, 42);
-    assert_eq!(received.label, Some(None));
+    assert_eq!(received.label, OptionalNullable::Null);
     assert!(matches!(
         mp_channel.receive().await.unwrap(),
         Err(HttpWebsocketFixtureError::UnexpectedText)
@@ -829,7 +830,7 @@ async fn dual_format_websocket_channel_negotiates_subprotocol_and_enforces_frame
         };
         let parsed: Record = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed.id, 42);
-        assert_eq!(parsed.label, Some(None));
+        assert_eq!(parsed.label, OptionalNullable::Null);
         ws.send(Message::Text(text)).await.unwrap();
         // Binary frame must be rejected once JSON was negotiated.
         ws.send(Message::Binary(vec![0x80].into())).await.unwrap();
@@ -843,7 +844,7 @@ async fn dual_format_websocket_channel_negotiates_subprotocol_and_enforces_frame
     json_channel.send(&original).await.unwrap();
     let received = json_channel.receive().await.unwrap().unwrap();
     assert_eq!(received.id, 42);
-    assert_eq!(received.label, Some(None));
+    assert_eq!(received.label, OptionalNullable::Null);
     assert!(matches!(
         json_channel.receive().await.unwrap(),
         Err(HttpWebsocketFixtureError::UnexpectedBinary)

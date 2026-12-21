@@ -11,12 +11,13 @@ pub struct ServerRecord {
     pub r#box: i32,
     pub id: super::ServerCount,
     pub kind: super::ServerKind,
-    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::messagepack_runtime::deserialize_present")]
-    pub label: Option<Option<String>>,
+    #[schema(inline, required = false)]
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub label: crate::runtime::OptionalNullable<String>,
     pub payload: Vec<u8>,
     pub ratio: f64,
-    #[schema(required = true)]
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub revision: Option<i64>,
+    #[schema(inline, required = true)]
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub revision: crate::runtime::Nullable<i64>,
     pub weights: std::collections::HashMap<String, i64>,
 }

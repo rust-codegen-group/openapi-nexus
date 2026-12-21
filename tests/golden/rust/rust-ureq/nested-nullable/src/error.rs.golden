@@ -90,9 +90,9 @@ impl From<serde_xml_rs::Error> for Error {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ErrorBody {
-    GetValuesBadRequest(std::collections::HashMap<String, Option<Vec<String>>>),
-    GetValuesUnauthorized(Vec<Option<std::collections::HashMap<String, String>>>),
-    GetValuesStatus402(Option<Vec<String>>),
+    GetValuesBadRequest(std::collections::HashMap<String, crate::runtime::Nullable<Vec<String>>>),
+    GetValuesUnauthorized(Vec<crate::runtime::Nullable<std::collections::HashMap<String, String>>>),
+    GetValuesStatus402(crate::runtime::Nullable<Vec<String>>),
     GetValuesForbidden(std::collections::HashMap<String, Vec<String>>),
     GetValuesNotFound(crate::models::DetailAlias),
     GetValuesStatus410(Vec<crate::models::DetailAlias>),

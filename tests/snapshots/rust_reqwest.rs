@@ -134,7 +134,9 @@ fn inferred_tagged_wire_projects_only_the_fields_that_need_it() {
             let envelope = model("envelope.rs");
             assert!(envelope.contains("pub alias: Option<super::ChoiceAlias>"));
             assert!(envelope.contains("pub choice: Option<super::Choice>"));
-            assert!(envelope.contains("deserialize_with = \"__nexus_deserialize_present_raw\""));
+            assert!(
+                envelope.contains("deserialize_with = \"crate::runtime::deserialize_optional\"")
+            );
             assert!(!model("choice.rs").contains("__nexus_wire_match"));
         } else {
             let choice = model("choice.rs");
@@ -143,7 +145,10 @@ fn inferred_tagged_wire_projects_only_the_fields_that_need_it() {
             assert!(choice.contains("Sequence(super::Sequence)"));
             assert!(model("composed_choice.rs").contains("payload: super::Combined"));
             assert!(model("combined.rs").contains("pub index_part: super::IndexPart"));
-            assert!(model("index_part.rs").contains("pub entries: Option<super::DetailMapAlias>"));
+            assert!(
+                model("index_part.rs")
+                    .contains("pub entries: crate::runtime::Nullable<super::DetailMapAlias>")
+            );
             assert!(model("projected_choice.rs").contains("UntaggedValues(serde_json::Value)"));
             let names: Vec<_> = model("sample.rs")
                 .lines()

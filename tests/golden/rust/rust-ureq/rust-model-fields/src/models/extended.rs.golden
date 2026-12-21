@@ -16,7 +16,7 @@ impl serde::Serialize for Extended {
         if (self.base_alias).0.note.is_some() {
             __len += 1;
         }
-        if (self.base_alias).0.value.is_some() {
+        if !(self.base_alias).0.value.is_missing() {
             __len += 1;
         }
         if self.extended_all_of2.r#try.is_some() {
@@ -26,8 +26,8 @@ impl serde::Serialize for Extended {
         if let std::option::Option::Some(__v) = &(self.base_alias).0.note {
             serde::ser::SerializeStruct::serialize_field(&mut __state, "note", __v)?;
         }
-        if let std::option::Option::Some(__v) = &(self.base_alias).0.value {
-            serde::ser::SerializeStruct::serialize_field(&mut __state, "value", __v)?;
+        if !(self.base_alias).0.value.is_missing() {
+            serde::ser::SerializeStruct::serialize_field(&mut __state, "value", &(self.base_alias).0.value)?;
         }
         if let std::option::Option::Some(__v) = &self.extended_all_of2.r#try {
             serde::ser::SerializeStruct::serialize_field(&mut __state, "try", __v)?;
@@ -51,11 +51,11 @@ impl<'de> serde::Deserialize<'de> for Extended {
             fn visit_seq<A: serde::de::SeqAccess<'de>>(
             self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
                 let __f0: Option<String> =
-                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
-                let __f1: Option<String> =
-                serde::de::SeqAccess::next_element::<Option<String>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
+                let __f1: crate::runtime::OptionalNullable<String> =
+                serde::de::SeqAccess::next_element(&mut __seq)?.unwrap_or_default();
                 let __f2: Option<i64> =
-                serde::de::SeqAccess::next_element::<Option<i64>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 std::result::Result::Ok(Extended {
                     base_alias: super::BaseAlias(super::Base {
                         note: __f0,
@@ -111,9 +111,9 @@ impl<'de> serde::Deserialize<'de> for Extended {
                         serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
                     }
                 }
-                let mut __f0: Option<Option<String>> = std::option::Option::None;
-                let mut __f1: Option<Option<String>> = std::option::Option::None;
-                let mut __f2: Option<Option<i64>> = std::option::Option::None;
+                let mut __f0: Option<String> = std::option::Option::None;
+                let mut __f1: Option<crate::runtime::OptionalNullable<String>> = std::option::Option::None;
+                let mut __f2: Option<i64> = std::option::Option::None;
                 while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                     match __field {
                         __Field::F0 => {
@@ -139,9 +139,7 @@ impl<'de> serde::Deserialize<'de> for Extended {
                         }
                     }
                 }
-                let __f0 = __f0.flatten();
-                let __f1 = __f1.flatten();
-                let __f2 = __f2.flatten();
+                let __f1 = __f1.unwrap_or_default();
                 std::result::Result::Ok(Extended {
                     base_alias: super::BaseAlias(super::Base {
                         note: __f0,

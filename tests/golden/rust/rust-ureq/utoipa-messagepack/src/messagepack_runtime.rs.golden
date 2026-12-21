@@ -14,6 +14,7 @@ use std::{
 use rmp::Marker;
 
 use crate::error::Error;
+use crate::runtime::{Nullable, OptionalNullable};
 
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 const MAX_DEPTH: usize = 64;
@@ -254,13 +255,34 @@ impl Writer {
     #[inline]
     pub(crate) fn write_nullable<T>(
         &mut self,
-        value: &Option<T>,
+        value: &Nullable<T>,
         encode: impl Fn(&mut Self, &T) -> Result<(), Error>,
     ) -> Result<(), Error> {
         match value {
-            Some(inner) => encode(self, inner),
-            None => self.write_nil(),
+            Nullable::Value(inner) => encode(self, inner),
+            Nullable::Null => self.write_nil(),
         }
+    }
+
+    #[inline]
+    pub(crate) fn write_optional_nullable_field<T>(
+        &mut self,
+        name: &'static str,
+        value: &OptionalNullable<T>,
+        encode: impl Fn(&mut Self, &T) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        match value {
+            OptionalNullable::Missing => return Ok(()),
+            OptionalNullable::Null => {
+                self.write_string(name)?;
+                self.write_nil()
+            }
+            OptionalNullable::Value(inner) => {
+                self.write_string(name)?;
+                encode(self, inner)
+            }
+        }
+        .map_err(|error| error.at_field(name))
     }
 
     pub(crate) fn write_array<T>(
@@ -626,14 +648,25 @@ impl<'a> Reader<'a> {
     pub(crate) fn read_nullable<T>(
         &mut self,
         decode: impl Fn(&mut Self) -> Result<T, Error>,
-    ) -> Result<Option<T>, Error> {
+    ) -> Result<Nullable<T>, Error> {
         let &first = self.bytes.first().ok_or_else(unexpected_eof)?;
         if first == 0xc0 {
             self.bytes = &self.bytes[1..];
-            Ok(None)
+            Ok(Nullable::Null)
         } else {
-            decode(self).map(Some)
+            decode(self).map(Nullable::Value)
         }
+    }
+
+    #[inline]
+    pub(crate) fn read_optional_nullable<T>(
+        &mut self,
+        decode: impl Fn(&mut Self) -> Result<T, Error>,
+    ) -> Result<OptionalNullable<T>, Error> {
+        self.read_nullable(decode).map(|value| match value {
+            Nullable::Null => OptionalNullable::Null,
+            Nullable::Value(inner) => OptionalNullable::Value(inner),
+        })
     }
 
     pub(crate) fn read_array<T>(
@@ -839,13 +872,4 @@ impl<'a> Reader<'a> {
         }
         Err(Error::MissingField(tag_key))
     }
-}
-
-// serde's default Option deserializer conflates present null with absence.
-pub(crate) fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
 }

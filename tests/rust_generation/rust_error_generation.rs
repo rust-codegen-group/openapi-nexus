@@ -46,7 +46,7 @@ fn composite_error_payloads_preserve_their_generated_types() {
     let ir = payload_ir();
     let expected_enum = r#"pub enum ErrorBody {
     GetPayloadsStatus410(Vec<crate::models::ErrorDetail>),
-    GetPayloadsStatus411(Option<Vec<crate::models::ErrorDetail>>),
+    GetPayloadsStatus411(crate::runtime::Nullable<Vec<crate::models::ErrorDetail>>),
     GetPayloadsStatus412(std::collections::HashMap<String, Vec<crate::models::ErrorDetail>>),
     GetPayloadsStatus413(String),
     GetPayloadsStatus414(i32),
@@ -175,19 +175,19 @@ fn nested_ir_error_payloads_preserve_nullability_and_aliases() {
     let cases = [
         (
             IrTypeExpr::Nullable(Box::new(IrTypeExpr::Named("ErrorDetail".to_string()))),
-            "Option<crate::models::ErrorDetail>",
+            "crate::runtime::Nullable<crate::models::ErrorDetail>",
         ),
         (
             IrTypeExpr::Map(Box::new(IrTypeExpr::Nullable(Box::new(IrTypeExpr::Array(
                 Box::new(IrTypeExpr::Named("ErrorDetail".to_string())),
             ))))),
-            "std::collections::HashMap<String, Option<Vec<crate::models::ErrorDetail>>>",
+            "std::collections::HashMap<String, crate::runtime::Nullable<Vec<crate::models::ErrorDetail>>>",
         ),
         (
             IrTypeExpr::Array(Box::new(IrTypeExpr::Nullable(Box::new(IrTypeExpr::Map(
                 Box::new(IrTypeExpr::Named("String".to_string())),
             ))))),
-            "Vec<Option<std::collections::HashMap<String, String>>>",
+            "Vec<crate::runtime::Nullable<std::collections::HashMap<String, String>>>",
         ),
         (
             IrTypeExpr::Array(Box::new(IrTypeExpr::Named("ErrorAlias".to_string()))),

@@ -26,6 +26,7 @@ use crate::generators::rust::common::emit_models::{
     AliasRepresentation, alias_representation, build_utoipa_schema_pair, resolve_object,
     rust_model_type,
 };
+use crate::generators::rust::common::record_shape::{PropertyKind, property_kind};
 
 /// Collects referenced standalone `ToSchema` types while building `PartialSchema`
 /// expressions so `ToSchema::schemas` registers every `$ref` target safely.
@@ -104,17 +105,7 @@ impl<'a> SchemaRefCollector<'a> {
             IrTypeExpr::Primitive(_)
             | IrTypeExpr::StringLiteral(_)
             | IrTypeExpr::StringEnum(_)
-            | IrTypeExpr::Any => {
-                let base_ty = rust_model_type(expr);
-                let target_ty = if nullable {
-                    TypeName::optional(base_ty)
-                } else {
-                    base_ty
-                };
-                sigil_quote!(RustLang {
-                    <$T(target_ty) as utoipa::PartialSchema>::schema()
-                })
-            }
+            | IrTypeExpr::Any => partial_schema(rust_model_type(expr), nullable),
         }
     }
 
@@ -124,15 +115,10 @@ impl<'a> SchemaRefCollector<'a> {
         nullable: bool,
     ) -> Result<CodeBlock, SigilStitchError> {
         let Some(schema) = self.ir.schemas.get(name) else {
-            let base_ty = TypeName::qualified("super", &name.to_pascal_case());
-            let target_ty = if nullable {
-                TypeName::optional(base_ty)
-            } else {
-                base_ty
-            };
-            return sigil_quote!(RustLang {
-                <$T(target_ty) as utoipa::PartialSchema>::schema()
-            });
+            return partial_schema(
+                TypeName::qualified("super", &name.to_pascal_case()),
+                nullable,
+            );
         };
 
         let is_standalone = match &schema.kind {
@@ -156,15 +142,7 @@ impl<'a> SchemaRefCollector<'a> {
 
         let pascal = schema.name.to_pascal_case();
         if !is_standalone {
-            let base_ty = TypeName::qualified("super", &pascal);
-            let target_ty = if nullable {
-                TypeName::optional(base_ty)
-            } else {
-                base_ty
-            };
-            return sigil_quote!(RustLang {
-                <$T(target_ty) as utoipa::PartialSchema>::schema()
-            });
+            return partial_schema(TypeName::qualified("super", &pascal), nullable);
         }
 
         if schema.name != self.self_schema_name && self.seen_refs.insert(pascal.clone()) {
@@ -195,7 +173,12 @@ impl<'a> SchemaRefCollector<'a> {
             if extra_tag_prop == Some(wire.as_str()) {
                 continue;
             }
-            let prop_schema = self.expr_schema(&prop.type_expr, prop.nullable)?;
+            let (kind, base) = property_kind(prop, self.ir);
+            let nullable = matches!(
+                kind,
+                PropertyKind::RequiredNullable | PropertyKind::OptionalNullable
+            );
+            let prop_schema = self.expr_schema(base, nullable)?;
             let required = prop.required;
             prop_clauses.push(sigil_quote!(RustLang {
                 .property($S(wire), $C(prop_schema))
@@ -260,13 +243,22 @@ impl<'a> SchemaRefCollector<'a> {
     }
 }
 
+fn partial_schema(ty: TypeName, nullable: bool) -> Result<CodeBlock, SigilStitchError> {
+    let schema = sigil_quote!(RustLang {
+        <$T(ty) as utoipa::PartialSchema>::schema()
+    })?;
+    wrap_nullable_schema(schema, nullable)
+}
+
 fn wrap_nullable_schema(inner: CodeBlock, nullable: bool) -> Result<CodeBlock, SigilStitchError> {
     if !nullable {
         return Ok(inner);
     }
+    // Match the runtime wrappers: an unconstrained inner schema can already
+    // allow null, in which case oneOf would incorrectly exclude it.
     sigil_quote!(RustLang {
-        utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::OneOf(
-            utoipa::openapi::schema::OneOfBuilder::new()
+        utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::AnyOf(
+            utoipa::openapi::schema::AnyOfBuilder::new()
                 .item($C(inner))
                 .item(
                     utoipa::openapi::schema::ObjectBuilder::new()

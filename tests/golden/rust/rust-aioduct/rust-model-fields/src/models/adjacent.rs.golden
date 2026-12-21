@@ -7,7 +7,7 @@
 pub enum Adjacent {
     Record {
         r#box: String,
-        kind: Option<String>,
+        kind: crate::runtime::Nullable<String>,
     },
     Text(String),
 }
@@ -23,7 +23,7 @@ impl serde::Serialize for Adjacent {
             => {
                 struct __Payload<'a> {
                     __f0: &'a String,
-                    __f1: &'a Option<String>,
+                    __f1: &'a crate::runtime::Nullable<String>,
                 }
 
                 impl serde::Serialize for __Payload<'_> {
@@ -170,7 +170,7 @@ impl<'de> serde::Deserialize<'de> for Adjacent {
                             self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
                                 let __f0: String =
                                 serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(0usize, &self))?;
-                                let __f1: Option<String> =
+                                let __f1: crate::runtime::Nullable<String> =
                                 serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(1usize, &self))?;
                                 std::result::Result::Ok(Adjacent::Record {
                                     r#box: __f0,
@@ -221,7 +221,7 @@ impl<'de> serde::Deserialize<'de> for Adjacent {
                                     }
                                 }
                                 let mut __f0: Option<String> = std::option::Option::None;
-                                let mut __f1: Option<Option<String>> = std::option::Option::None;
+                                let mut __f1: Option<crate::runtime::Nullable<String>> = std::option::Option::None;
                                 while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                                     match __field {
                                         __Field::F0 => {

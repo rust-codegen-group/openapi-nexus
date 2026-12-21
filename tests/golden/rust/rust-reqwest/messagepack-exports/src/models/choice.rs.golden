@@ -7,7 +7,7 @@
 pub enum Choice {
     VariantA {
         note: Option<String>,
-        opt_note: Option<Option<String>>,
+        opt_note: crate::runtime::OptionalNullable<String>,
         value: i64,
     },
     VariantB,
@@ -27,7 +27,7 @@ impl serde::Serialize for Choice {
                 if __f0.is_some() {
                     __len += 1;
                 }
-                if __f1.is_some() {
+                if !__f1.is_missing() {
                     __len += 1;
                 }
                 let mut __state = serde::Serializer::serialize_struct(serializer, "VariantA", __len)?;
@@ -35,8 +35,8 @@ impl serde::Serialize for Choice {
                 if let std::option::Option::Some(__v) = __f0 {
                     serde::ser::SerializeStruct::serialize_field(&mut __state, "note", __v)?;
                 }
-                if let std::option::Option::Some(__v) = __f1 {
-                    serde::ser::SerializeStruct::serialize_field(&mut __state, "opt-note", __v)?;
+                if !__f1.is_missing() {
+                    serde::ser::SerializeStruct::serialize_field(&mut __state, "opt-note", __f1)?;
                 }
                 serde::ser::SerializeStruct::serialize_field(&mut __state, "value", __f2)?;
                 serde::ser::SerializeStruct::end(__state)
@@ -141,8 +141,8 @@ impl<'de> serde::Deserialize<'de> for Choice {
                     serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
                 }
             }
-            let mut __f0: Option<Option<String>> = std::option::Option::None;
-            let mut __f1: Option<Option<String>> = std::option::Option::None;
+            let mut __f0: Option<String> = std::option::Option::None;
+            let mut __f1: Option<crate::runtime::OptionalNullable<String>> = std::option::Option::None;
             let mut __f2: Option<i64> = std::option::Option::None;
             while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                 match __field {
@@ -172,7 +172,7 @@ impl<'de> serde::Deserialize<'de> for Choice {
                     }
                 }
             }
-            let __f0 = __f0.flatten();
+            let __f1 = __f1.unwrap_or_default();
             let __f2 = __f2.ok_or_else(|| serde::de::Error::missing_field("value"))?;
             std::result::Result::Ok(Choice::VariantA {
                 note: __f0,

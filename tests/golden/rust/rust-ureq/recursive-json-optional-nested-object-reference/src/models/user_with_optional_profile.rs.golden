@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// User with optional nested profile reference
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserWithOptionalProfile {
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub optional_profile: Option<super::UserProfile>,
     pub user_id: String,
 }

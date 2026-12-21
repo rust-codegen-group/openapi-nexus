@@ -29,7 +29,7 @@ pub(crate) fn encode_choice_into(writer: &mut crate::messagepack_runtime::Writer
             if field_0.is_some() {
                 len += 1;
             }
-            if field_1.is_some() {
+            if !field_1.is_missing() {
                 len += 1;
             }
             writer.write_map_len(len)?;
@@ -39,10 +39,7 @@ pub(crate) fn encode_choice_into(writer: &mut crate::messagepack_runtime::Writer
                 writer.write_string("note")?;
                 writer.write_string(present).map_err(|error| error.at_field("note"))?;
             }
-            if let Some(present) = field_1 {
-                writer.write_string("opt-note")?;
-                writer.write_nullable(present, crate::messagepack_runtime::Writer::write_string).map_err(|error| error.at_field("opt-note"))?;
-            }
+            writer.write_optional_nullable_field("opt-note", field_1, crate::messagepack_runtime::Writer::write_string)?;
             writer.write_string("value")?;
             writer.write_integer(field_2).map_err(|error| error.at_field("value"))?;
             Ok(())
@@ -89,7 +86,7 @@ Error> {
                         if decoded_1.is_some() {
                             return Err(Error::DuplicateField("opt-note".to_owned()));
                         }
-                        decoded_1 = Some(reader.read_nullable(crate::messagepack_runtime::Reader::read_string).map_err(|error| error.at_field("opt-note"))?);
+                        decoded_1 = Some(reader.read_optional_nullable(crate::messagepack_runtime::Reader::read_string).map_err(|error| error.at_field("opt-note"))?);
                     }
                     "value" => {
                         if decoded_2.is_some() {
@@ -105,7 +102,7 @@ Error> {
             }
             crate::models::Choice::VariantA {
                 note: decoded_0,
-                opt_note: decoded_1,
+                opt_note: decoded_1.unwrap_or_default(),
                 value: decoded_2.ok_or(Error::MissingField("value"))?,
             }
         }
@@ -171,7 +168,7 @@ pub fn decode_envelope(bytes: &[u8]) -> Result<crate::models::Envelope, Error> {
 pub(crate) fn encode_envelope_into(writer: &mut crate::messagepack_runtime::Writer,
     value: &crate::models::Envelope) -> Result<(), Error> {
     let mut len = 2usize;
-    if value.maybe_count.is_some() {
+    if !value.maybe_count.is_missing() {
         len += 1;
     }
     if value.seq.is_some() {
@@ -180,10 +177,7 @@ pub(crate) fn encode_envelope_into(writer: &mut crate::messagepack_runtime::Writ
     writer.write_map_len(len)?;
     writer.write_string("items")?;
     writer.write_array(&value.items, encode_packet_into).map_err(|error| error.at_field("items"))?;
-    if let Some(present) = &value.maybe_count {
-        writer.write_string("maybe-count")?;
-        writer.write_nullable(present, crate::messagepack_runtime::Writer::write_integer).map_err(|error| error.at_field("maybe-count"))?;
-    }
+    writer.write_optional_nullable_field("maybe-count", &value.maybe_count, crate::messagepack_runtime::Writer::write_integer)?;
     writer.write_string("revision")?;
     writer.write_nullable(&value.revision, crate::messagepack_runtime::Writer::write_integer).map_err(|error| error.at_field("revision"))?;
     if let Some(present) = &value.seq {
@@ -214,7 +208,7 @@ Error> {
                 if decoded_1.is_some() {
                     return Err(Error::DuplicateField("maybe-count".to_owned()));
                 }
-                decoded_1 = Some(reader.read_nullable(crate::messagepack_runtime::Reader::read_integer).map_err(|error| error.at_field("maybe-count"))?);
+                decoded_1 = Some(reader.read_optional_nullable(crate::messagepack_runtime::Reader::read_integer).map_err(|error| error.at_field("maybe-count"))?);
             }
             "revision" => {
                 if decoded_2.is_some() {
@@ -237,7 +231,7 @@ Error> {
     reader.leave_container();
     let output = crate::models::Envelope {
         items: decoded_0.ok_or(Error::MissingField("items"))?,
-        maybe_count: decoded_1,
+        maybe_count: decoded_1.unwrap_or_default(),
         revision: decoded_2.ok_or(Error::MissingField("revision"))?,
         seq: decoded_3,
     };

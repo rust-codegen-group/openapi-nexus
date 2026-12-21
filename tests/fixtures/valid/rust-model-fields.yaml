@@ -65,6 +65,16 @@ components:
       properties:
         value: {type: [string, 'null']}
         note: {type: string}
+    OpenRecord:
+      type: object
+      required: [revision]
+      properties:
+        revision: {type: [integer, 'null']}
+        labels:
+          type: [array, 'null']
+          items: {type: [string, 'null']}
+        note: {type: string}
+      additionalProperties: {type: [boolean, 'null']}
     Derived:
       allOf:
         - $ref: '#/components/schemas/BaseAlias'
@@ -110,7 +120,12 @@ components:
             - {type: string}
             - {type: 'null'}
         note: {type: string}
+        when_false:
+          oneOf:
+            - {type: string}
+            - {type: 'null'}
         items: {$ref: '#/components/schemas/ItemsAlias'}
+        other_items: {$ref: '#/components/schemas/ItemsAlias'}
         box: {type: string}
         try: {type: string}
         self: {type: string}

@@ -49,7 +49,10 @@ pub(super) fn emit_union(
             .members
             .iter()
             .enumerate()
-            .map(|(index, member)| (union_variant_name(member, index), rust_model_type(member)))
+            .map(|(index, member)| {
+                usage.note_type(member);
+                (union_variant_name(member, index), rust_model_type(member))
+            })
             .collect()
     };
 

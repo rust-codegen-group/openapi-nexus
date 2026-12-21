@@ -13,6 +13,7 @@ use super::emit_models::{
     non_native_tagged_unions, rust_qualified_type,
 };
 use super::project_files::CrateLayout;
+use super::runtime::append_shared_runtime;
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::config::{TransportConfig, UnknownFieldsPolicy, WireFormat};
 use crate::generators::messagepack::{
@@ -176,6 +177,8 @@ impl<'a> TransportPlan<'a> {
             websocket: has_websocket,
             websocket_json: has_websocket_json,
             messagepack: uses_messagepack,
+            nullable: models.serde.nullable,
+            deserialize_optional: models.serde.deserialize_optional,
             serde_runtime: models.serde.needs_runtime(),
             pure_number_replay: models
                 .serde
@@ -183,7 +186,9 @@ impl<'a> TransportPlan<'a> {
             needs_serde_repr,
             needs_serde_json_in_models: models.serde.needs_serde_json,
         };
-        Ok((models.files, request_inputs, layout))
+        let mut files = models.files;
+        append_shared_runtime(&mut files, header, layout, &request_inputs, config)?;
+        Ok((files, request_inputs, layout))
     }
 
     /// Whether the crate needs the MessagePack modules and `rmp` dependency.

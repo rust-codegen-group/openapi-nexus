@@ -28,7 +28,10 @@ use crate::ir::types::{
 };
 
 use super::config::ExtraDeriveConfig;
-use super::emit_models::{build_utoipa_one_of_impl, resolve_object, rust_model_type};
+use super::emit_models::{
+    build_utoipa_one_of_impl, nullable_type, optional_nullable_type, resolve_object,
+    rust_model_type,
+};
 use super::model_serde::union_object::{Keys, TaggedRecord};
 use super::model_serde::{ModelSerdeContext, SerdeSupportUsage};
 use super::wire_matching::{WireMatching, value_type};
@@ -118,30 +121,6 @@ impl<'ir> TaggedWirePlans<'ir> {
     pub(super) fn authored(&self, name: &str) -> Option<&UnionWirePlan<'ir>> {
         self.shared.get(name)
     }
-
-    /// Only raw adopted unions are allowed to consume an explicit null before
-    /// the enclosing model's optional field turns it into absence.
-    pub(super) fn uses_raw_value(&self, mut expr: &'ir IrTypeExpr, ir: &'ir IrSpec) -> bool {
-        if self.strategy != Strategy::Raw {
-            return false;
-        }
-        let mut visited = HashSet::new();
-        loop {
-            match expr.representation() {
-                IrTypeExpr::Nullable(inner) => expr = inner,
-                IrTypeExpr::Named(name) if self.get(name).is_some() => return true,
-                IrTypeExpr::Named(name) if visited.insert(name) => {
-                    let Some(IrSchemaKind::Alias(inner)) =
-                        ir.schemas.get(name).map(|schema| &schema.kind)
-                    else {
-                        return false;
-                    };
-                    expr = inner;
-                }
-                _ => return false,
-            }
-        }
-    }
 }
 
 struct Variant<'a> {
@@ -165,15 +144,17 @@ struct CaseTag<'a> {
     wire_name: &'a str,
     ty: TypeName,
     optional: bool,
+    nullable: bool,
     allows_whole_value: bool,
 }
 
 impl CaseTag<'_> {
     fn field_type(&self) -> TypeName {
-        if self.optional {
-            TypeName::optional(self.ty.clone())
-        } else {
-            self.ty.clone()
+        match (self.optional, self.nullable) {
+            (false, false) => self.ty.clone(),
+            (false, true) => nullable_type(self.ty.clone()),
+            (true, false) => TypeName::optional(self.ty.clone()),
+            (true, true) => optional_nullable_type(self.ty.clone()),
         }
     }
 }
@@ -229,9 +210,17 @@ pub(super) fn emit(
         .collect();
     let object_only = (0..domains.len()).all(|index| !plan.possible_root_kinds(index).non_object);
     for (index, variant) in union.variants.iter().enumerate() {
+        usage.note_type(&variant.content_type);
         let case_name = tagged_variant_identifier(&variant.discriminator_value, index, &mut used);
         let binding = plan.binding(index).expect("inferred wire binding");
         let domain = &domains[index];
+        // Only a finite string domain gets a synthesized enum. Null-only
+        // and untyped domains already have a representation for null.
+        let nullable_tag = domain.values.as_ref().is_some_and(|values| {
+            values.iter().any(serde_json::Value::is_null)
+                && values.iter().any(serde_json::Value::is_string)
+                && values.iter().all(|v| v.is_string() || v.is_null())
+        });
         let deep_nulls = nullable_payload::plan(&variant.content_type, ir, wire_plans);
         if let WireBinding::Adjacent { field, content } = binding {
             let branch = &plan.branches()[index];
@@ -272,6 +261,7 @@ pub(super) fn emit(
                     wire_name: field,
                     ty,
                     optional: domain.allows_absent,
+                    nullable: nullable_tag,
                     allows_whole_value: false,
                 })
             };
@@ -367,6 +357,7 @@ pub(super) fn emit(
                 wire_name: field,
                 ty,
                 optional: domain.allows_absent || root.non_object,
+                nullable: nullable_tag,
                 allows_whole_value: root.non_object,
             })
         };
@@ -393,6 +384,7 @@ pub(super) fn emit(
     }
     for variant in &variants {
         let case = if let Some(tag) = &variant.tag {
+            usage.nullable |= tag.nullable;
             ClosedSumCaseSpec::record(
                 &variant.name,
                 vec![
@@ -449,7 +441,7 @@ pub(super) fn emit(
         let index = index.to_string();
         if let Some(tag) = &variant.tag {
             let wire = tag.wire_name;
-            let tag_type = &tag.ty;
+            let tag_type = if tag.nullable { tag.field_type() } else { tag.ty.clone() };
             let optional = tag.optional;
             let adjacent = variant.adjacent.as_ref();
             let validate_before = variant.projected_decoder.as_ref().and_then(|(ty, read)| (adjacent.is_none() && *read == TagRead::Keep).then_some(ty));
@@ -483,7 +475,10 @@ pub(super) fn emit(
                     $if(validate_after.is_some()) {
                         let _: $T(validate_after.unwrap().clone()) = serde::Deserialize::deserialize(&candidate).map_err(serde::de::Error::custom)?;
                     }
-                    $if(optional) {
+                    $if(optional && tag.nullable) {
+                        let discriminator = discriminator.map(serde_json::from_value::<$T(tag_type.clone())>)
+                            .transpose().map_err(serde::de::Error::custom)?.unwrap_or_default();
+                    } $else_if(optional) {
                         let discriminator = discriminator.map(serde_json::from_value::<$T(tag_type.clone())>)
                             .transpose().map_err(serde::de::Error::custom)?;
                     } $else {
@@ -673,7 +668,13 @@ pub(super) fn emit(
                     $if(!allows_whole_value) {
                         let object = value.as_object_mut().ok_or_else(|| serde::ser::Error::custom("inferred tagged payload must be an object"))?;
                     }
-                    $if(optional) {
+                    $if(optional && tag.nullable) {
+                        let discriminator = if discriminator.is_missing() {
+                            None
+                        } else {
+                            Some(serde_json::to_value(discriminator).map_err(serde::ser::Error::custom)?)
+                        };
+                    } $else_if(optional) {
                         let discriminator = discriminator.as_ref().map(serde_json::to_value).transpose().map_err(serde::ser::Error::custom)?;
                     } $else {
                         let discriminator = Some(serde_json::to_value(discriminator).map_err(serde::ser::Error::custom)?);
@@ -915,11 +916,7 @@ fn tag_type(
             .build()?;
         sum = sum.add_case(case);
     }
-    let ty = TypeName::primitive(&name);
-    Ok((
-        if null { TypeName::optional(ty) } else { ty },
-        Some(sum.build()?),
-    ))
+    Ok((TypeName::primitive(&name), Some(sum.build()?)))
 }
 
 fn serde_method(

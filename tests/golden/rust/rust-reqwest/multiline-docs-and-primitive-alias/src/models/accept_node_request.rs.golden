@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// Contains the node configuration and labels.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AcceptNodeRequest {
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub labels: Option<std::collections::HashMap<String, String>>,
     #[serde(rename = "nodeName")]
     pub node_name: String,

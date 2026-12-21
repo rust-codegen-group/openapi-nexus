@@ -16,7 +16,7 @@ use sigil_stitch::type_name::TypeName;
 use super::result;
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::config::UnknownFieldsPolicy;
-use crate::generators::messagepack::{Field, Record, Shape, TaggedCase, Value};
+use crate::generators::messagepack::{Field, Plan, Record, Shape, TaggedCase, Value};
 use crate::generators::rust::common::config::RustGeneratorConfig;
 use crate::generators::rust::common::emit_models::{
     AliasRepresentation, alias_representation, integer_enum_variant, string_enum_variant,
@@ -63,9 +63,7 @@ pub(in crate::generators::rust) fn emit_files(
                     file = file.add_function(adapter);
                 }
             }
-            for adapter in
-                streaming_adapters(ir, config, plan.unknown_fields(), name, &model, shape)?
-            {
+            for adapter in streaming_adapters(ir, config, plan, name, &model, shape)? {
                 file = file.add_function(adapter);
             }
         }
@@ -103,7 +101,7 @@ fn reader_param() -> ParameterSpec {
 fn streaming_adapters(
     ir: &IrSpec,
     config: &RustGeneratorConfig,
-    unknown_fields: UnknownFieldsPolicy,
+    plan: &TransportPlan<'_>,
     name: &str,
     model: &TypeName,
     shape: &Shape<'_>,
@@ -111,21 +109,14 @@ fn streaming_adapters(
     let stem = name.to_snake_case();
     let (encode_body, decode_body) = match shape {
         Shape::Alias(alias) => alias_adapters(ir, config, name, model, alias)?,
-        Shape::Record(record) => record_adapters(unknown_fields, model, record)?,
+        Shape::Record(record) => record_adapters(plan, model, record)?,
         Shape::StringEnum(values) => string_enum_adapters(model, values)?,
         Shape::IntegerEnum(values) => integer_enum_adapters(model, values)?,
         Shape::Tagged { field, cases } => {
             let IrSchemaKind::TaggedUnion(union) = &ir.schemas[name].kind else {
                 unreachable!("tagged shapes are planned from tagged unions");
             };
-            tagged_adapters(
-                ir,
-                unknown_fields,
-                model,
-                field,
-                cases,
-                &tagged_union_variants(union),
-            )?
+            tagged_adapters(ir, plan, model, field, cases, &tagged_union_variants(union))?
         }
     };
     let allow_dead_code = AnnotationSpec::new("allow").arg("dead_code");
@@ -189,41 +180,38 @@ fn alias_adapters(
 }
 
 fn record_adapters(
-    unknown_fields: UnknownFieldsPolicy,
+    plan: &TransportPlan<'_>,
     model: &TypeName,
     record: &Record<'_>,
 ) -> Result<(CodeBlock, CodeBlock), SigilStitchError> {
-    let symbols = field_symbols(&record.fields, record.additional.is_some());
-    let encode = encode_record(record, &symbols)?;
-    let decode = decode_record(unknown_fields, model, record, &symbols)?;
+    let mut names = FieldNames::for_record(record.additional.is_some());
+    let fields = record
+        .fields
+        .iter()
+        .map(|field| WireField::new(plan.schema_plan(), field, names.allocate(field.wire)))
+        .collect::<Vec<_>>();
+    let encode = encode_record(&fields, record.additional.as_ref())?;
+    let decode = decode_record(
+        plan.unknown_fields(),
+        model,
+        &fields,
+        record.additional.as_ref(),
+    )?;
     Ok((encode, decode))
 }
 
-fn encode_record(record: &Record<'_>, symbols: &[String]) -> Result<CodeBlock, SigilStitchError> {
-    let Record { fields, additional } = record;
-    let required_count = fields.iter().filter(|field| field.required).count();
-    let optional_increments: Vec<CodeBlock> = fields
-        .iter()
-        .enumerate()
-        .filter(|(_, field)| !field.required)
-        .map(|(index, _)| {
-            let symbol = &symbols[index];
-            sigil_quote!(Rust {
-                if value.$N(symbol).is_some() {
-                    len += 1;
-                }
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let writes = encode_fields(
-        fields,
-        symbols,
-        |_, symbol| sigil_quote!(Rust { &value.$N(symbol) }),
-    )?;
+fn encode_record(
+    fields: &[WireField<'_>],
+    additional: Option<&Value<'_>>,
+) -> Result<CodeBlock, SigilStitchError> {
+    let EncodeFieldParts {
+        optional_increments,
+        writes,
+    } = encode_fields(fields, None)?;
+    let required_count = fields.len() - optional_increments.len();
     let keys: Vec<&str> = fields.iter().map(|field| field.wire).collect();
     let has_additional = additional.is_some();
     let additional_write: Vec<CodeBlock> = additional
-        .as_ref()
         .map(|value| {
             let item_fn = adapt_fn(value, WireDirection::Encode, WireScope::Local)?;
             sigil_quote!(Rust {
@@ -269,10 +257,9 @@ fn encode_record(record: &Record<'_>, symbols: &[String]) -> Result<CodeBlock, S
 fn decode_record(
     unknown_fields: UnknownFieldsPolicy,
     model: &TypeName,
-    record: &Record<'_>,
-    symbols: &[String],
+    fields: &[WireField<'_>],
+    additional: Option<&Value<'_>>,
 ) -> Result<CodeBlock, SigilStitchError> {
-    let Record { fields, additional } = record;
     let has_additional = additional.is_some();
     let reject = unknown_fields == UnknownFieldsPolicy::Reject && !has_additional;
     let track_unknown = !reject && !has_additional;
@@ -282,7 +269,7 @@ fn decode_record(
         decls,
         arms: match_arms,
         mut members,
-    } = decode_field_parts(fields, symbols)?;
+    } = decode_field_parts(fields)?;
     if has_additional {
         members.push(sigil_quote!(Rust {
             additional_properties,
@@ -343,7 +330,7 @@ fn decode_record(
 
 fn tagged_adapters(
     ir: &IrSpec,
-    unknown_fields: UnknownFieldsPolicy,
+    plan: &TransportPlan<'_>,
     model: &TypeName,
     field: &str,
     cases: &[TaggedCase<'_>],
@@ -355,14 +342,22 @@ fn tagged_adapters(
         // Allocate using the case object's full property list (including the
         // internal tag) so colliding identifiers match `emit_models`.
         let symbols = tagged_case_symbols(ir, case.schema, field);
-        encode_arms.push(encode_tagged_case(model, field, case, variant, &symbols)?);
+        let fields = case
+            .fields
+            .iter()
+            .zip(symbols)
+            .map(|(field, symbol)| WireField::new(plan.schema_plan(), field, symbol))
+            .collect::<Vec<_>>();
+        encode_arms.push(encode_tagged_case(
+            model, field, case.tag, variant, &fields,
+        )?);
         decode_arms.push(decode_tagged_case(
             model,
             field,
-            case,
+            case.tag,
             variant,
-            &symbols,
-            unknown_fields,
+            &fields,
+            plan.unknown_fields(),
         )?);
     }
     let encode = sigil_quote!(Rust {
@@ -388,47 +383,32 @@ fn tagged_adapters(
 fn encode_tagged_case(
     model: &TypeName,
     field: &str,
-    case: &TaggedCase<'_>,
+    tag: &str,
     variant: &str,
-    symbols: &[String],
+    fields: &[WireField<'_>],
 ) -> Result<CodeBlock, SigilStitchError> {
-    let locals: Vec<String> = (0..case.fields.len())
+    let locals: Vec<String> = (0..fields.len())
         .map(|index| format!("field_{index}"))
         .collect();
-    let unit = case.fields.is_empty();
-    let required_count = case.fields.iter().filter(|f| f.required).count() + 1;
+    let unit = fields.is_empty();
+    let EncodeFieldParts {
+        optional_increments,
+        writes,
+    } = encode_fields(fields, Some(&locals))?;
+    let required_count = fields.len() - optional_increments.len() + 1;
     let base_len_literal = format!("{required_count}usize");
-    let optional_increments: Vec<CodeBlock> = case
-        .fields
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| !f.required)
-        .map(|(index, _)| {
-            let local = &locals[index];
-            sigil_quote!(Rust {
-                if $N(local).is_some() {
-                    len += 1;
-                }
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     let has_optional = !optional_increments.is_empty();
-    let writes = encode_fields(
-        &case.fields,
-        symbols,
-        |index, _| sigil_quote!(Rust { $N(&locals[index]) }),
-    )?;
-    let bindings = symbols
+    let bindings = fields
         .iter()
         .zip(&locals)
-        .map(|(symbol, local)| sigil_quote!(Rust { $N(symbol): $N(local), }))
+        .map(|(field, local)| sigil_quote!(Rust { $N(&field.symbol): $N(local), }))
         .collect::<Result<Vec<_>, _>>()?;
     sigil_quote!(Rust {
         $if(unit) {
             $T(model.clone())::$N(variant) => {
                 writer.write_map_len(1)?;
                 writer.write_string($S(field))?;
-                writer.write_string($S(case.tag))?;
+                writer.write_string($S(tag))?;
                 Ok(())
             }
         } $else {
@@ -443,7 +423,7 @@ fn encode_tagged_case(
                 }
                 writer.write_map_len(len)?;
                 writer.write_string($S(field))?;
-                writer.write_string($S(case.tag))?;
+                writer.write_string($S(tag))?;
                 $C_each(writes)
                 Ok(())
             }
@@ -454,18 +434,18 @@ fn encode_tagged_case(
 fn decode_tagged_case(
     model: &TypeName,
     tag_field: &str,
-    case: &TaggedCase<'_>,
+    tag: &str,
     variant: &str,
-    symbols: &[String],
+    fields: &[WireField<'_>],
     unknown_fields: UnknownFieldsPolicy,
 ) -> Result<CodeBlock, SigilStitchError> {
-    let unit = case.fields.is_empty();
+    let unit = fields.is_empty();
     let reject = unknown_fields == UnknownFieldsPolicy::Reject;
     let DecodeFieldParts {
         decls,
         arms: match_arms,
         members,
-    } = decode_field_parts(&case.fields, symbols)?;
+    } = decode_field_parts(fields)?;
     let catch_all = if reject {
         sigil_quote!(Rust {
             key => return Err(Error::UnknownField(key.to_owned())),
@@ -479,7 +459,7 @@ fn decode_tagged_case(
         })?
     };
     sigil_quote!(Rust {
-        $S(case.tag) => {
+        $S(tag) => {
             let mut tag_seen = false;
             $C_each(decls)
             $if(!reject) {
@@ -509,12 +489,65 @@ fn decode_tagged_case(
     })
 }
 
-fn field_symbols(fields: &[Field<'_>], additional: bool) -> Vec<String> {
-    let mut names = FieldNames::for_record(additional);
-    fields
-        .iter()
-        .map(|field| names.allocate(field.wire))
-        .collect()
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldMode {
+    Required,
+    Optional,
+    OptionalNullable,
+}
+
+/// Select the actual Rust field payload once for sizing, encoding and decoding.
+struct WireField<'a> {
+    wire: &'a str,
+    symbol: String,
+    mode: FieldMode,
+    value: &'a Value<'a>,
+}
+
+impl<'a> WireField<'a> {
+    fn new(plan: &'a Plan<'a>, field: &'a Field<'a>, symbol: String) -> Self {
+        let mut value = &field.value;
+        let mode = if field.required {
+            // A nullable alias already includes the null wrapper. Preserve the
+            // alias (and its newtype constructor) rather than wrapping it again.
+            while let Value::Nullable(inner) = value
+                && nullable_payload(plan, inner).is_some()
+            {
+                value = inner;
+            }
+            FieldMode::Required
+        } else if let Some(payload) = nullable_payload(plan, value) {
+            value = payload;
+            while let Some(payload) = nullable_payload(plan, value) {
+                value = payload;
+            }
+            FieldMode::OptionalNullable
+        } else {
+            FieldMode::Optional
+        };
+        Self {
+            wire: field.wire,
+            symbol,
+            mode,
+            value,
+        }
+    }
+}
+
+/// `Plan` rejects recursive references before emission. Follow only outer aliases,
+/// keeping named payloads and elements inside arrays and maps intact.
+fn nullable_payload<'a>(plan: &'a Plan<'a>, mut value: &'a Value<'a>) -> Option<&'a Value<'a>> {
+    while let Value::Named(name) = value {
+        let Shape::Alias(alias) = plan.shapes().get(name)? else {
+            return None;
+        };
+        value = alias;
+    }
+    if let Value::Nullable(inner) = value {
+        Some(inner)
+    } else {
+        None
+    }
 }
 
 fn tagged_case_symbols(ir: &IrSpec, case_schema: &str, tag_field: &str) -> Vec<String> {
@@ -524,29 +557,51 @@ fn tagged_case_symbols(ir: &IrSpec, case_schema: &str, tag_field: &str) -> Vec<S
     tagged_case_field_names(object, tag_field)
 }
 
-/// Write each field directly to `writer`, reading it through `access(index, symbol)`.
+struct EncodeFieldParts {
+    optional_increments: Vec<CodeBlock>,
+    writes: Vec<CodeBlock>,
+}
+
+/// Count and write the same set of fields, including present `nil` values.
 fn encode_fields(
-    fields: &[Field<'_>],
-    symbols: &[String],
-    access: impl Fn(usize, &str) -> Result<CodeBlock, SigilStitchError>,
-) -> Result<Vec<CodeBlock>, SigilStitchError> {
-    fields
-        .iter()
-        .enumerate()
-        .map(|(index, field)| {
-            let Field {
-                wire,
-                required,
-                value,
-            } = field;
-            let input = access(index, &symbols[index])?;
-            if *required {
+    fields: &[WireField<'_>],
+    tagged_locals: Option<&[String]>,
+) -> Result<EncodeFieldParts, SigilStitchError> {
+    let mut optional_increments = Vec::new();
+    let mut writes = Vec::with_capacity(fields.len());
+    for (index, field) in fields.iter().enumerate() {
+        let WireField {
+            wire,
+            symbol,
+            mode,
+            value,
+        } = field;
+        // Tagged match bindings already borrow their fields. For records, borrow
+        // only when passing the field to a writer, not for the presence check.
+        let receiver = || match tagged_locals {
+            Some(locals) => sigil_quote!(Rust { $N(&locals[index]) }),
+            None => sigil_quote!(Rust { value.$N(symbol) }),
+        };
+        let input = if tagged_locals.is_some() {
+            receiver()?
+        } else {
+            sigil_quote!(Rust { &value.$N(symbol) })?
+        };
+        writes.push(match mode {
+            FieldMode::Required => {
                 let encoded = encode_expr(value, "writer", input, WireScope::Local)?;
                 sigil_quote!(Rust {
                     writer.write_string($S(*wire))?;
                     $C(encoded).map_err($L("|error|") error.at_field($S(*wire)))?;
-                })
-            } else {
+                })?
+            }
+            FieldMode::Optional => {
+                let receiver = receiver()?;
+                optional_increments.push(sigil_quote!(Rust {
+                    if $C(receiver).is_some() {
+                        len += 1;
+                    }
+                })?);
                 let encoded = encode_expr(
                     value,
                     "writer",
@@ -558,10 +613,26 @@ fn encode_fields(
                         writer.write_string($S(*wire))?;
                         $C(encoded).map_err($L("|error|") error.at_field($S(*wire)))?;
                     }
-                })
+                })?
             }
-        })
-        .collect()
+            FieldMode::OptionalNullable => {
+                let receiver = receiver()?;
+                optional_increments.push(sigil_quote!(Rust {
+                    if !$C(receiver).is_missing() {
+                        len += 1;
+                    }
+                })?);
+                let encode = adapt_fn(value, WireDirection::Encode, WireScope::Local)?;
+                sigil_quote!(Rust {
+                    writer.write_optional_nullable_field($S(*wire), $C(input), $C(encode))?;
+                })?
+            }
+        });
+    }
+    Ok(EncodeFieldParts {
+        optional_increments,
+        writes,
+    })
 }
 
 struct DecodeFieldParts {
@@ -572,22 +643,27 @@ struct DecodeFieldParts {
 
 /// Build local slot declarations, `match` arms, and struct member initializers
 /// for decoding record or tagged-union fields in one pass.
-fn decode_field_parts(
-    fields: &[Field<'_>],
-    symbols: &[String],
-) -> Result<DecodeFieldParts, SigilStitchError> {
+fn decode_field_parts(fields: &[WireField<'_>]) -> Result<DecodeFieldParts, SigilStitchError> {
     let mut decls = Vec::with_capacity(fields.len());
     let mut arms = Vec::with_capacity(fields.len());
     let mut members = Vec::with_capacity(fields.len());
     for (index, field) in fields.iter().enumerate() {
-        let Field {
+        let WireField {
             wire,
-            required,
+            symbol,
+            mode,
             value,
         } = field;
-        let symbol = &symbols[index];
         let local = format!("decoded_{index}");
-        let decoded = decode_expr(value, "reader", WireScope::Local)?;
+        let decoded = match mode {
+            FieldMode::Required | FieldMode::Optional => {
+                decode_expr(value, "reader", WireScope::Local)?
+            }
+            FieldMode::OptionalNullable => {
+                let decode = adapt_fn(value, WireDirection::Decode, WireScope::Local)?;
+                sigil_quote!(Rust { reader.read_optional_nullable($C(decode)) })?
+            }
+        };
         decls.push(sigil_quote!(Rust {
             let mut $N(&local) = None;
         })?);
@@ -599,14 +675,16 @@ fn decode_field_parts(
                 $N(&local) = Some($C(decoded).map_err($L("|error|") error.at_field($S(*wire)))?);
             }
         })?);
-        members.push(if *required {
-            sigil_quote!(Rust {
+        members.push(match mode {
+            FieldMode::Required => sigil_quote!(Rust {
                 $N(symbol): $N(&local).ok_or(Error::MissingField($S(*wire)))?,
-            })?
-        } else {
-            sigil_quote!(Rust {
+            })?,
+            FieldMode::Optional => sigil_quote!(Rust {
                 $N(symbol): $N(&local),
-            })?
+            })?,
+            FieldMode::OptionalNullable => sigil_quote!(Rust {
+                $N(symbol): $N(&local).unwrap_or_default(),
+            })?,
         });
     }
     Ok(DecodeFieldParts {

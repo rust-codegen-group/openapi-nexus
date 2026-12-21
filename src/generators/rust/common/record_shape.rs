@@ -5,10 +5,11 @@ use std::collections::HashSet;
 
 use crate::ir::types::{IrIntersection, IrObject, IrProperty, IrSchemaKind, IrSpec, IrTypeExpr};
 
-/// Follow only outer aliases. A nullable element does not make an array or map
-/// nullable. Keep the authored type for emission, including transparent newtypes.
-fn resolve_alias<'a>(mut expr: &'a IrTypeExpr, ir: &'a IrSpec) -> Option<&'a IrTypeExpr> {
-    let mut seen = HashSet::new();
+fn follow_aliases<'a>(
+    mut expr: &'a IrTypeExpr,
+    ir: &'a IrSpec,
+    seen: &mut HashSet<&'a str>,
+) -> Option<&'a IrTypeExpr> {
     while let IrTypeExpr::Named(name) = expr {
         let IrSchemaKind::Alias(inner) = &ir.schemas.get(name)?.kind else {
             break;
@@ -19,6 +20,49 @@ fn resolve_alias<'a>(mut expr: &'a IrTypeExpr, ir: &'a IrSpec) -> Option<&'a IrT
         expr = inner;
     }
     Some(expr)
+}
+
+/// Follow only outer aliases. A nullable element does not make an array or map
+/// nullable. Keep the authored type for emission, including transparent newtypes.
+fn resolve_alias<'a>(expr: &'a IrTypeExpr, ir: &'a IrSpec) -> Option<&'a IrTypeExpr> {
+    follow_aliases(expr, ir, &mut HashSet::new())
+}
+
+/// How a field wraps its payload. Required aliases keep their authored type,
+/// which already owns any nullable wrapper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PropertyKind {
+    Required,
+    RequiredNullable,
+    Optional,
+    OptionalNullable,
+}
+
+/// Only a field can be missing. Peel an optional alias's outer nullability so
+/// that `OptionalNullable` has exactly one representation for an explicit null.
+pub(super) fn property_kind<'a>(
+    prop: &'a IrProperty,
+    ir: &'a IrSpec,
+) -> (PropertyKind, &'a IrTypeExpr) {
+    let expr = &prop.type_expr;
+    let mut seen = HashSet::new();
+    if let Some(IrTypeExpr::Nullable(inner)) = follow_aliases(expr, ir, &mut seen) {
+        if prop.required {
+            return (PropertyKind::Required, expr);
+        }
+        let mut payload = inner.as_ref();
+        while let Some(IrTypeExpr::Nullable(next)) = follow_aliases(payload, ir, &mut seen) {
+            payload = next;
+        }
+        return (PropertyKind::OptionalNullable, payload);
+    }
+    let kind = match (prop.required, prop.nullable) {
+        (true, false) => PropertyKind::Required,
+        (true, true) => PropertyKind::RequiredNullable,
+        (false, false) => PropertyKind::Optional,
+        (false, true) => PropertyKind::OptionalNullable,
+    };
+    (kind, expr)
 }
 
 pub(super) fn references_nullable_alias(expr: &IrTypeExpr, ir: &IrSpec) -> bool {

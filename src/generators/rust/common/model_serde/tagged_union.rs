@@ -15,10 +15,10 @@ use sigil_stitch::spec::{
 use crate::generators::type_application;
 use crate::ir::types::{IrSchema, IrTaggedUnion};
 
-use super::flat_plan::{FlatRecordPlan, plan_property};
+use super::flat_plan::FlatRecordPlan;
 use super::record_codec::{
-    AdditionalBinding, FieldBinding, FieldMode, emit_deserialize_map_body,
-    emit_deserialize_seq_body, emit_serialize_map_body,
+    AdditionalBinding, FieldBinding, emit_deserialize_map_body, emit_deserialize_seq_body,
+    emit_serialize_map_body,
 };
 use super::support::SerdeSupportUsage;
 use super::utoipa_schema::build_utoipa_tagged_union_impl;
@@ -28,9 +28,10 @@ use super::{
 };
 use crate::generators::rust::common::config::ExtraDeriveConfig;
 use crate::generators::rust::common::emit_models::{
-    NullablePresence, resolve_object, rust_model_type, tagged_union_variants,
+    property_type, resolve_object, rust_model_type, tagged_union_variants,
 };
 use crate::generators::rust::common::field_names::FieldNames;
+use crate::generators::rust::common::record_shape::{PropertyKind, property_kind};
 
 enum VariantShape {
     Unit,
@@ -48,8 +49,7 @@ struct InlineFieldSpec {
     wire: String,
     rust_name: String,
     field_type: TypeName,
-    decode_type: TypeName,
-    mode: FieldMode,
+    kind: PropertyKind,
 }
 
 struct TaggedVariantInfo {
@@ -65,7 +65,6 @@ pub(in super::super) fn emit_tagged_union(
     tagging: TaggingForm<'_>,
     extra: Option<&ExtraDeriveConfig>,
     ctx: &ModelSerdeContext<'_>,
-    presence: NullablePresence,
     usage: &mut SerdeSupportUsage,
 ) -> Result<Option<FileSpec>, SigilStitchError> {
     if tu.variants.is_empty() {
@@ -96,12 +95,6 @@ pub(in super::super) fn emit_tagged_union(
                     .authored(&schema.name)
                     .is_none_or(|plan| plan.branch_requires_property(index, content_field)),
             };
-            let variant_presence = if strip_tag {
-                presence
-            } else {
-                NullablePresence::Collapse
-            };
-
             let mut names = FieldNames::for_record(obj.additional_properties.is_some());
             let mut inline_fields = Vec::new();
             for (wire, prop) in &obj.properties {
@@ -109,19 +102,19 @@ pub(in super::super) fn emit_tagged_union(
                 if strip_tag && wire == tag_wire {
                     continue;
                 }
-                usage.note_type(&prop.type_expr);
-                let plan = plan_property(prop, variant_presence, ctx.ir, ctx.wire_plans);
+                usage.note_property(prop);
+                let (kind, base) = property_kind(prop, ctx.ir);
+                let field_type = property_type(kind, base);
                 case = case.record_payload_field(
-                    FieldSpec::builder(&rust_name, plan.field_type.clone())
+                    FieldSpec::builder(&rust_name, field_type.clone())
                         .visibility(Visibility::Inherited)
                         .build()?,
                 );
                 inline_fields.push(InlineFieldSpec {
                     wire: wire.clone(),
                     rust_name,
-                    field_type: plan.field_type,
-                    decode_type: plan.decode_type,
-                    mode: plan.mode,
+                    field_type,
+                    kind,
                 });
             }
             let additional = if let Some(add_expr) = &obj.additional_properties {
@@ -418,8 +411,7 @@ fn emit_internal_tagged_serde(
                     bindings.push(FieldBinding {
                         wire: f.wire.clone(),
                         field_type: f.field_type.clone(),
-                        decode_type: f.decode_type.clone(),
-                        mode: f.mode,
+                        kind: f.kind,
                         serialize_ref: sigil_quote!(RustLang { $N(&slot) })?,
                         access_expr: sigil_quote!(RustLang { $N(&slot) })?,
                         slot,
@@ -828,8 +820,7 @@ fn emit_adjacent_tagged_serde(
                     bindings.push(FieldBinding {
                         wire: f.wire.clone(),
                         field_type: f.field_type.clone(),
-                        decode_type: f.decode_type.clone(),
-                        mode: f.mode,
+                        kind: f.kind,
                         serialize_ref: sigil_quote!(RustLang { self.$N(&slot) })?,
                         access_expr: sigil_quote!(RustLang { self.$N(&slot) })?,
                         slot,

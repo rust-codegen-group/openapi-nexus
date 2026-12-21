@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
 pub struct NullableEnvelope {
-    #[schema(required = true)]
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub choice: Option<super::NullableChoice>,
+    #[schema(inline, required = true)]
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub choice: crate::runtime::Nullable<super::NullableChoice>,
 }

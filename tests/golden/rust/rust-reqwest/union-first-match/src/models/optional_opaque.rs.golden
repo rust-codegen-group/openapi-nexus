@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
 pub struct OptionalOpaque {
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[schema(nullable = false)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub metadata: Option<serde_json::Value>,
 }

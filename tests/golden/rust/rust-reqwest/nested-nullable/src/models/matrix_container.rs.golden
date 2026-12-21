@@ -7,6 +7,6 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatrixContainer {
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub matrix: Option<Vec<Vec<String>>>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub matrix: crate::runtime::Nullable<Vec<Vec<String>>>,
 }

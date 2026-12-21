@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub struct Record {
     pub id: i64,
     pub kind: super::Kind,
-    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::messagepack_runtime::deserialize_present")]
-    pub label: Option<Option<String>>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub label: crate::runtime::OptionalNullable<String>,
     pub payload: Vec<u8>,
 }

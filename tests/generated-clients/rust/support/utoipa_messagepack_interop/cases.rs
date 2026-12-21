@@ -15,6 +15,7 @@ use utoipa_messagepack_fixture::models::{
     BinaryCommand as ClientBinaryCommand, JsonCommand as ClientJsonCommand,
     ServerEvent as ClientEvent, ServerRecord as ClientRecord,
 };
+use utoipa_messagepack_fixture::runtime::Nullable;
 use utoipa_messagepack_fixture::websocket::{EventsChannel, SinkChannel};
 use utoipa_messagepack_fixture::{ErrorBody, UtoipaMessagepackFixtureError};
 
@@ -197,18 +198,18 @@ async fn utoipa_http_matrix_with_independent_rmp_serde_server() {
 
     let (url, captured) = serve_once("204 No Content", None, Vec::new());
     let client = make_client(&url);
-    let explicit_nil: Option<ClientRecord> = None;
+    let explicit_nil: Nullable<ClientRecord> = Nullable::Null;
     DefaultApi::new(&client)
         .save_draft(Some(&explicit_nil))
         .await
         .unwrap();
     let req = captured.recv().unwrap();
     assert_eq!(req.header("content-type"), Some("application/msgpack"));
-    assert_eq!(req.body, [0xc0], "explicit None encodes as MessagePack nil");
+    assert_eq!(req.body, [0xc0], "explicit null encodes as MessagePack nil");
 
     let (url, captured) = serve_once("204 No Content", None, Vec::new());
     let client = make_client(&url);
-    let some_record = Some(client_record.clone());
+    let some_record = Nullable::Value(client_record);
     DefaultApi::new(&client)
         .save_draft(Some(&some_record))
         .await

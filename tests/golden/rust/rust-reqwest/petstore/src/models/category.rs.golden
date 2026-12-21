@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Category {
     /// Category ID
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub id: Option<i64>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub id: crate::runtime::OptionalNullable<i64>,
     /// Category name
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub name: Option<String>,
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub name: crate::runtime::OptionalNullable<String>,
 }

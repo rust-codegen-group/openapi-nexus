@@ -52,12 +52,11 @@ impl<'de> serde::Deserialize<'de> for VariantVariantC {
             fn visit_seq<A: serde::de::SeqAccess<'de>>(
             self, mut __seq: A,) -> std::result::Result<Self::Value, A::Error> {
                 let __f0: Option<Vec<String>> =
-                serde::de::SeqAccess::next_element::<Option<Vec<String>>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 let __f1: Option<bool> =
-                serde::de::SeqAccess::next_element::<Option<bool>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 let __f2: Option<std::collections::HashMap<String, serde_json::Value>> =
-                serde::de::SeqAccess::next_element::<Option<std::collections::HashMap<String,
-                serde_json::Value>>>(&mut __seq)?.flatten();
+                serde::de::SeqAccess::next_element(&mut __seq)?;
                 let __f3: super::NestedConfig =
                 serde::de::SeqAccess::next_element(&mut __seq)?.ok_or_else(|| serde ::de::Error::invalid_length(3usize, &self))?;
                 std::result::Result::Ok(VariantVariantC {
@@ -118,10 +117,10 @@ impl<'de> serde::Deserialize<'de> for VariantVariantC {
                         serde::Deserializer::deserialize_identifier(deserializer, __FieldVisitor)
                     }
                 }
-                let mut __f0: Option<Option<Vec<String>>> = std::option::Option::None;
-                let mut __f1: Option<Option<bool>> = std::option::Option::None;
-                let mut __f2: Option<Option<std::collections::HashMap<String,
-                serde_json::Value>>> = std::option::Option::None;
+                let mut __f0: Option<Vec<String>> = std::option::Option::None;
+                let mut __f1: Option<bool> = std::option::Option::None;
+                let mut __f2: Option<std::collections::HashMap<String,
+                serde_json::Value>> = std::option::Option::None;
                 let mut __f3: Option<super::NestedConfig> = std::option::Option::None;
                 while let std::option::Option::Some(__field) = serde::de::MapAccess::next_key::<__Field>(&mut __map)? {
                     match __field {
@@ -154,9 +153,6 @@ impl<'de> serde::Deserialize<'de> for VariantVariantC {
                         }
                     }
                 }
-                let __f0 = __f0.flatten();
-                let __f1 = __f1.flatten();
-                let __f2 = __f2.flatten();
                 let __f3 = __f3.ok_or_else(|| serde::de::Error::missing_field("configuration"))?;
                 std::result::Result::Ok(VariantVariantC {
                     shared_fields: super::SharedFields {

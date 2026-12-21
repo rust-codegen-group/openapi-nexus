@@ -11,10 +11,12 @@ pub struct SubmitItemRequest {
     pub r#box: Vec<u8>,
     #[serde(rename = "self")]
     pub self_: String,
+    #[schema(nullable = false)]
     #[serde(rename = "self_")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub self_2: Option<Vec<u8>>,
+    #[schema(nullable = false)]
     #[serde(rename = "try")]
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub r#try: Option<String>,
 }

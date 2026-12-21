@@ -38,14 +38,14 @@ use sigil_stitch::type_name::TypeName;
 use super::config::{ExtraDeriveConfig, RustGeneratorConfig};
 use super::field_names::FieldNames;
 use super::model_serde::{self, SerdeSupportUsage};
-use super::record_shape::{references_nullable_alias, shared_nullable_record};
+use super::record_shape::{
+    PropertyKind, property_kind, references_nullable_alias, shared_nullable_record,
+};
 use super::tagged_wire::TaggedWirePlans;
 
-/// Which schemas `generate_model_files_with_messagepack` emits and whether
-/// MessagePack absence-vs-`null` presence wrappers apply.
+/// Select the model files without changing how fields represent nullability.
 pub(crate) enum ModelScope<'a> {
-    /// Emit all schemas in the spec, applying MessagePack presence rules to
-    /// schemas reached by `messagepack`.
+    /// Emit all schemas, including standalone types required by codecs.
     All {
         messagepack: Option<&'a crate::generators::messagepack::Plan<'a>>,
         channels: &'a [crate::generators::websocket::Channel<'a>],
@@ -101,7 +101,16 @@ pub(super) fn generate_model_files_with_messagepack(
     };
     let utoipa_enabled = config.utoipa.as_ref().is_some_and(|u| u.enabled);
     let wire_plans = TaggedWirePlans::build(ir, config.tagged_union_strategy.into());
-    let mut serde_usage = SerdeSupportUsage::default();
+    let mut serde_usage = SerdeSupportUsage {
+        // The standalone binary reader and writer use the same wrappers as JSON.
+        nullable: messagepack.is_some(),
+        ..Default::default()
+    };
+    if !selected_only && transport_uses_json {
+        for op in &ir.operations {
+            serde_usage.note_operation(op);
+        }
+    }
 
     // Schemas inlined into Internal/Adjacent tagged unions can be skipped as standalone files,
     // BUT only if no other schema references them by name (e.g. External/Untagged tuple variants).
@@ -175,21 +184,10 @@ pub(super) fn generate_model_files_with_messagepack(
         if !in_messagepack && inlined_schemas.contains(schema.name.as_str()) {
             continue;
         }
-        let presence = if in_messagepack {
-            NullablePresence::Preserve
-        } else {
-            NullablePresence::Collapse
-        };
-        let Some(file_spec) = emit_model_file(
-            schema,
-            config,
-            ir,
-            &wire_plans,
-            presence,
-            messagepack,
-            &mut serde_usage,
-        )
-        .map_err(|source| GeneratorError::emission(ArtifactKind::Model, &schema.name, source))?
+        let Some(file_spec) = emit_model_file(schema, config, ir, &wire_plans, &mut serde_usage)
+            .map_err(|source| {
+                GeneratorError::emission(ArtifactKind::Model, &schema.name, source)
+            })?
         else {
             continue;
         };
@@ -272,7 +270,7 @@ fn request_input_rust_type(field: &RequestInputField) -> TypeName {
         }
         RequestInputFieldKind::SchemaValue => rust_model_type(&field.type_expr),
     };
-    if field.required || matches!(&ty, TypeName::Optional(_)) {
+    if field.required {
         ty
     } else {
         TypeName::optional(ty)
@@ -284,8 +282,6 @@ fn emit_model_file(
     config: &RustGeneratorConfig,
     ir: &IrSpec,
     wire_plans: &TaggedWirePlans<'_>,
-    presence: NullablePresence,
-    messagepack: Option<&crate::generators::messagepack::Plan<'_>>,
     serde_usage: &mut SerdeSupportUsage,
 ) -> Result<Option<FileSpec>, SigilStitchError> {
     let extra = config.extra_derives.as_ref();
@@ -294,7 +290,6 @@ fn emit_model_file(
         config,
         ir,
         wire_plans,
-        messagepack,
     };
     let per_type_cfg = extra
         .and_then(|e| e.per_type.as_ref())
@@ -313,11 +308,10 @@ fn emit_model_file(
                     additional_expr,
                     derives.as_ref(),
                     &serde_ctx,
-                    presence,
                 )
                 .map(Some);
             }
-            return emit_object(schema, obj, derives.as_ref(), ir, wire_plans, presence).map(Some);
+            return emit_object(schema, obj, derives.as_ref(), ir, serde_usage).map(Some);
         }
         IrSchemaKind::Enum(en) => {
             let derives = merge_utoipa(
@@ -357,12 +351,10 @@ fn emit_model_file(
                         additional_expr,
                         derives.as_ref(),
                         &serde_ctx,
-                        presence,
                     )
                     .map(Some);
                 }
-                return emit_object(schema, &record, derives.as_ref(), ir, wire_plans, presence)
-                    .map(Some);
+                return emit_object(schema, &record, derives.as_ref(), ir, serde_usage).map(Some);
             }
             for member in &i.members {
                 serde_usage.note_type(member);
@@ -398,7 +390,6 @@ fn emit_model_file(
                         model_serde::TaggingForm::Internal,
                         derives,
                         &serde_ctx,
-                        presence,
                         serde_usage,
                     );
                 }
@@ -409,7 +400,6 @@ fn emit_model_file(
                         model_serde::TaggingForm::Adjacent { content_field },
                         derives,
                         &serde_ctx,
-                        presence,
                         serde_usage,
                     );
                 }
@@ -492,42 +482,43 @@ fn serde_rename(wire: &str) -> Result<CodeBlock, SigilStitchError> {
     Ok(sigil_quote!(RustLang { #[serde(rename = $S(wire))] })?.__sigil_trim_trailing_newline())
 }
 
-/// Whether optional nullable fields preserve absence vs explicit `null` as `Option<Option<T>>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NullablePresence {
-    Collapse,
-    Preserve,
+pub(super) fn nullable_type(inner: TypeName) -> TypeName {
+    crate::generators::type_application(
+        TypeName::qualified("crate::runtime", "Nullable"),
+        vec![inner],
+    )
 }
 
-/// The raw decoder, when needed, is shared by all fields in one model file.
-fn object_fields<'ir>(
-    obj: &'ir IrObject,
+pub(super) fn optional_nullable_type(inner: TypeName) -> TypeName {
+    crate::generators::type_application(
+        TypeName::qualified("crate::runtime", "OptionalNullable"),
+        vec![inner],
+    )
+}
+
+pub(super) fn property_type(kind: PropertyKind, base: &IrTypeExpr) -> TypeName {
+    let ty = rust_model_type(base);
+    match kind {
+        PropertyKind::Required => ty,
+        PropertyKind::RequiredNullable => nullable_type(ty),
+        PropertyKind::Optional => TypeName::optional(ty),
+        PropertyKind::OptionalNullable => optional_nullable_type(ty),
+    }
+}
+
+fn object_fields(
+    obj: &IrObject,
     utoipa: bool,
-    presence: NullablePresence,
-    ir: &'ir IrSpec,
-    wire_plans: &TaggedWirePlans<'ir>,
-) -> Result<(Vec<FieldSpec>, bool), SigilStitchError> {
+    ir: &IrSpec,
+    usage: &mut SerdeSupportUsage,
+) -> Result<Vec<FieldSpec>, SigilStitchError> {
     let mut names = FieldNames::for_record(false);
-    let mut fields = Vec::new();
-    let mut needs_raw = false;
-    let preserve = presence == NullablePresence::Preserve;
+    let mut fields = Vec::with_capacity(obj.properties.len());
     for (wire, prop) in &obj.properties {
         let name = names.allocate(wire);
-        let mut ty = rust_model_type(&prop.type_expr);
-        let double_option = preserve && !prop.required && prop.nullable;
-        let present_nullable_alias = preserve
-            && !prop.required
-            && !prop.nullable
-            && references_nullable_alias(&prop.type_expr, ir);
-        let wrap_option = !prop.required || prop.nullable;
-        let raw = wrap_option && wire_plans.uses_raw_value(&prop.type_expr, ir);
-        needs_raw |= raw;
-        if double_option {
-            ty = TypeName::optional(TypeName::optional(ty));
-        } else if wrap_option {
-            ty = TypeName::optional(ty);
-        }
-        let mut field = FieldSpec::builder(&name, ty).visibility(Visibility::Public);
+        let (kind, base) = property_kind(prop, ir);
+        let mut field =
+            FieldSpec::builder(&name, property_type(kind, base)).visibility(Visibility::Public);
         if let Some(description) = &prop.description {
             for line in description.lines() {
                 field = field.doc(line);
@@ -536,54 +527,49 @@ fn object_fields<'ir>(
         if Rust::new().escape_field_name(&name) != *wire {
             field = field.annotation(serde_rename(wire)?);
         }
-        // A bare Option<T> also accepts a missing key. Explicit deserialization
-        // requires the key while still allowing its value to be null.
-        if wrap_option || references_nullable_alias(&prop.type_expr, ir) {
-            // With extra derives a nullable alias is a transparent newtype, so
-            // let Serde infer its type rather than requiring Option explicitly.
-            let serde = sigil_quote!(Rust {
-                $if(double_option || present_nullable_alias) {
-                    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::messagepack_runtime::deserialize_present")]
-                } $else_if(raw && prop.required) {
-                    #[serde(deserialize_with = "__nexus_deserialize_present_raw")]
-                } $else_if(raw) {
-                    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "__nexus_deserialize_present_raw")]
-                } $else_if(!wrap_option) {
-                    #[serde(deserialize_with = "Deserialize::deserialize")]
-                } $else_if(prop.required) {
-                    #[serde(deserialize_with = "Option::deserialize")]
-                } $else {
-                    #[serde(skip_serializing_if = "Option::is_none", default)]
-                }
-            })?;
-            field = field.annotation(serde.__sigil_trim_trailing_newline());
-            if prop.required && utoipa {
-                field = field.annotate(AnnotationSpec::new("schema").arg("required = true"));
+        // Serde's missing-field deserializer accepts deserialize_option; a
+        // required key must instead be checked before decoding the value.
+        let serde = match kind {
+            PropertyKind::Required if !references_nullable_alias(base, ir) => None,
+            PropertyKind::Required | PropertyKind::RequiredNullable => Some(sigil_quote!(Rust {
+                #[serde(deserialize_with = "Deserialize::deserialize")]
+            })?),
+            PropertyKind::Optional => {
+                usage.deserialize_optional = true;
+                Some(sigil_quote!(Rust {
+                    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
+                })?)
             }
+            PropertyKind::OptionalNullable => Some(sigil_quote!(Rust {
+                #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+            })?),
+        };
+        if let Some(attr) = serde {
+            field = field.annotation(attr.__sigil_trim_trailing_newline());
+        }
+        if utoipa {
+            let schema = AnnotationSpec::new("schema");
+            field = match kind {
+                PropertyKind::Required => field,
+                PropertyKind::RequiredNullable => {
+                    field.annotate(schema.args(["inline", "required = true"]))
+                }
+                PropertyKind::Optional => field.annotate(schema.arg("nullable = false")),
+                PropertyKind::OptionalNullable => {
+                    field.annotate(schema.args(["inline", "required = false"]))
+                }
+            };
         }
         fields.push(field.build()?);
     }
-    Ok((fields, needs_raw))
+    Ok(fields)
 }
 
-fn model_file(
-    schema: &IrSchema,
-    declaration: TypeSpec,
-    needs_raw: bool,
-) -> Result<FileSpecBuilder, SigilStitchError> {
-    let mut file = FileSpec::builder(&format!("{}.rs", schema.name.to_snake_case()))
+fn model_file(schema: &IrSchema, declaration: TypeSpec) -> FileSpecBuilder {
+    FileSpec::builder(&format!("{}.rs", schema.name.to_snake_case()))
         .add_import(ImportSpec::named("serde", "Deserialize"))
         .add_import(ImportSpec::named("serde", "Serialize"))
-        .add_type(declaration);
-    if needs_raw {
-        file = file.add_code(sigil_quote!(RustLang {
-            fn __nexus_deserialize_present_raw<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-            where D: serde::Deserializer<'de>, T: serde::Deserialize<'de> {
-                T::deserialize(deserializer).map(Some)
-            }
-        })?);
-    }
-    Ok(file)
+        .add_type(declaration)
 }
 
 fn emit_object(
@@ -591,20 +577,19 @@ fn emit_object(
     obj: &IrObject,
     extra: Option<&ExtraDeriveConfig>,
     ir: &IrSpec,
-    wire_plans: &TaggedWirePlans<'_>,
-    presence: NullablePresence,
+    usage: &mut SerdeSupportUsage,
 ) -> Result<FileSpec, SigilStitchError> {
     let utoipa = extra.is_some_and(|cfg| {
         cfg.derives
             .iter()
             .any(|path| path.trim_start_matches("::") == "utoipa::ToSchema")
     });
-    let (fields, needs_raw) = object_fields(obj, utoipa, presence, ir, wire_plans)?;
+    let fields = object_fields(obj, utoipa, ir, usage)?;
     let mut declaration = model_declaration(schema, TypeKind::Struct, extra);
     for field in fields {
         declaration = declaration.add_field(field);
     }
-    model_file(schema, declaration.build()?, needs_raw)?.build()
+    model_file(schema, declaration.build()?).build()
 }
 
 // ---------------------------------------------------------------------------
@@ -943,7 +928,7 @@ fn emit_external_tagged_union(
         declaration = declaration.add_variant(case.build()?);
     }
 
-    let mut fsb = model_file(schema, declaration.build()?, false)?;
+    let mut fsb = model_file(schema, declaration.build()?);
     if utoipa_enabled {
         let variant_types: Vec<TypeName> = tu
             .variants
@@ -1097,7 +1082,9 @@ pub fn rust_type_str(expr: &IrTypeExpr) -> String {
             "std::collections::HashMap<String, {}>",
             rust_type_str(inner)
         ),
-        IrTypeExpr::Nullable(inner) => format!("Option<{}>", rust_type_str(inner)),
+        IrTypeExpr::Nullable(inner) => {
+            format!("crate::runtime::Nullable<{}>", rust_type_str(inner))
+        }
         IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => "String".to_string(),
         IrTypeExpr::Union(_) | IrTypeExpr::Any => "serde_json::Value".to_string(),
     }
@@ -1121,7 +1108,10 @@ pub fn rust_type_str_qualified(expr: &IrTypeExpr, ir: &IrSpec) -> String {
             "std::collections::HashMap<String, {}>",
             rust_type_str_qualified(inner, ir)
         ),
-        IrTypeExpr::Nullable(inner) => format!("Option<{}>", rust_type_str_qualified(inner, ir)),
+        IrTypeExpr::Nullable(inner) => format!(
+            "crate::runtime::Nullable<{}>",
+            rust_type_str_qualified(inner, ir)
+        ),
         other => rust_type_str(other),
     }
 }
@@ -1152,7 +1142,7 @@ fn rust_type_name_in(expr: &IrTypeExpr, model_module: &str) -> TypeName {
                 rust_type_name_in(inner, model_module),
             ],
         ),
-        IrTypeExpr::Nullable(inner) => TypeName::optional(rust_type_name_in(inner, model_module)),
+        IrTypeExpr::Nullable(inner) => nullable_type(rust_type_name_in(inner, model_module)),
         IrTypeExpr::Primitive(IrPrimitive::Binary) => {
             type_application(TypeName::primitive("Vec"), vec![TypeName::primitive("u8")])
         }
@@ -1171,7 +1161,9 @@ fn rust_type_str_model(expr: &IrTypeExpr) -> String {
             "std::collections::HashMap<String, {}>",
             rust_type_str_model(inner)
         ),
-        IrTypeExpr::Nullable(inner) => format!("Option<{}>", rust_type_str_model(inner)),
+        IrTypeExpr::Nullable(inner) => {
+            format!("crate::runtime::Nullable<{}>", rust_type_str_model(inner))
+        }
         other => rust_type_str(other),
     }
 }
@@ -1284,15 +1276,10 @@ components:
         )
         .unwrap();
         let ir = crate::ir::lower::v31::lower_v31(&spec).unwrap();
-        let plans = TaggedWirePlans::build(
-            &ir,
-            RustGeneratorConfig::default().tagged_union_strategy.into(),
-        );
         let IrSchemaKind::Object(obj) = &ir.schemas["Item"].kind else {
             panic!("expected an object")
         };
-        let (fields, _) =
-            object_fields(obj, false, NullablePresence::Collapse, &ir, &plans).unwrap();
+        let fields = object_fields(obj, false, &ir, &mut SerdeSupportUsage::default()).unwrap();
         let mut declaration = TypeSpec::builder("Item", TypeKind::Struct);
         for field in fields {
             declaration = declaration.add_field(field);
@@ -1309,8 +1296,8 @@ components:
                 .unwrap(),
             r#"struct Item {
     #[serde(rename = "box")]
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub r#box: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub r#box: crate::runtime::Nullable<String>,
     #[serde(rename = "self")]
     pub self_: String,
     #[serde(rename = "self_")]
@@ -1369,8 +1356,8 @@ use crate::runtime::UploadFile;
 pub struct MultipartInput {
     pub file: UploadFile,
     pub extra_file: Option<UploadFile>,
-    pub r#type: Option<std::collections::HashMap<String, super::Item>>,
-    pub required_note: Option<String>,
+    pub r#type: Option<crate::runtime::Nullable<std::collections::HashMap<String, super::Item>>>,
+    pub required_note: crate::runtime::Nullable<String>,
 }
 "#
         );

@@ -11,6 +11,7 @@ macro_rules! typed_cases {
         mod $module {
             use super::*;
             use $client::models::*;
+            use $client::runtime::Nullable;
 
             #[test]
             fn object_selection_uses_final_values_before_decoding_one_member() {
@@ -155,10 +156,23 @@ macro_rules! typed_cases {
             #[test]
             fn nullable_use_sites_do_not_add_a_public_enum_variant() {
                 let envelope: NullableEnvelope = serde_json::from_value(json!({"choice": null})).unwrap();
-                assert!(envelope.choice.is_none());
+                assert_eq!(envelope.choice, Nullable::Null);
+                assert_eq!(serde_json::to_value(envelope).unwrap(), json!({"choice": null}));
+                assert!(serde_json::from_value::<NullableEnvelope>(json!({})).is_err());
                 // The typed enum itself has no synthetic Null/Raw variant.
                 assert!(serde_json::from_value::<NullableChoice>(Value::Null).is_err());
-                assert!(serde_json::from_value::<Option<NullableChoice>>(Value::Null).unwrap().is_none());
+                assert_eq!(serde_json::from_value::<Nullable<NullableChoice>>(Value::Null).unwrap(), Nullable::Null);
+            }
+
+            #[test]
+            fn optional_string_schema_and_decoder_both_exclude_null() {
+                let schema = serde_json::to_value(<IncludedNull as utoipa::PartialSchema>::schema()).unwrap();
+                assert_eq!(schema["required"], json!(["revision"]));
+                assert_eq!(schema["properties"]["second_value"]["type"], "string");
+                let absent: IncludedNull = serde_json::from_value(json!({"revision": null})).unwrap();
+                assert_eq!(absent.second_value, None);
+                assert_eq!(serde_json::to_value(absent).unwrap(), json!({"revision": null}));
+                assert!(serde_json::from_value::<IncludedNull>(json!({"revision": null, "second_value": null})).is_err());
             }
 
             #[test]

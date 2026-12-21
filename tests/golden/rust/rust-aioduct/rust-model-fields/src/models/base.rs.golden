@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Base {
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[schema(nullable = false)]
+    #[serde(skip_serializing_if = "Option::is_none", default, deserialize_with = "crate::runtime::deserialize_optional")]
     pub note: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub value: Option<String>,
+    #[schema(inline, required = false)]
+    #[serde(skip_serializing_if = "crate::runtime::OptionalNullable::is_missing", default)]
+    pub value: crate::runtime::OptionalNullable<String>,
 }

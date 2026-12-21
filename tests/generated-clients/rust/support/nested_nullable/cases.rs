@@ -2,6 +2,7 @@
 
 use super::request;
 
+use nested_nullable_api::runtime::Nullable;
 use nested_nullable_api::{ErrorBody, NestedNullableApiError};
 
 fn check_metadata(error: &NestedNullableApiError, status: u16, body: &str) {
@@ -22,7 +23,7 @@ fn check_metadata(error: &NestedNullableApiError, status: u16, body: &str) {
 
 #[tokio::test]
 async fn map_values_decode_both_arrays_and_null() {
-    let body = r#"{"present":["detail"],"absent":null}"#;
+    let body = r#"{"present":["detail"],"empty":null}"#;
     let error = request("400 Bad Request", body)
         .await
         .expect_err("400 is an operation error");
@@ -30,8 +31,12 @@ async fn map_values_decode_both_arrays_and_null() {
     let Some(Ok(ErrorBody::GetValuesBadRequest(decoded))) = error.body() else {
         panic!("wrong HTTP error variant")
     };
-    assert_eq!(decoded["present"], Some(vec!["detail".to_string()]));
-    assert_eq!(decoded["absent"], None);
+    assert_eq!(
+        decoded["present"],
+        Nullable::Value(vec!["detail".to_string()])
+    );
+    assert_eq!(decoded["empty"], Nullable::Null);
+    assert_eq!(decoded.get("absent"), None);
 }
 
 #[tokio::test]
@@ -44,24 +49,22 @@ async fn array_items_decode_both_maps_and_null() {
     let Some(Ok(ErrorBody::GetValuesUnauthorized(decoded))) = error.body() else {
         panic!("wrong HTTP error variant")
     };
-    assert_eq!(decoded[0], None);
-    assert_eq!(decoded[1].as_ref().unwrap()["detail"], "message");
+    assert_eq!(decoded[0], Nullable::Null);
+    assert!(matches!(&decoded[1], Nullable::Value(map) if map["detail"] == "message"));
 }
 
 #[tokio::test]
 async fn nullable_container_is_not_confused_with_nullable_items() {
-    for body in ["null", r#"["detail"]"#] {
+    for (body, expected) in [
+        ("null", Nullable::Null),
+        (r#"["detail"]"#, Nullable::Value(vec!["detail".to_string()])),
+    ] {
         let error = request("402 Payment Required", body)
             .await
             .expect_err("402 is an operation error");
         check_metadata(&error, 402, body);
         let Some(Ok(ErrorBody::GetValuesStatus402(decoded))) = error.body() else {
             panic!("wrong HTTP error variant")
-        };
-        let expected = if body == "null" {
-            None
-        } else {
-            Some(vec!["detail".to_string()])
         };
         assert_eq!(decoded, &expected);
     }
@@ -127,10 +130,17 @@ async fn success_models_keep_nested_nullability() {
         .await
         .expect("success model decodes");
     let model = response.data.expect("success payload exists");
-    assert_eq!(model.map_values["detail"], None);
-    assert_eq!(model.array_items, vec![None, Some("detail".to_string())]);
-    assert_eq!(model.array_maps[0], None);
-    assert_eq!(model.array_maps[1].as_ref().unwrap()["detail"], "message");
-    assert_eq!(model.nullable_array, None);
+    assert_eq!(model.map_values["detail"], Nullable::Null);
+    assert_eq!(
+        model.array_items,
+        vec![Nullable::Null, Nullable::Value("detail".to_string())]
+    );
+    assert_eq!(model.array_maps[0], Nullable::Null);
+    assert!(matches!(&model.array_maps[1], Nullable::Value(map) if map["detail"] == "message"));
+    assert_eq!(model.nullable_array, Nullable::Null);
     assert_eq!(model.strict_values["detail"], vec!["message"]);
+    assert_eq!(
+        serde_json::to_value(model).unwrap(),
+        serde_json::from_str::<serde_json::Value>(body).unwrap()
+    );
 }

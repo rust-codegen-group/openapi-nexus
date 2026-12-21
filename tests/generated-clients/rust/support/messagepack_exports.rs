@@ -9,6 +9,7 @@ use message_pack_exports_fixture::messagepack::{
 use message_pack_exports_fixture::models::{
     Choice, Envelope, Extensible, Level, Mode, Packet, Scalars,
 };
+use message_pack_exports_fixture::runtime::{Nullable, OptionalNullable};
 use test_server::msgpack_wire::{contains, fixmap, fixstr};
 
 #[test]
@@ -89,26 +90,44 @@ fn distinguishes_absent_nil_and_value_and_encodes_nested_arrays() {
     let omitted = b"\x82\xa5items\x90\xa8revision\xc0";
     let explicit_nil = b"\x83\xa5items\x90\xabmaybe-count\xc0\xa8revision\xc0";
     let present = b"\x84\xa5items\x91\x82\xa5count\x01\xa8raw-data\xc4\x01\xc1\xabmaybe-count\x02\xa8revision\x03\xa3seq\x04";
-    for (bytes, expected) in [
-        (omitted.as_slice(), None),
-        (explicit_nil.as_slice(), Some(None)),
-        (present.as_slice(), Some(Some(2))),
+    for (bytes, expected, revision, json_count) in [
+        (
+            omitted.as_slice(),
+            OptionalNullable::Missing,
+            Nullable::Null,
+            None,
+        ),
+        (
+            explicit_nil.as_slice(),
+            OptionalNullable::Null,
+            Nullable::Null,
+            Some(serde_json::Value::Null),
+        ),
+        (
+            present.as_slice(),
+            OptionalNullable::Value(2),
+            Nullable::Value(3),
+            Some(serde_json::json!(2)),
+        ),
     ] {
         let decoded = decode_envelope(bytes).unwrap();
         assert_eq!(decoded.maybe_count, expected);
-        assert_eq!(decoded.items.len(), usize::from(expected == Some(Some(2))));
+        assert_eq!(decoded.revision, revision);
+        assert_eq!(
+            decoded.items.len(),
+            usize::from(expected == OptionalNullable::Value(2))
+        );
         if let Some(packet) = decoded.items.first() {
             assert_eq!(packet.raw_data, [0xc1]);
         }
         let encoded = encode_envelope(&decoded).unwrap();
-        assert_eq!(encoded[0], bytes[0]);
+        assert_eq!(encoded, bytes);
         assert_eq!(decode_envelope(&encoded).unwrap().maybe_count, expected);
-        if let Some(inner) = expected {
-            let actual = serde_json::to_value(&decoded).unwrap();
-            assert_eq!(actual["maybe-count"], serde_json::json!(inner));
-            let from_json: Envelope = serde_json::from_value(actual).unwrap();
-            assert_eq!(from_json.maybe_count, expected);
-        }
+        let actual = serde_json::to_value(&decoded).unwrap();
+        assert_eq!(actual.get("maybe-count"), json_count.as_ref());
+        let from_json: Envelope = serde_json::from_value(actual).unwrap();
+        assert_eq!(from_json.maybe_count, expected);
+        assert_eq!(from_json.revision, revision);
     }
 }
 
@@ -118,9 +137,18 @@ fn rejects_missing_required_nullable_and_nil_for_optional_nonnullable() {
         decode_envelope(b"\x81\xa5items\x90"),
         Err(Error::MissingField("revision"))
     ));
+    assert!(serde_json::from_str::<Envelope>(r#"{"items":[]}"#).is_err());
+    let duplicate = fixmap(&[("maybe-count", b"\xc0"), ("maybe-count", b"\x01")]);
+    assert!(
+        matches!(decode_envelope(&duplicate), Err(Error::DuplicateField(key)) if key == "maybe-count")
+    );
     let bad = b"\x83\xa5items\x90\xa8revision\xc0\xa3seq\xc0";
     assert!(
         matches!(decode_envelope(bad), Err(Error::Field { name: "seq", source }) if matches!(*source, Error::ExpectedInteger))
+    );
+    assert!(rmp_serde::from_slice::<Envelope>(bad).is_err());
+    assert!(
+        serde_json::from_str::<Envelope>(r#"{"items":[],"revision":null,"seq":null}"#).is_err()
     );
     let bad_arr = b"\x82\xa5items\x91\x00\xa8revision\xc0";
     let error = decode_envelope(bad_arr).unwrap_err();
@@ -280,14 +308,17 @@ fn tagged_unions_dispatch_on_the_internal_tag() {
     else {
         panic!("expected the first case");
     };
-    assert_eq!((value, note, opt_note), (7, None, None));
+    assert_eq!(
+        (value, note, opt_note),
+        (7, None, OptionalNullable::Missing)
+    );
     let second = fixmap(&[("kind", b"\xa9variant-b"), ("extra", b"\xc0")]);
     assert!(matches!(decode_choice(&second).unwrap(), Choice::VariantB));
 
     let value = Choice::VariantA {
         value: 7,
         note: Some("n".into()),
-        opt_note: None,
+        opt_note: OptionalNullable::Missing,
     };
     let bytes = encode_choice(&value).unwrap();
     assert_eq!(
@@ -302,11 +333,11 @@ fn tagged_unions_dispatch_on_the_internal_tag() {
     // Optional nullable field inside an inline tagged variant preserves absent vs explicit nil vs value.
     for (opt_note, expected_wire) in [
         (
-            None,
+            OptionalNullable::Missing,
             fixmap(&[("kind", b"\xa9variant-a"), ("value", b"\x07")]),
         ),
         (
-            Some(None),
+            OptionalNullable::Null,
             fixmap(&[
                 ("kind", b"\xa9variant-a"),
                 ("opt-note", b"\xc0"),
@@ -314,7 +345,7 @@ fn tagged_unions_dispatch_on_the_internal_tag() {
             ]),
         ),
         (
-            Some(Some("hi".to_owned())),
+            OptionalNullable::Value("hi".to_owned()),
             fixmap(&[
                 ("kind", b"\xa9variant-a"),
                 ("opt-note", b"\xa2hi"),
@@ -518,8 +549,8 @@ fn decodes_all_messagepack_integer_and_length_wire_encodings() {
         .collect();
     let envelope = Envelope {
         items,
-        maybe_count: None,
-        revision: Some(1),
+        maybe_count: OptionalNullable::Missing,
+        revision: Nullable::Value(1),
         seq: None,
     };
     let encoded = encode_envelope(&envelope).unwrap();
@@ -763,14 +794,15 @@ fn deterministic_fuzz_round_trip_truncation_and_bit_flips() {
             })
             .collect();
         let maybe_count = match rng.next_u64() % 3 {
-            0 => None,
-            1 => Some(None),
-            _ => Some(Some(rng.next_safe_i64())),
+            0 => OptionalNullable::Missing,
+            1 => OptionalNullable::Null,
+            _ => OptionalNullable::Value(rng.next_safe_i64()),
         };
-        let revision = rng
-            .next_u64()
-            .is_multiple_of(2)
-            .then(|| rng.next_safe_i64());
+        let revision = if rng.next_u64().is_multiple_of(2) {
+            Nullable::Value(rng.next_safe_i64())
+        } else {
+            Nullable::Null
+        };
         let seq = rng
             .next_u64()
             .is_multiple_of(2)
@@ -840,9 +872,9 @@ fn deterministic_fuzz_round_trip_truncation_and_bit_flips() {
         // Tagged union round-trip.
         let choice = if rng.next_u64().is_multiple_of(2) {
             let opt_note = match rng.next_u64() % 3 {
-                0 => None,
-                1 => Some(None),
-                _ => Some(Some(rng.next_string(8))),
+                0 => OptionalNullable::Missing,
+                1 => OptionalNullable::Null,
+                _ => OptionalNullable::Value(rng.next_string(8)),
             };
             Choice::VariantA {
                 value: rng.next_safe_i64(),
@@ -958,25 +990,32 @@ fn single_pass_serde_handles_extensible_and_tagged_choice_over_rmp_serde_and_jso
     assert!(serde_json::from_str::<Extensible>(r#"{"name":"a","name":"b"}"#).is_err());
     assert!(serde_json::from_str::<Extensible>(r#"{"extra":1}"#).is_err());
 
-    // Choice internally tagged union with Option<Option<String>> preserves all 3 states on fast & cold paths.
+    // The tagged union rejects null on a non-nullable optional field, regardless of tag order.
+    for raw in [
+        r#"{"kind":"variant-a","value":7,"note":null}"#,
+        r#"{"note":null,"value":7,"kind":"variant-a"}"#,
+    ] {
+        assert!(serde_json::from_str::<Choice>(raw).is_err(), "{raw}");
+    }
+    // Choice preserves all three states on fast and cold paths.
     for (label, json_fast, json_cold, expected_opt_note) in [
         (
             "absent",
             r#"{"kind":"variant-a","value":7}"#,
             r#"{"value":7,"kind":"variant-a"}"#,
-            None,
+            OptionalNullable::Missing,
         ),
         (
             "explicit-null",
             r#"{"kind":"variant-a","opt-note":null,"value":7}"#,
             r#"{"opt-note":null,"value":7,"kind":"variant-a"}"#,
-            Some(None),
+            OptionalNullable::Null,
         ),
         (
             "present-value",
             r#"{"kind":"variant-a","opt-note":"hi","value":7}"#,
             r#"{"value":7,"opt-note":"hi","kind":"variant-a"}"#,
-            Some(Some("hi".to_owned())),
+            OptionalNullable::Value("hi".to_owned()),
         ),
     ] {
         for raw in [json_fast, json_cold] {
@@ -996,7 +1035,7 @@ fn single_pass_serde_handles_extensible_and_tagged_choice_over_rmp_serde_and_jso
             let mp = rmp_serde::to_vec_named(&Choice::VariantA {
                 value,
                 note,
-                opt_note: opt_note.clone(),
+                opt_note,
             })
             .unwrap();
             let round_trip: Choice = rmp_serde::from_slice(&mp).unwrap();
