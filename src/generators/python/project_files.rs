@@ -42,10 +42,9 @@ pub(super) fn generate_project_files(
     operations: &[IrOperation],
     request_inputs: &[RequestInputModel],
     include_upload_file: bool,
-    dependency: &str,
+    dependencies: &[&str],
     authored_cases: impl IntoIterator<Item = (String, String)>,
 ) -> Vec<FileInfo> {
-    let filename = format!("{package_name}/__init__.py");
     let runtime_exports = [
         "ApiKeyAuth",
         "Authenticator",
@@ -77,23 +76,19 @@ pub(super) fn generate_project_files(
             format!("{}Api", tag.to_pascal_case()),
         )
     });
-    vec![
-        pyproject_toml(info, package_name, dependency),
-        readme_file(info, package_name),
-        FileInfo::project(format!("{package_name}/py.typed"), String::new()),
-        FileInfo::project(
-            filename.clone(),
-            render_barrel(&filename, header, runtime_exports),
-        ),
-        FileInfo::model(
-            "__init__.py".to_string(),
-            render_barrel("__init__.py", header, model_exports.chain(authored_cases)),
-        ),
-        FileInfo::api(
-            "__init__.py".to_string(),
-            render_barrel("__init__.py", header, api_exports),
-        ),
-    ]
+    package_files(info, package_name, header, dependencies, runtime_exports)
+        .into_iter()
+        .chain([
+            FileInfo::model(
+                "__init__.py".to_string(),
+                render_barrel("__init__.py", header, model_exports.chain(authored_cases)),
+            ),
+            FileInfo::api(
+                "__init__.py".to_string(),
+                render_barrel("__init__.py", header, api_exports),
+            ),
+        ])
+        .collect()
 }
 
 fn render_barrel(
@@ -115,7 +110,30 @@ fn render_barrel(
         .expect("Python export file renders")
 }
 
-fn pyproject_toml(info: &IrInfo, package_name: &str, dependency: &str) -> FileInfo {
+/// Metadata and root package shared by HTTP clients and standalone codecs.
+pub(super) fn package_files(
+    info: &IrInfo,
+    package_name: &str,
+    header: &str,
+    dependencies: &[&str],
+    runtime_exports: impl IntoIterator<Item = (String, String)>,
+) -> [FileInfo; 4] {
+    let filename = format!("{package_name}/__init__.py");
+    let mut runtime_exports = runtime_exports.into_iter().peekable();
+    let init = if runtime_exports.peek().is_some() {
+        render_barrel(&filename, header, runtime_exports)
+    } else {
+        format!("{}\n", header.trim_end())
+    };
+    [
+        pyproject_toml(info, package_name, dependencies),
+        readme_file(info, package_name),
+        FileInfo::project(format!("{package_name}/py.typed"), String::new()),
+        FileInfo::project(filename, init),
+    ]
+}
+
+fn pyproject_toml(info: &IrInfo, package_name: &str, dependencies: &[&str]) -> FileInfo {
     let description = info
         .description
         .as_deref()
@@ -129,13 +147,16 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "{package_name}"
-version = "{version}"
-description = "{description}"
+name = {package_name}
+version = {version}
+description = {description}
 requires-python = ">=3.12"
-dependencies = ["{dependency}"]
+dependencies = ["{dependencies}"]
 "#,
-        version = info.version,
+        dependencies = dependencies.join("\", \""),
+        package_name = toml::Value::String(package_name.into()),
+        version = toml::Value::String(info.version.clone()),
+        description = toml::Value::String(description.into()),
     );
     FileInfo::project("pyproject.toml".to_string(), content)
 }
@@ -156,6 +177,52 @@ fn readme_file(info: &IrInfo, package_name: &str) -> FileInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_only_packages_preserve_metadata_and_their_single_http_dependency() {
+        use crate::codegen::traits::code_generator::CodeGenerator;
+        use crate::generators::python::httpx::PythonHttpxCodeGenerator;
+        use crate::generators::python::requests::PythonRequestsCodeGenerator;
+        use crate::ir::lower::lower;
+        use crate::parser::parse_content_yaml;
+
+        let source = "openapi: 3.1.0\ninfo: {title: Example, version: 1.0.0}\npaths: {}";
+        let mut ir = lower(parse_content_yaml(source).unwrap()).unwrap();
+        let httpx = PythonHttpxCodeGenerator::new(Default::default());
+        let requests = PythonRequestsCodeGenerator::new(Default::default());
+        let generators: [(&dyn CodeGenerator, &str); 2] =
+            [(&httpx, "httpx>=0.27"), (&requests, "requests>=2.32")];
+        // Raw interpolation used to make a quoted description invalid TOML.
+        for description in [None, Some(r#"A "quoted" API with a \ in its description"#)] {
+            ir.info.description = description.map(str::to_owned);
+            for (generator, dependency) in generators {
+                let files = generator.generate(&ir).unwrap();
+                let manifest = files
+                    .iter()
+                    .find(|file| file.filename == "pyproject.toml")
+                    .unwrap();
+                let parsed: toml::Table = manifest.content.parse().unwrap();
+                let project = &parsed["project"];
+                assert_eq!(project["name"].as_str(), Some("example"));
+                assert_eq!(project["version"].as_str(), Some("1.0.0"));
+                assert_eq!(
+                    project["description"].as_str(),
+                    description.or(Some("Generated Python SDK."))
+                );
+                assert_eq!(
+                    project["dependencies"].as_array().unwrap(),
+                    &[toml::Value::from(dependency)]
+                );
+                if description.is_none() {
+                    assert!(
+                        manifest
+                            .content
+                            .contains("description = \"Generated Python SDK.\"\n")
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn long_barrel_import_keeps_an_explicit_public_export() {

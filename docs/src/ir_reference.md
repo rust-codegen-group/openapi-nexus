@@ -52,6 +52,7 @@ A typed enumeration with string, integer, number, or mixed values:
 ```rust
 pub struct IrEnum {
     pub value_type: IrEnumValueType,
+    pub format: Option<String>,
     pub values: Vec<IrEnumValue>,
 }
 ```

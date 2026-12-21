@@ -38,7 +38,8 @@ impl OpenApiCodeGenerator {
                     .get(&GeneratorType::TypeScriptFetch)
                     .cloned()
                     .unwrap_or_default(),
-            ),
+            )
+            .with_transport(config.transport.clone()),
         );
         generator_registry.register_generator(
             GeneratorType::GoHttp,
@@ -91,7 +92,8 @@ impl OpenApiCodeGenerator {
                     .get(&GeneratorType::PythonHttpx)
                     .cloned()
                     .unwrap_or_default(),
-            ),
+            )
+            .with_transport(config.transport.clone()),
         );
         generator_registry.register_generator(
             GeneratorType::PythonRequests,
@@ -101,7 +103,8 @@ impl OpenApiCodeGenerator {
                     .get(&GeneratorType::PythonRequests)
                     .cloned()
                     .unwrap_or_default(),
-            ),
+            )
+            .with_transport(config.transport.clone()),
         );
         generator_registry.register_generator(
             GeneratorType::KotlinOkhttp,
@@ -203,13 +206,13 @@ impl OpenApiCodeGenerator {
             let unsupported_section = match generator_type {
                 GeneratorType::RustAioduct
                 | GeneratorType::RustReqwest
-                | GeneratorType::RustUreq => None,
-                GeneratorType::GoHttp
-                | GeneratorType::JavaOkhttp
-                | GeneratorType::KotlinOkhttp
+                | GeneratorType::RustUreq
                 | GeneratorType::PythonHttpx
                 | GeneratorType::PythonRequests
-                | GeneratorType::TypeScriptFetch => config.transport.first_non_default_section(),
+                | GeneratorType::TypeScriptFetch => None,
+                GeneratorType::GoHttp | GeneratorType::JavaOkhttp | GeneratorType::KotlinOkhttp => {
+                    config.transport.first_non_default_section()
+                }
             };
             if let Some(section) = unsupported_section {
                 let err = GeneratorError::Invalid {
@@ -217,7 +220,9 @@ impl OpenApiCodeGenerator {
                     name: format!("{generator_type} configuration"),
                     reason: format!(
                         "top-level `[{section}]` configuration is not yet supported by \
-                         `{generator_type}` (currently supported by `rust-aioduct`, `rust-reqwest`, `rust-ureq`)"
+                         `{generator_type}`; `rust-aioduct`, `rust-reqwest` and `rust-ureq` support \
+                         all three sections. `typescript-fetch`, `python-httpx` and `python-requests` \
+                         also support standalone MessagePack exports."
                     ),
                 };
                 error!(

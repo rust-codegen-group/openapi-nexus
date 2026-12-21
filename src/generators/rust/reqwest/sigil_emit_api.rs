@@ -11,6 +11,7 @@ use crate::generators::rust::common::emit_api::{
     rust_string_literal, try_emit_multipart_parts,
 };
 use crate::generators::rust::common::messagepack::{self, HttpHeaderStyle};
+use crate::generators::rust::common::transport::AdapterNames;
 
 /// Backend configuration for reqwest (async, no extra generics).
 pub fn reqwest_backend_config() -> RustBackendConfig {
@@ -25,13 +26,15 @@ pub fn reqwest_backend_config() -> RustBackendConfig {
 
 /// Emit the reqwest-specific method body for an operation.
 pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
-    emit_method_body_with(plan, None, None).expect("reqwest method body builds")
+    emit_method_body_with(plan, None, None, &AdapterNames::default())
+        .expect("reqwest method body builds")
 }
 
 pub(super) fn emit_method_body_with(
     plan: &OpPlan<'_>,
     body_override: Option<&BodyBinding>,
     messagepack: Option<&HttpOperation<'_>>,
+    adapters: &AdapterNames,
 ) -> Result<CodeBlock, SigilStitchError> {
     let OpPlan {
         op,
@@ -120,10 +123,10 @@ pub(super) fn emit_method_body_with(
     // Body
     if let Some(body) = body {
         if body.required {
-            emit_body(&mut b, body, messagepack)?;
+            emit_body(&mut b, body, messagepack, adapters)?;
         } else {
             let mut encoded = CodeBlock::builder();
-            emit_body(&mut encoded, body, messagepack)?;
+            emit_body(&mut encoded, body, messagepack, adapters)?;
             let name = body.var_name.as_str();
             b.add_code(sigil_quote!(Rust {
                 if let Some($N(name)) = $N(name) {
@@ -136,7 +139,7 @@ pub(super) fn emit_method_body_with(
     // Send
     b.add_code(reqwest_send());
     let read_body = sigil_quote!(RustLang { resp.bytes().await.map_err(Error::Transport) })?;
-    ResponseBodyBytes::Borrowed.emit_dispatch(&mut b, plan, messagepack, read_body)?;
+    ResponseBodyBytes::Borrowed.emit_dispatch(&mut b, plan, messagepack, adapters, read_body)?;
 
     b.build()
 }
@@ -190,6 +193,7 @@ fn emit_body(
     b: &mut sigil_stitch::code_block::CodeBlockBuilder,
     body: &BodyBinding,
     messagepack: Option<&HttpOperation<'_>>,
+    adapters: &AdapterNames,
 ) -> Result<(), SigilStitchError> {
     match &body.encoding {
         BodyEncoding::Json => {
@@ -216,6 +220,7 @@ fn emit_body(
                 &body.var_name,
                 media_type,
                 HttpHeaderStyle::InfallibleHeader,
+                adapters,
             )?);
         }
     }

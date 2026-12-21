@@ -61,13 +61,13 @@ clients to make a test pass.
 | `typed-error-responses` | SDK error propagation, operation IDs, HTTP metadata, distinct typed response bodies for shared schemas, error sources, success dispatch and layout |
 | `nested-nullable` | Seven shared HTTP decoding cases per backend, including strict controls and invalid-body preservation |
 | `rust-model-fields` | Required nullable keys, keyword and colliding field names in structs and inline variants, and multipart field access |
-| `rust-ordered-maps` & `rust-btree-maps` | Key sequences in JSON requests, responses and typed errors, tagged and buffered unions, nested `allOf` dictionaries, MessagePack ordering and duplicate rejection, and utoipa dictionary schemas |
+| `rust-ordered-maps` & `rust-btree-maps` | Key sequences in JSON requests, responses and typed errors, tagged and buffered unions, nested `allOf` dictionaries, MessagePack ordering, required and duplicate keys, and utoipa dictionary schemas |
 | `rust-error-payload-shapes` | Compiles as a dev-dependency of every consumer project, retaining the previous composite-payload compile checks |
 | `rust-union-policies` | Structural member selection, recursive and opaque branches, and raw untagged unions |
 | `rust-inferred-tagged-wire` | Wire-preserving discriminator state, composed tag ownership, nested unions, and independent first-match, strict, and raw tagged policies |
-| `messagepack-exports` & `messagepack-exports-reject-unknown` | Standalone Rust `[messagepack] exports` (`[http] enabled = false`, streaming `rmp` wire encodings, `unknown_fields` ignore vs reject, non-finite floats, length bombs, depth limits, fuzzing) across `rust-aioduct`, `rust-reqwest`, and `rust-ureq` |
+| `messagepack-exports` & `messagepack-exports-reject-unknown` | Standalone codecs for all supported components (`[messagepack] enabled = true`, `[http] enabled = false`), streaming `rmp` encodings, both `unknown_fields` policies, non-finite floats, length bombs, depth limits and fuzzing across all three Rust backends |
 | `http-messagepack` | JSON/MessagePack HTTP content negotiation (`[http] formats = ["json", "messagepack"]`), `<method>_msgpack` siblings, response-format preference, and typed error decoding across `rust-aioduct`, `rust-reqwest`, and `rust-ureq` |
-| `http-websocket` | Same schema shared across `[messagepack] exports`, `[http]`, and `[websocket]` strict `Sec-WebSocket-Protocol` channels (MessagePack, JSON-only default, and dual-format negotiated channels) across `rust-aioduct`, `rust-reqwest`, and `rust-ureq` |
+| `http-websocket` | Same schema shared across standalone codecs, HTTP, and strict `Sec-WebSocket-Protocol` channels (MessagePack, JSON-only default, and dual-format negotiated channels) across `rust-aioduct`, `rust-reqwest`, and `rust-ureq` |
 | `utoipa-messagepack` | Authentic `utoipa 6` OpenAPI export paired with an independent `rmp-serde` oracle across exports, HTTP, and WebSocket transports across `rust-aioduct`, `rust-reqwest`, and `rust-ureq` |
 
 The clients propagate `TypedErrorResponsesApiError` across operations with `?`.

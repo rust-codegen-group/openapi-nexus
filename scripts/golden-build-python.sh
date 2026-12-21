@@ -25,7 +25,7 @@ cleanup() {
 trap cleanup EXIT
 "${PYTHON:-python3}" -m venv "$deps"
 python="$deps/bin/python"
-"$python" -m pip install "$backend" --quiet
+"$python" -m pip install "$backend" 'msgpack>=1.1.0' 'typing-extensions>=4.13.0' --quiet
 if command -v pyright >/dev/null 2>&1; then
   checker=$(command -v pyright)
 else

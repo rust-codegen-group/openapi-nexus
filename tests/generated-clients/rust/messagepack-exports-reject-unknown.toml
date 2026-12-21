@@ -2,7 +2,7 @@
 enabled = false
 
 [messagepack]
-exports = ["Count", "Packet", "Envelope", "Scalars", "Extensible", "Choice"]
+enabled = true
 unknown_fields = "reject"
 
 [rust-aioduct]

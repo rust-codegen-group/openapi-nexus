@@ -11,6 +11,13 @@ use openapi_nexus::ir::lower::lower;
 use openapi_nexus::ir::types::IrSpec;
 use openapi_nexus::parser::parse_content_yaml;
 
+const STANDALONE_MESSAGEPACK: &str = "[http]\nenabled = false\n[messagepack]\nenabled = true\n";
+const RUST_BACKENDS: [GeneratorType; 3] = [
+    GeneratorType::RustAioduct,
+    GeneratorType::RustReqwest,
+    GeneratorType::RustUreq,
+];
+
 fn generate_from_toml(ir: &IrSpec, toml_src: &str) -> Result<Vec<FileInfo>, GeneratorError> {
     generate_for_backend(GeneratorType::RustAioduct, ir, toml_src)
 }
@@ -43,99 +50,155 @@ fn generate_for_backend(
 
 #[test]
 fn standalone_exports_only_depend_on_indexmap_for_reachable_dictionaries() {
-    let ir = lower(
-        parse_content_yaml(include_str!("../fixtures/valid/messagepack-exports.yaml")).unwrap(),
-    )
-    .unwrap();
-    for (schema, uses_map) in [("Scalars", true), ("Extensible", true), ("Count", false)] {
-        let files = generate_from_toml(
-            &ir,
-            &format!(
-                r#"
-            [http]
-            enabled = false
-            [messagepack]
-            exports = ["{schema}"]
-            [rust-aioduct]
-            map_type = "indexmap"
-        "#
-            ),
-        )
-        .unwrap();
-        let manifest: toml::Table = files
-            .iter()
-            .find(|f| f.filename == "Cargo.toml")
-            .unwrap()
-            .content
-            .parse()
-            .unwrap();
-        let deps = manifest["dependencies"].as_table().unwrap();
-        assert_eq!(deps.contains_key("indexmap"), uses_map, "{schema}");
-        assert!(!deps.contains_key("serde_json"));
-        assert!(!deps.contains_key("aioduct"));
-        let runtime = files
-            .iter()
-            .find(|f| f.filename == "src/messagepack_runtime.rs")
-            .unwrap();
-        assert_eq!(
-            runtime.content.contains("indexmap::IndexMap"),
-            uses_map,
-            "{schema}"
+    // Count keeps standalone discovery viable even if the only dictionary is skipped.
+    for (extra, uses_map) in [
+        ("", false),
+        ("Data: {type: object, additionalProperties: true}", false),
+        (
+            "Data: {type: object, additionalProperties: {type: integer}}",
+            true,
+        ),
+        (
+            "Data: {type: object, properties: {weights: {type: object, additionalProperties: {type: integer}}}}",
+            true,
+        ),
+        (
+            "Data: {type: object, properties: {name: {type: string}}, additionalProperties: {type: integer}}",
+            true,
+        ),
+    ] {
+        let source = format!(
+            r#"openapi: 3.1.0
+info: {{title: Dictionaries, version: '1'}}
+paths: {{}}
+components:
+  schemas:
+    Count: {{type: integer}}
+    {extra}
+"#
+        );
+        let ir = lower(parse_content_yaml(&source).unwrap()).unwrap();
+        for backend in RUST_BACKENDS {
+            let settings = format!("{STANDALONE_MESSAGEPACK}[{backend}]\nmap_type = 'indexmap'");
+            let files = generate_for_backend(backend, &ir, &settings).unwrap();
+            let output = |filename| {
+                files
+                    .iter()
+                    .find(|file| file.filename == filename)
+                    .unwrap()
+                    .content
+                    .as_str()
+            };
+            let manifest: toml::Table = output("Cargo.toml").parse().unwrap();
+            let deps = manifest["dependencies"].as_table().unwrap();
+            assert_eq!(
+                deps.contains_key("indexmap"),
+                uses_map,
+                "{backend}: {extra}"
+            );
+            assert!(!deps.contains_key("serde_json"));
+            assert!(!deps.contains_key(&backend.framework()));
+            assert_eq!(
+                output("src/messagepack_runtime.rs").contains("indexmap::IndexMap"),
+                uses_map,
+                "{backend}: {extra}"
+            );
+            let wire = output("src/messagepack.rs");
+            assert!(wire.contains("pub fn encode_count("));
+            assert_eq!(
+                wire.contains("pub fn encode_data("),
+                uses_map,
+                "{backend}: {extra}"
+            );
+        }
+    }
+}
+
+#[test]
+fn model_modules_preserve_keyword_components_and_the_barrel() {
+    let source = r#"openapi: 3.1.0
+info: {title: Keyword models, version: '1'}
+paths: {}
+components:
+  schemas:
+    Type: {type: string}
+    Mod: {type: integer}
+    Crate: {type: boolean}
+"#;
+    let ir = lower(parse_content_yaml(source).unwrap()).unwrap();
+    let files = generate_from_toml(&ir, STANDALONE_MESSAGEPACK).unwrap();
+    let modules = files.iter().find(|f| f.filename == "mod.rs").unwrap();
+    for (stem, ident) in [("type", "r#type"), ("mod_", "mod_"), ("crate_", "crate_")] {
+        assert!(files.iter().any(|f| f.filename == format!("{stem}.rs")));
+        assert!(
+            modules
+                .content
+                .contains(&format!("mod {ident};\npub use {ident}::*;")),
+            "{}",
+            modules.content
         );
     }
 }
 
 #[test]
-fn standalone_dictionaries_resolve_omitted_primitive_aliases() {
-    let ir = lower(
-        parse_content_yaml(
-            r#"
-openapi: 3.1.0
-info: {title: Dictionary, version: '1'}
+fn string_enum_adapters_share_collision_free_names_with_the_model() {
+    let source = r#"openapi: 3.1.0
+info: {title: Wire names, version: '1'}
 paths: {}
 components:
   schemas:
-    String: {type: string}
-    Labels:
-      type: object
-      additionalProperties: {$ref: '#/components/schemas/String'}
-"#,
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    for (mode, path) in [
-        ("indexmap", "indexmap::IndexMap"),
-        ("btreemap", "std::collections::BTreeMap"),
-        ("hashmap", "std::collections::HashMap"),
-    ] {
-        let files = generate_from_toml(
-            &ir,
-            &format!(
-                r#"
-            http.enabled = false
-            messagepack.exports = ["Labels"]
-            rust-aioduct.map_type = "{mode}"
-        "#
-            ),
-        )
+    State: {type: string, enum: [in-progress, in_progress, '1x', '{}', self, 'a{{b}}']}
+"#;
+    let ir = lower(parse_content_yaml(source).unwrap()).unwrap();
+    let files = generate_from_toml(&ir, STANDALONE_MESSAGEPACK).unwrap();
+    let model = files
+        .iter()
+        .find(|file| file.filename == "state.rs")
         .unwrap();
-        let model = &files
-            .iter()
-            .find(|f| f.filename == "labels.rs")
-            .unwrap()
-            .content;
+    let wire = files
+        .iter()
+        .find(|file| file.filename == "src/messagepack.rs")
+        .unwrap();
+    for variant in [
+        "InProgress",
+        "InProgress2",
+        "Variant2",
+        "Variant3",
+        "Variant4",
+    ] {
         assert!(
-            model.contains(&format!(
-                "pub additional_properties: {path}<String, String>"
-            )),
-            "{model}"
+            model.content.contains(&format!("{variant},")),
+            "{}",
+            model.content
         );
-        for file in &files {
-            assert!(!file.content.contains("super::String"), "{}", file.filename);
+        assert_eq!(
+            wire.content.matches(&format!("State::{variant} ")).count(),
+            1,
+            "{}",
+            wire.content
+        );
+    }
+    assert!(model.content.contains("f.write_str(\"{}\")"));
+    let json = generate_from_toml(&ir, "").unwrap();
+    let json_model = json
+        .iter()
+        .find(|file| file.filename == "state.rs")
+        .unwrap();
+    assert_eq!(model.content, json_model.content);
+    assert!(json_model.content.contains("write!(f, \"a{{b}}\")"));
+}
+
+fn assert_string_alias_omitted(files: &[FileInfo]) {
+    for file in files {
+        assert_ne!(file.filename, "string.rs");
+        for invalid in [
+            "super::String",
+            "crate::models::String",
+            "pub use std::string::String;",
+        ] {
             assert!(
-                !file.content.contains("crate::models::String"),
-                "{}",
+                !file.content.contains(invalid),
+                "{}: {invalid}",
                 file.filename
             );
         }
@@ -143,22 +206,156 @@ components:
 }
 
 #[test]
-fn exports_selected_messagepack_without_a_transport() {
+fn standalone_dictionaries_resolve_omitted_primitive_aliases() {
+    let source = r#"openapi: 3.1.0
+info: {title: String reference, version: '1'}
+paths: {}
+components:
+  schemas:
+    String: {type: string}
+    Labels:
+      type: object
+      additionalProperties: {$ref: '#/components/schemas/String'}
+"#;
+    let ir = lower(parse_content_yaml(source).unwrap()).unwrap();
+    for backend in RUST_BACKENDS {
+        for (mode, path) in [
+            ("indexmap", "indexmap::IndexMap"),
+            ("btreemap", "std::collections::BTreeMap"),
+            ("hashmap", "std::collections::HashMap"),
+        ] {
+            let settings = format!("{STANDALONE_MESSAGEPACK}[{backend}]\nmap_type = '{mode}'");
+            let files = generate_for_backend(backend, &ir, &settings).unwrap();
+            let model = &files
+                .iter()
+                .find(|f| f.filename == "labels.rs")
+                .unwrap()
+                .content;
+            assert!(
+                model.contains(&format!(
+                    "pub additional_properties: {path}<String, String>"
+                )),
+                "{backend}: {model}"
+            );
+            assert_string_alias_omitted(&files);
+        }
+    }
+}
+
+#[test]
+fn suppressed_string_alias_is_available_to_sibling_models() {
+    let source = r#"openapi: 3.1.0
+info: {title: String reference, version: '1'}
+paths: {}
+components:
+  schemas:
+    String: {type: string}
+    Titles: {type: array, items: {$ref: '#/components/schemas/String'}}
+    Note:
+      type: object
+      required: [title]
+      properties: {title: {$ref: '#/components/schemas/String'}}
+"#;
+    let ir = lower(parse_content_yaml(source).unwrap()).unwrap();
+    for backend in RUST_BACKENDS {
+        for settings in ["", STANDALONE_MESSAGEPACK] {
+            let files = generate_for_backend(backend, &ir, settings).unwrap();
+            let model = |filename| {
+                files
+                    .iter()
+                    .find(|file| file.filename == filename)
+                    .unwrap()
+                    .content
+                    .as_str()
+            };
+            assert!(model("titles.rs").contains("pub type Titles = Vec<String>;"));
+            assert!(model("note.rs").contains("pub title: String,"));
+            assert_string_alias_omitted(&files);
+        }
+    }
+}
+
+#[test]
+fn private_adapters_yield_to_public_codecs_across_transports() {
+    let source = r#"openapi: 3.1.0
+info: {title: Shared names, version: '1'}
+paths:
+  /item:
+    post:
+      operationId: echo
+      requestBody:
+        required: true
+        content:
+          application/msgpack: {schema: {$ref: '#/components/schemas/Item'}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/msgpack: {schema: {$ref: '#/components/schemas/Item'}}
+components:
+  schemas:
+    ItemInto: {type: string}
+    Item: {type: integer}
+    ItemFrom: {type: string}
+    Collection: {type: array, items: {$ref: '#/components/schemas/Item'}}
+"#;
+    let ir = lower(parse_content_yaml(source).unwrap()).unwrap();
+    let options = r#"
+        [http]
+        formats = ["messagepack"]
+        [messagepack]
+        enabled = true
+        [websocket.channels.echo]
+        path = "/echo"
+        sends = "Item"
+        receives = "Item"
+        formats = ["messagepack"]
+        subprotocols = { messagepack = "echo.msgpack" }
+    "#;
+    for backend in RUST_BACKENDS {
+        let files = generate_for_backend(backend, &ir, options).unwrap();
+        let output = |filename| {
+            files
+                .iter()
+                .find(|file| file.filename == filename)
+                .unwrap()
+                .content
+                .as_str()
+        };
+        let wire = output("src/messagepack.rs");
+        for public in ["encode_item_into", "decode_item_from"] {
+            assert_eq!(
+                wire.matches(&format!("pub fn {public}(")).count(),
+                1,
+                "{wire}"
+            );
+            assert!(
+                wire.contains(&format!("pub(crate) fn _{public}(")),
+                "{wire}"
+            );
+            for file in ["default.rs", "src/websocket.rs"] {
+                assert!(
+                    output(file).contains(&format!("crate::messagepack::_{public}")),
+                    "{}",
+                    output(file)
+                );
+            }
+        }
+        assert!(
+            wire.contains("write_array(value, _encode_item_into)"),
+            "{wire}"
+        );
+        assert!(wire.contains("read_array(_decode_item_from)"), "{wire}");
+    }
+}
+
+#[test]
+fn standalone_messagepack_discovers_all_supported_components() {
     let ir = lower(
         parse_content_yaml(include_str!("../fixtures/valid/messagepack-exports.yaml")).unwrap(),
     )
     .unwrap();
-    let files = generate_from_toml(
-        &ir,
-        r#"
-        [http]
-        enabled = false
-
-        [messagepack]
-        exports = ["Count", "Packet", "Envelope", "Scalars", "Extensible", "Choice"]
-        "#,
-    )
-    .unwrap();
+    let files = generate_from_toml(&ir, STANDALONE_MESSAGEPACK).unwrap();
     let file = |name| {
         files
             .iter()
@@ -192,14 +389,36 @@ fn exports_selected_messagepack_without_a_transport() {
     );
     assert!(envelope.contains("pub seq: Option<i64>"), "{envelope}");
     let mp = file("src/messagepack.rs");
-    assert!(mp.contains("pub fn encode_count("));
-    assert!(mp.contains("pub fn decode_count("));
-    assert!(mp.contains("pub fn decode_packet("));
-    assert!(!mp.contains("pub fn decode_payload_bytes("));
+    for stem in [
+        "count",
+        "payload_bytes",
+        "packet",
+        "envelope",
+        "mode",
+        "level",
+        "scalars",
+        "extensible",
+        "variant_a",
+        "variant_b",
+        "choice",
+    ] {
+        for direction in ["encode", "decode"] {
+            let signature = format!("pub fn {direction}_{stem}(");
+            assert_eq!(mp.matches(&signature).count(), 1, "{signature}");
+        }
+    }
     assert!(files.iter().any(|file| file.filename == "payload_bytes.rs"));
-    assert!(!files.iter().any(|file| file.filename == "unused.rs"));
-    // Tagged cases are inlined into the union and need no standalone model.
-    assert!(!files.iter().any(|file| file.filename == "variant_a.rs"));
+    // Named case objects have standalone codecs even when inlined into a union.
+    assert!(files.iter().any(|file| file.filename == "variant_a.rs"));
+    for skipped in ["unused", "unsupported_packet"] {
+        assert!(!mp.contains(&format!("encode_{skipped}(")));
+        assert!(!mp.contains(&format!("decode_{skipped}(")));
+        assert!(
+            !files
+                .iter()
+                .any(|file| file.filename == format!("{skipped}.rs"))
+        );
+    }
     assert!(!mp.contains("UnknownField"));
 }
 
@@ -216,7 +435,7 @@ fn rejecting_unknown_fields_is_a_top_level_messagepack_option() {
         enabled = false
 
         [messagepack]
-        exports = ["Packet"]
+        enabled = true
         unknown_fields = "reject"
         "#,
     )
@@ -229,7 +448,7 @@ fn rejecting_unknown_fields_is_a_top_level_messagepack_option() {
     let err = toml::from_str::<ConfigFile>(
         r#"
         [messagepack]
-        exports = ["Packet"]
+        enabled = true
         unknown_fields = "sometimes"
         "#,
     )
@@ -239,23 +458,71 @@ fn rejecting_unknown_fields_is_a_top_level_messagepack_option() {
 }
 
 #[test]
-fn reports_the_path_to_an_unsupported_messagepack_field() {
-    let ir = lower(
+fn no_supported_messagepack_components_reports_failed_roots_and_field_paths() {
+    let mut ir = lower(
         parse_content_yaml(include_str!("../fixtures/valid/messagepack-exports.yaml")).unwrap(),
     )
     .unwrap();
+    ir.schemas
+        .retain(|name, _| matches!(name.as_str(), "UnsupportedPacket" | "Unused"));
+    let error = generate_from_toml(&ir, STANDALONE_MESSAGEPACK)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("no supported component schemas for MessagePack"),
+        "{error}"
+    );
+    assert!(
+        error.contains("UnsupportedPacket: opaque: Unused:"),
+        "{error}"
+    );
+    assert_eq!(error.matches("Unused:").count(), 2, "{error}");
+
+    ir.schemas.clear();
+    let error = generate_from_toml(&ir, STANDALONE_MESSAGEPACK)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("components.schemas is empty"), "{error}");
+}
+
+#[test]
+fn discovery_does_not_skip_a_required_http_schema() {
+    let source = r#"
+openapi: 3.1.0
+info: {title: Required Wire Type, version: '1'}
+paths:
+  /packets:
+    get:
+      operationId: read_packet
+      responses:
+        '200':
+          description: OK
+          content:
+            application/msgpack:
+              schema: {$ref: '#/components/schemas/Packet'}
+components:
+  schemas:
+    Count: {type: integer}
+    Packet:
+      type: object
+      properties:
+        opaque: {}
+"#;
+    let ir = lower(parse_content_yaml(source).unwrap()).unwrap();
     let error = generate_from_toml(
         &ir,
         r#"
+        [http]
+        formats = ["messagepack"]
+
         [messagepack]
-        exports = ["UnsupportedPacket"]
+        enabled = true
         "#,
     )
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(
-        error
-            .to_string()
-            .contains("UnsupportedPacket: opaque: Unused:"),
+        error.contains("response 200 application/msgpack: Packet: opaque:"),
         "{error}"
     );
 }
@@ -273,7 +540,7 @@ fn disabling_or_removing_websocket_removes_all_websocket_artifacts_and_dependenc
         formats = ["json", "messagepack"]
 
         [messagepack]
-        exports = ["Record"]
+        enabled = true
 
         [websocket]
         enabled = true
@@ -321,7 +588,7 @@ fn disabling_or_removing_websocket_removes_all_websocket_artifacts_and_dependenc
         formats = ["json", "messagepack"]
 
         [messagepack]
-        exports = ["Record"]
+        enabled = true
 
         [websocket]
         enabled = false
@@ -384,6 +651,9 @@ fn websocket_channel_diagnostics_name_channel_direction_and_strict_subprotocols(
         (
             "unsupported MessagePack schema",
             r#"
+            [messagepack]
+            enabled = true
+
             [websocket.channels.updates]
             path = "/ws/updates"
             receives = "UnsupportedPacket"
@@ -667,7 +937,7 @@ components:
             .any(|f| f.filename == "src/messagepack.rs")
     );
 
-    // 4. HTTP disabled + no WS + no exports -> pure models crate.
+    // 4. HTTP disabled + no WS + no standalone codecs -> pure models crate.
     let models_only = generate_from_toml(&mp_ir, "[http]\nenabled = false\n").unwrap();
     let manifest: toml::Table = models_only
         .iter()
@@ -718,7 +988,7 @@ fn newtype_aliases_under_utoipa_and_extra_derives_unwrap_and_wrap_inner_values()
         enabled = false
 
         [messagepack]
-        exports = ["Count", "Packet"]
+        enabled = true
 
         [rust-aioduct.utoipa]
         enabled = true
@@ -937,17 +1207,7 @@ components:
           alpha: '#/components/schemas/CaseAlpha'
 "#;
     let ir = lower(parse_content_yaml(spec).unwrap()).unwrap();
-    let files = generate_from_toml(
-        &ir,
-        r#"
-        [http]
-        enabled = false
-
-        [messagepack]
-        exports = ["Tricky", "TrickyChoice"]
-        "#,
-    )
-    .unwrap();
+    let files = generate_from_toml(&ir, STANDALONE_MESSAGEPACK).unwrap();
     let mp = files
         .iter()
         .find(|f| f.filename == "src/messagepack.rs")
@@ -1173,7 +1433,7 @@ components:
         mapping: {}
 "#;
     let ir = lower(parse_content_yaml(empty_tagged).unwrap()).unwrap();
-    let err = generate_from_toml(&ir, "[messagepack]\nexports = [\"EmptyUnion\"]\n")
+    let err = generate_from_toml(&ir, STANDALONE_MESSAGEPACK)
         .unwrap_err()
         .to_string();
     assert!(
@@ -1198,7 +1458,7 @@ components:
           enum: [1, 2]
 "#;
     let ir = lower(parse_content_yaml(inline_const).unwrap()).unwrap();
-    let err = generate_from_toml(&ir, "[messagepack]\nexports = [\"Fixed\"]\n")
+    let err = generate_from_toml(&ir, STANDALONE_MESSAGEPACK)
         .unwrap_err()
         .to_string();
     assert!(
@@ -1338,7 +1598,7 @@ components:
         enabled = false
 
         [messagepack]
-        exports = ["TaggedChoice"]
+        enabled = true
 
         [rust-aioduct.utoipa]
         enabled = true
@@ -1379,19 +1639,35 @@ components:
         .content
         .as_str();
     assert!(mp.contains("value: &crate::models::Item1"), "{mp}");
-    // Only the optional alias loses its newtype wrapper. The array still
-    // delegates to the named adapter, as does the required field.
-    assert_eq!(
-        mp.matches("write_optional_nullable_field(").count(),
-        2,
-        "{mp}"
-    );
-    assert_eq!(mp.matches("read_optional_nullable(").count(), 2, "{mp}");
-    assert!(
-        mp.contains("reader.read_array(decode_maybe_text_from)"),
-        "{mp}"
-    );
-    assert!(mp.contains("decode_maybe_text_from(reader)"), "{mp}");
+    // Both the standalone case and its inlined union variant have two optional
+    // nullable fields. Required and nested aliases still use the named adapter.
+    for schema in ["case_one", "tagged_choice"] {
+        let adapters = mp
+            .split_once(&format!("pub fn encode_{schema}("))
+            .unwrap()
+            .1
+            .split("pub fn encode_")
+            .next()
+            .unwrap();
+        assert_eq!(
+            adapters.matches("write_optional_nullable_field(").count(),
+            2,
+            "{schema}: {adapters}"
+        );
+        assert_eq!(
+            adapters.matches("read_optional_nullable(").count(),
+            2,
+            "{schema}: {adapters}"
+        );
+        assert!(
+            adapters.contains("reader.read_array(decode_maybe_text_from)"),
+            "{schema}: {adapters}"
+        );
+        assert!(
+            adapters.contains("decode_maybe_text_from(reader)"),
+            "{schema}: {adapters}"
+        );
+    }
 }
 
 #[test]
@@ -1618,17 +1894,7 @@ components:
           first: '#/components/schemas/CaseOne'
 "#;
     let ir = lower(parse_content_yaml(no_int_enum).unwrap()).unwrap();
-    let files = generate_from_toml(
-        &ir,
-        r#"
-        [http]
-        enabled = false
-
-        [messagepack]
-        exports = ["Tagged"]
-        "#,
-    )
-    .unwrap();
+    let files = generate_from_toml(&ir, STANDALONE_MESSAGEPACK).unwrap();
     let manifest: toml::Table = files
         .iter()
         .find(|f| f.filename == "Cargo.toml")
@@ -1641,9 +1907,24 @@ components:
         !deps.contains_key("serde_repr"),
         "standalone MessagePack without integer enums should omit serde_repr: {deps:?}"
     );
+    assert!(files.iter().any(|f| f.filename == "kind_tag.rs"));
+    let transport_only = generate_from_toml(
+        &ir,
+        r#"
+        [http]
+        enabled = false
+
+        [websocket.channels.events]
+        path = "/ws"
+        sends = "Tagged"
+        formats = ["messagepack"]
+        subprotocols = { messagepack = "events.v1" }
+    "#,
+    )
+    .unwrap();
     assert!(
-        !files.iter().any(|f| f.filename == "kind_tag.rs"),
-        "KindTag should only be retained under utoipa"
+        !transport_only.iter().any(|f| f.filename == "kind_tag.rs"),
+        "a transport-only union has no use for the standalone discriminator model"
     );
 
     let untyped_disc = r#"
@@ -1668,12 +1949,9 @@ components:
           first: '#/components/schemas/CaseOne'
 "#;
     let ir = lower(parse_content_yaml(untyped_disc).unwrap()).unwrap();
-    let err = generate_from_toml(
-        &ir,
-        "[http]\nenabled = false\n[messagepack]\nexports = [\"Tagged\"]\n",
-    )
-    .unwrap_err()
-    .to_string();
+    let err = generate_from_toml(&ir, STANDALONE_MESSAGEPACK)
+        .unwrap_err()
+        .to_string();
     assert!(
         err.contains("discriminator") && err.contains("kind"),
         "{err}"
@@ -1701,13 +1979,20 @@ components:
         mapping:
           '1': '#/components/schemas/CaseOne'
 "#;
-    let ir = lower(parse_content_yaml(int_disc).unwrap()).unwrap();
-    let err = generate_from_toml(
-        &ir,
-        "[http]\nenabled = false\n[messagepack]\nexports = [\"Tagged\"]\n",
-    )
-    .unwrap_err()
-    .to_string();
+    let mut ir = lower(parse_content_yaml(int_disc).unwrap()).unwrap();
+    let files = generate_from_toml(&ir, STANDALONE_MESSAGEPACK).unwrap();
+    let mp = &files
+        .iter()
+        .find(|f| f.filename == "src/messagepack.rs")
+        .unwrap()
+        .content;
+    assert!(mp.contains("pub fn encode_case_one("));
+    assert!(!mp.contains("pub fn encode_tagged("));
+    // When only the union is a component, the case remains available for validation.
+    ir.schemas["CaseOne"].is_component = false;
+    let err = generate_from_toml(&ir, STANDALONE_MESSAGEPACK)
+        .unwrap_err()
+        .to_string();
     assert!(
         err.contains("discriminator") && err.contains("kind"),
         "{err}"
@@ -2429,7 +2714,7 @@ fn orchestrator_rejects_non_default_transport_config_on_unadopted_generators() {
     for (section, toml_src) in [
         ("http", "[http]\nformats = [\"json\", \"messagepack\"]\n"),
         ("http", "[http]\nenabled = false\n"),
-        ("messagepack", "[messagepack]\nexports = [\"Record\"]\n"),
+        ("messagepack", "[messagepack]\nenabled = true\n"),
         (
             "websocket",
             "[websocket.channels.records]\npath = \"/ws\"\nreceives = \"Record\"\nsubprotocols = { json = \"v1\" }\n",
@@ -2437,9 +2722,9 @@ fn orchestrator_rejects_non_default_transport_config_on_unadopted_generators() {
     ] {
         let parsed: ConfigFile = toml::from_str(toml_src).unwrap();
         for generator in [
-            GeneratorType::TypeScriptFetch,
             GeneratorType::GoHttp,
-            GeneratorType::PythonHttpx,
+            GeneratorType::JavaOkhttp,
+            GeneratorType::KotlinOkhttp,
         ] {
             let config = Config {
                 input: fixture.to_string_lossy().into_owned(),
@@ -2473,20 +2758,9 @@ fn reqwest_and_ureq_support_orthogonal_http_websocket_and_messagepack_layouts() 
         lower(parse_content_yaml(include_str!("../fixtures/valid/http-messagepack.yaml")).unwrap())
             .unwrap();
 
-    // 1. Standalone MessagePack exports (`[http] enabled = false`) drop HTTP client deps on both.
+    // 1. Standalone MessagePack drops HTTP client deps on both.
     for backend in [GeneratorType::RustReqwest, GeneratorType::RustUreq] {
-        let files = generate_for_backend(
-            backend,
-            &mp_ir,
-            r#"
-            [http]
-            enabled = false
-
-            [messagepack]
-            exports = ["Record"]
-            "#,
-        )
-        .unwrap();
+        let files = generate_for_backend(backend, &mp_ir, STANDALONE_MESSAGEPACK).unwrap();
         let manifest: toml::Table = files
             .iter()
             .find(|f| f.filename == "Cargo.toml")
@@ -2578,7 +2852,7 @@ components:
         formats = ["json", "messagepack"]
 
         [messagepack]
-        exports = ["Record"]
+        enabled = true
 
         [websocket]
         enabled = true
@@ -2886,8 +3160,6 @@ info:
 paths: {}
 components:
   schemas:
-    ItemInto: {type: string}
-    ItemFrom: {type: string}
     Item:
       type: object
       required: [id]
@@ -2959,7 +3231,53 @@ components:
       properties:
         id: { type: integer }
 "#;
-    let ir = lower(parse_content_yaml(profile_spec).unwrap()).unwrap();
+    let mut ir = lower(parse_content_yaml(profile_spec).unwrap()).unwrap();
+
+    // Model the named roots and their non-component dependencies separately.
+    // Each failing shape must keep its own diagnostic instead of falling back
+    // to an unrelated supported component in this shared fixture.
+    for (root, reason) in [
+        ("Node", "recursive reference to \"Node\""),
+        ("HugeIntEnum", "interoperable integer range"),
+        ("FloatEnum", "only string and integer enums"),
+        ("Untagged", "outside the current MessagePack profile"),
+        ("Combined", "outside the current MessagePack profile"),
+        (
+            "OpenTagged",
+            "additionalProperties in a tagged case is not supported",
+        ),
+        (
+            "InferredTagged",
+            "tagged wire adapter, which is outside the MessagePack profile",
+        ),
+    ] {
+        for schema in ir.schemas.values_mut() {
+            schema.is_component = schema.name == root;
+        }
+        let error = generate_from_toml(&ir, STANDALONE_MESSAGEPACK)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(root) && error.contains(reason),
+            "{root}: expected {reason:?} in {error}"
+        );
+    }
+
+    // Conflicting public entry points are not unsupported schemas. Report the
+    // collision rather than silently choosing the first matching component.
+    for schema in ir.schemas.values_mut() {
+        schema.is_component = matches!(schema.name.as_str(), "MyItem" | "my_item");
+    }
+    let error = generate_from_toml(&ir, STANDALONE_MESSAGEPACK)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("duplicate Rust MessagePack function name"),
+        "{error}"
+    );
+
+    ir.schemas.retain(|name, _| name == "Item");
+    ir.schemas["Item"].is_component = true;
 
     for (label, cfg_toml, expected) in [
         (
@@ -2971,66 +3289,6 @@ components:
             "duplicate http.formats",
             "[http]\nformats = [\"json\", \"json\"]\n",
             "duplicate format",
-        ),
-        (
-            "unknown export",
-            "[messagepack]\nexports = [\"DoesNotExist\"]\n",
-            "unknown component schema \"DoesNotExist\"",
-        ),
-        (
-            "duplicate export",
-            "[messagepack]\nexports = [\"Item\", \"Item\"]\n",
-            "duplicate MessagePack export \"Item\"",
-        ),
-        (
-            "recursive schema",
-            "[messagepack]\nexports = [\"Node\"]\n",
-            "recursive reference to \"Node\"",
-        ),
-        (
-            "out-of-range integer enum",
-            "[messagepack]\nexports = [\"HugeIntEnum\"]\n",
-            "interoperable integer range",
-        ),
-        (
-            "number enum",
-            "[messagepack]\nexports = [\"FloatEnum\"]\n",
-            "only string and integer enums",
-        ),
-        (
-            "untagged union",
-            "[messagepack]\nexports = [\"Untagged\"]\n",
-            "outside the current MessagePack profile",
-        ),
-        (
-            "intersection",
-            "[messagepack]\nexports = [\"Combined\"]\n",
-            "outside the current MessagePack profile",
-        ),
-        (
-            "additionalProperties inside tagged case",
-            "[messagepack]\nexports = [\"OpenTagged\"]\n",
-            "additionalProperties in a tagged case is not supported",
-        ),
-        (
-            "non-native tagged wire union (shared outer properties)",
-            "[messagepack]\nexports = [\"InferredTagged\"]\n",
-            "tagged wire adapter, which is outside the MessagePack profile",
-        ),
-        (
-            "public encoder collides with streaming encoder",
-            "[messagepack]\nexports = [\"Item\", \"ItemInto\"]\n",
-            "encode_item_into",
-        ),
-        (
-            "public decoder collides with streaming decoder",
-            "[messagepack]\nexports = [\"ItemFrom\", \"Item\"]\n",
-            "decode_item_from",
-        ),
-        (
-            "duplicate snake_case MessagePack function name",
-            "[messagepack]\nexports = [\"MyItem\", \"my_item\"]\n",
-            "duplicate Rust MessagePack function name",
         ),
         (
             "duplicate PascalCase WebSocket channel name",
@@ -3085,6 +3343,11 @@ components:
             "[messagepack]\nexport = [\"Item\"]\n",
             "unknown field `export`",
         ),
+        (
+            "explicit MessagePack schema lists are not supported",
+            "[messagepack]\nexports = [\"Item\"]\n",
+            "unknown field `exports`",
+        ),
     ] {
         let err = toml::from_str::<ConfigFile>(bad_toml)
             .expect_err(&format!("{label} should fail TOML parse"))
@@ -3116,8 +3379,10 @@ components:
         - $ref: '#/components/schemas/WrapA'
         - $ref: '#/components/schemas/WrapB'
 "#;
-    let ext_ir = lower(parse_content_yaml(external_tagged).unwrap()).unwrap();
-    let err = generate_from_toml(&ext_ir, "[messagepack]\nexports = [\"ExternalChoice\"]\n")
+    let mut ext_ir = lower(parse_content_yaml(external_tagged).unwrap()).unwrap();
+    ext_ir.schemas["WrapA"].is_component = false;
+    ext_ir.schemas["WrapB"].is_component = false;
+    let err = generate_from_toml(&ext_ir, STANDALONE_MESSAGEPACK)
         .unwrap_err()
         .to_string();
     assert!(

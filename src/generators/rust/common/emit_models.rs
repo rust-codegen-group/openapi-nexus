@@ -191,7 +191,12 @@ pub(super) fn generate_model_files_with_messagepack(
         else {
             continue;
         };
-        let stem = schema.name.to_snake_case();
+        let mut stem = schema.name.to_snake_case();
+        if stem == "mod" || !Rust::new().is_usable_field_name(&stem) {
+            // `mod.rs` belongs to the barrel. `crate`, `self` and `super`
+            // cannot be raw identifiers even when escaped by the renderer.
+            stem.push('_');
+        }
         let filename = format!("{stem}.rs");
         mod_entries.push(stem);
 
@@ -224,8 +229,16 @@ pub(super) fn generate_model_files_with_messagepack(
     {
         files.push(runtime_file);
     }
-    for entry in &mod_entries {
-        mod_content.push_str(&format!("mod {entry};\npub use {entry}::*;\n"));
+    if !mod_entries.is_empty() {
+        let exports = sigil_quote!(RustLang {
+            $for(entry in &mod_entries) {
+                mod $N(entry);
+                pub use $N(entry)::*;
+            }
+        })
+        .and_then(|block| block.render_standalone(&Rust::new(), 100))
+        .map_err(|source| GeneratorError::emission(ArtifactKind::Model, "models/mod.rs", source))?;
+        mod_content.push_str(&exports);
     }
     files.push(FileInfo::model("mod.rs".to_string(), mod_content));
 
@@ -643,11 +656,12 @@ fn emit_enum(
     fsb = fsb.add_import(ImportSpec::named("serde", "Deserialize"));
     fsb = fsb.add_import(ImportSpec::named("serde", "Serialize"));
 
-    let mut variants: Vec<(String, String)> = Vec::new();
-    for v in &en.values {
-        let s = v.value.as_str()?;
-        variants.push((string_enum_variant(s), s.to_string()));
-    }
+    let values = en
+        .values
+        .iter()
+        .map(|v| v.value.as_str())
+        .collect::<Option<Vec<_>>>()?;
+    let variants = string_enum_variants(&values);
 
     let body = sigil_quote!(RustLang {
         $if(schema.description.is_some()) {
@@ -656,7 +670,7 @@ fn emit_enum(
         $attr(derive_attr("Debug, Clone, PartialEq, Eq, Serialize, Deserialize", extra))
         pub enum $N(name.as_str()) {
             $for((variant, wire) in variants.iter()) {
-                #[serde(rename = $S(wire))]
+                #[serde(rename = $S(*wire))]
                 $N(variant.as_str()),
             }
         }
@@ -844,9 +858,17 @@ pub(crate) fn alias_representation(
     }
 }
 
-/// The Rust variant for a string enum value.
-pub(crate) fn string_enum_variant(value: &str) -> String {
-    value.to_pascal_case()
+/// Allocate the same valid, distinct Rust names in model and wire order.
+pub(crate) fn string_enum_variants<'a>(values: &[&'a str]) -> Vec<(String, &'a str)> {
+    let mut used = HashSet::new();
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, &value)| {
+            let variant = super::tagged_wire::tagged_variant_identifier(value, index, &mut used);
+            (variant, value)
+        })
+        .collect()
 }
 
 /// The Rust variant for an integer enum value.
@@ -1048,13 +1070,29 @@ fn build_integer_enum_display(name: &str) -> Option<CodeBlock> {
     .ok()
 }
 
-fn build_string_enum_display(name: &str, variants: &[(String, String)]) -> Option<CodeBlock> {
+// Preserve existing `write!` semantics for doubled braces. An unmatched brace
+// would instead be parsed as a formatting directive or fail compilation.
+fn needs_literal_display(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    while let Some(byte) = bytes.next() {
+        if matches!(byte, b'{' | b'}') && bytes.next() != Some(byte) {
+            return true;
+        }
+    }
+    false
+}
+
+fn build_string_enum_display(name: &str, variants: &[(String, &str)]) -> Option<CodeBlock> {
     sigil_quote!(RustLang {
         impl std::fmt::Display for $N(name) {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 match self {
                     $for((variant, wire_value) in variants.iter()) {
-                        $N(name)::$N(variant.as_str()) => write!(f, $S(wire_value)),
+                        $if(needs_literal_display(wire_value)) {
+                            $N(name)::$N(variant.as_str()) => f.write_str($S(*wire_value)),
+                        } $else {
+                            $N(name)::$N(variant.as_str()) => write!(f, $S(*wire_value)),
+                        }
                     }
                 }
             }

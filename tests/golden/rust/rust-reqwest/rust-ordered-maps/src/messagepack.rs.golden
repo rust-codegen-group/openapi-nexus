@@ -22,10 +22,11 @@ pub(crate) fn encode_input_into(writer: &mut crate::messagepack_runtime::Writer,
     if !value.when_false.is_missing() {
         len += 1;
     }
-    writer.write_map_len(len)?;
+    writer.enter_map(len)?;
     writer.write_string("choices")?;
-    writer.write_map(&value.choices, crate::messagepack_runtime::Writer::write_string).map_err(|error| error.at_field("choices"))?;
+    {let entries = &value.choices; if let Some(key) = ["z"].into_iter().find(|key| !entries.contains_key(*key)) {Err(crate::error::Error::MissingField(key))} else {writer.write_map(entries, crate::messagepack_runtime::Writer::write_string)}}.map_err(|error| error.at_field("choices"))?;
     writer.write_optional_nullable_field("when_false", &value.when_false, crate::messagepack_runtime::Writer::write_string)?;
+    writer.leave_container();
     Ok(())
 }
 
@@ -42,7 +43,7 @@ Error> {
                 if decoded_0.is_some() {
                     return Err(Error::DuplicateField("choices".to_owned()));
                 }
-                decoded_0 = Some(reader.read_map(crate::messagepack_runtime::Reader::read_string).map_err(|error| error.at_field("choices"))?);
+                decoded_0 = Some(reader.read_map(crate::messagepack_runtime::Reader::read_string).and_then(|entries|{if!entries.contains_key("z") {return Err(crate::error::Error::MissingField("z"));} Ok(entries)}).map_err(|error| error.at_field("choices"))?);
             }
             "when_false" => {
                 if decoded_1.is_some() {
@@ -79,11 +80,15 @@ pub(crate) fn encode_open_record_into(writer: &mut crate::messagepack_runtime::W
     value: &crate::models::OpenRecord) -> Result<(), Error> {
     crate::messagepack_runtime::Writer::check_additional_keys(
     &["name"], &value.additional_properties,)?;
+    if!value.additional_properties.contains_key("a") {
+        return Err(Error::MissingField("a"));
+    }
     let len = 1usize + value.additional_properties.len();
-    writer.write_map_len(len)?;
+    writer.enter_map(len)?;
     writer.write_string("name")?;
     writer.write_string(&value.name).map_err(|error| error.at_field("name"))?;
     writer.write_additional_entries(&value.additional_properties, |w, item| w.write_map(item, crate::messagepack_runtime::Writer::write_integer))?;
+    writer.leave_container();
     Ok(())
 }
 
@@ -106,6 +111,9 @@ Error> {
         }
     }
     reader.leave_container();
+    if!additional_properties.contains_key("a") {
+        return Err(Error::MissingField("a"));
+    }
     let output = crate::models::OpenRecord {
         name: decoded_0.ok_or(Error::MissingField("name"))?,
         additional_properties,

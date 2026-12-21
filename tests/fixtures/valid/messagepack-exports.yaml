@@ -10,6 +10,27 @@ components:
     PayloadBytes:
       type: string
       format: binary
+    NamedMap:
+      type: object
+      required: [id]
+      additionalProperties: {type: integer}
+    MapHolder:
+      type: object
+      required: [values]
+      properties:
+        values:
+          type: object
+          required: [id]
+          additionalProperties: {type: integer}
+    MaybeChild:
+      type: [object, 'null']
+      required: [id]
+      properties:
+        id: {type: integer}
+    Family:
+      type: object
+      properties:
+        child: {$ref: '#/components/schemas/MaybeChild'}
     Packet:
       type: object
       additionalProperties: false

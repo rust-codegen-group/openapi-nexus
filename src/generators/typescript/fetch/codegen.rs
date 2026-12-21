@@ -14,6 +14,8 @@ use crate::codegen::NamingConvention;
 use crate::codegen::traits::code_generator::CodeGenerator;
 use crate::codegen::traits::file_writer::{FileInfo, FileWriter};
 use crate::codegen::{GeneratorType, Language};
+use crate::config::TransportConfig;
+use crate::generators::messagepack::ExportPlan;
 use crate::generators::request_inputs::{
     RequestInputModel, RequestInputPlan, plan_multipart_request_inputs,
 };
@@ -24,6 +26,7 @@ use crate::ir::types::IrSpec;
 #[derive(Debug, Clone)]
 pub struct TypeScriptFetchCodeGenerator {
     config: TypeScriptFetchConfig,
+    transport: TransportConfig,
 }
 
 impl TypeScriptFetchCodeGenerator {
@@ -34,7 +37,14 @@ impl TypeScriptFetchCodeGenerator {
     pub fn new(config: toml::value::Table) -> Self {
         Self {
             config: TypeScriptFetchConfig::from(config),
+            transport: TransportConfig::default(),
         }
+    }
+
+    /// Configure standalone MessagePack exports alongside or instead of JSON HTTP.
+    pub fn with_transport(mut self, transport: TransportConfig) -> Self {
+        self.transport = transport;
+        self
     }
 
     /// Generate filename based on naming convention
@@ -242,6 +252,15 @@ impl TypeScriptFetchCodeGenerator {
     /// Generate ALL files from the IR spec.
     fn generate_ir(&self, ir: &IrSpec) -> Result<Vec<FileInfo>, GeneratorError> {
         let mut files = Vec::new();
+        let wire_ir = crate::generators::messagepack::wire_models(ir, &self.transport);
+        if let Some(exports) = ExportPlan::build(&wire_ir, &self.transport)? {
+            files.extend(super::messagepack::files(&exports, &self.config.indent)?);
+            if !self.transport.http.enabled {
+                files.extend(self.generate_project_files_from_ir(ir, false, false)?);
+                return Ok(files);
+            }
+        }
+
         let plan = TypeScriptPlan::new(ir, self.emit_flags());
         self.validate_selection_config(&plan)?;
         let ir = plan.ir();
@@ -271,7 +290,7 @@ impl TypeScriptFetchCodeGenerator {
         let has_apis = !ir.operations.is_empty();
         let has_models =
             ir.schemas.values().any(|s| s.is_component) || !request_inputs.models().is_empty();
-        files.extend(self.generate_project_files_from_ir(ir, has_apis, has_models));
+        files.extend(self.generate_project_files_from_ir(ir, has_apis, has_models)?);
 
         Ok(files)
     }
@@ -322,7 +341,7 @@ impl TypeScriptFetchCodeGenerator {
         ir: &crate::ir::types::IrSpec,
         has_apis: bool,
         has_models: bool,
-    ) -> Vec<FileInfo> {
+    ) -> Result<Vec<FileInfo>, GeneratorError> {
         let mut files = Vec::new();
 
         if self.config.generate_package {
@@ -332,13 +351,13 @@ impl TypeScriptFetchCodeGenerator {
                 files.push(self.generate_tsconfig_esm_from_config());
             }
             if self.config.toolchain == Toolchain::Vp {
-                files.push(self.generate_vite_config());
+                files.push(self.generate_vite_config()?);
             }
         }
 
-        files.push(self.generate_main_index_from_ir(ir, has_apis, has_models));
+        files.push(self.generate_main_index_from_ir(ir, has_apis, has_models)?);
 
-        files
+        Ok(files)
     }
 
     /// Generate package.json from IR info.
@@ -395,6 +414,17 @@ impl TypeScriptFetchCodeGenerator {
 
         if let Some(license_name) = license {
             package_json["license"] = serde_json::Value::String(license_name);
+        }
+
+        if self.transport.messagepack.enabled {
+            let (main, types) = match self.config.toolchain {
+                Toolchain::Tsc => ("./dist/messagepack.js", "./dist/messagepack.d.ts"),
+                Toolchain::Vp => ("./dist/messagepack.mjs", "./dist/messagepack.d.mts"),
+            };
+            package_json["exports"]["./messagepack"] = serde_json::json!({
+                "types": types,
+                "default": main,
+            });
         }
 
         if self.config.include_build_scripts {
@@ -468,29 +498,47 @@ impl TypeScriptFetchCodeGenerator {
     }
 
     /// Generate vite.config.ts for vite-plus toolchain.
-    fn generate_vite_config(&self) -> FileInfo {
-        let content = r#"import { defineConfig } from 'vite-plus';
-
-export default defineConfig({
-  fmt: {
-    singleQuote: true,
-    ignorePatterns: ['dist/**'],
-  },
-  lint: {
-    options: {
-      typeAware: true,
-      typeCheck: true,
-    },
-    ignorePatterns: ['node_modules', 'dist'],
-  },
-  pack: {
-    entry: ['index.ts'],
-    dts: true,
-    format: ['esm'],
-  },
-});
-"#;
-        FileInfo::project("vite.config.ts".to_string(), content.to_string())
+    fn generate_vite_config(&self) -> Result<FileInfo, GeneratorError> {
+        const FILE: &str = "vite.config.ts";
+        let entries = ["index.ts"].into_iter().chain(
+            self.transport
+                .messagepack
+                .enabled
+                .then_some("messagepack.ts"),
+        );
+        let render = || {
+            use super::layout::block_object;
+            let fmt = block_object(&[
+                sigil_quote!(TypeScript { singleQuote: true })?,
+                sigil_quote!(TypeScript { ignorePatterns: [$S("dist/**")] })?,
+            ])?;
+            let options = block_object(&[
+                sigil_quote!(TypeScript { typeAware: true })?,
+                sigil_quote!(TypeScript { typeCheck: true })?,
+            ])?;
+            let lint = block_object(&[
+                sigil_quote!(TypeScript { options: $C(options) })?,
+                sigil_quote!(TypeScript { ignorePatterns: [$S("node_modules"), $S("dist")] })?,
+            ])?;
+            let pack = block_object(&[
+                sigil_quote!(TypeScript { entry: [$for(entry in entries; separator = ", ") { $S(entry) }] })?,
+                sigil_quote!(TypeScript { dts: true })?,
+                sigil_quote!(TypeScript { format: [$S("esm")] })?,
+            ])?;
+            let config = block_object(&[
+                sigil_quote!(TypeScript { fmt: $C(fmt) })?,
+                sigil_quote!(TypeScript { lint: $C(lint) })?,
+                sigil_quote!(TypeScript { pack: $C(pack) })?,
+            ])?;
+            FileSpec::builder_with(FILE, TypeScript::new().with_indent("  "))
+                .add_import(ImportSpec::named("vite-plus", "defineConfig"))
+                .add_code(sigil_quote!(TypeScript { export default defineConfig($C(config)); })?)
+                .build()?
+                .render(100)
+        };
+        let content = render()
+            .map_err(|source| GeneratorError::emission(ArtifactKind::Project, FILE, source))?;
+        Ok(FileInfo::project(FILE.into(), content))
     }
 
     /// Generate main index.ts from IR.
@@ -499,16 +547,29 @@ export default defineConfig({
         ir: &crate::ir::types::IrSpec,
         has_apis: bool,
         has_models: bool,
-    ) -> FileInfo {
-        let mut exports = vec!["export * from './runtime/runtime';".to_string()];
-        if has_apis {
-            exports.push("export * from './apis';".to_string());
-        }
-        if has_models {
-            exports.push("export * from './models';".to_string());
-        }
-
-        render_index_file(&ir.info, "index.ts", &exports)
+    ) -> Result<FileInfo, GeneratorError> {
+        const FILE: &str = "index.ts";
+        let modules = if self.transport.http.enabled {
+            let mut modules = vec!["./runtime/runtime"];
+            modules.extend(has_apis.then_some("./apis"));
+            modules.extend(has_models.then_some("./models"));
+            modules
+        } else {
+            vec!["./messagepack.js"]
+        };
+        // sigil-stitch 0.7.8 treats a bare wildcard as a prefix operator (`*from`).
+        let exports = sigil_quote!(TypeScript {
+            $for(module in modules) { export $L("*") from $S(module); }
+        })
+        .and_then(|exports| {
+            FileSpec::builder_with(FILE, TypeScript::new())
+                .add_code(exports)
+                .build()?
+                .render(100)
+        })
+        .map_err(|source| GeneratorError::emission(ArtifactKind::Project, FILE, source))?;
+        let header = super::project_files::render_file_header(&ir.info);
+        Ok(FileInfo::project(FILE.into(), format!("{header}{exports}")))
     }
 }
 
@@ -520,7 +581,7 @@ fn ts_property_name(name: &str) -> String {
     }
 }
 
-fn is_js_identifier(name: &str) -> bool {
+pub(super) fn is_js_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
         Some(c) if c == '_' || c == '$' || c.is_ascii_alphabetic() => {}

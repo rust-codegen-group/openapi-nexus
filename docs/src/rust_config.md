@@ -3,7 +3,9 @@
 All three Rust backends support the top-level `[http]`, `[websocket]`, and
 `[messagepack]` settings described in [Transports and Wire Formats](transports_and_formats.md).
 HTTP and WebSocket calls are asynchronous in `rust-aioduct` and `rust-reqwest`
-and synchronous in `rust-ureq`. Standalone codecs are synchronous in all three.
+and synchronous in `rust-ureq`. Set `[messagepack] enabled = true` to generate
+synchronous standalone codecs for every supported component schema. HTTP and
+WebSocket payloads do not require this switch.
 
 Use `[rust-aioduct.aioduct]` for aioduct-specific features.
 
@@ -183,7 +185,11 @@ extra keys or to arbitrary JSON values.
 
 If you construct `RustGeneratorConfig` directly in Rust, add
 `map_type: Default::default()` to exhaustive struct literals to keep `HashMap`.
-Existing TOML files need no migration.
+Omitting `map_type` keeps the default `HashMap`.
+
+Standalone MessagePack codecs use the same setting. With HTTP disabled,
+`[messagepack] enabled = true` discovers all supported components; no
+`indexmap` dependency is added if none of the emitted types uses a dictionary.
 
 In `indexmap` mode the generated crate uses `indexmap` 2 with `serde` and
 `std` (for the default hasher). JSON clients use `serde_json` 1.0.113 or newer

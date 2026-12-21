@@ -199,6 +199,7 @@ fn ir_dependencies_cover_all_model_kinds_and_type_wrappers() {
             "EnumDeclaration",
             IrSchemaKind::Enum(IrEnum {
                 value_type: IrEnumValueType::String,
+                format: None,
                 values: vec![IrEnumValue {
                     value: json!("#/components/schemas/EnumData"),
                     description: None,

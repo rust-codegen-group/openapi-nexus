@@ -460,6 +460,19 @@ fn decodes_all_messagepack_integer_and_length_wire_encodings() {
         Err(Error::IntegerOutOfRange)
     ));
 
+    // An integer marker still has to be interoperable when the schema says `number`.
+    for (marker, n) in [(0xcf, (1_i64 << 53) + 1), (0xd3, -(1_i64 << 53) - 1)] {
+        let mut bytes = vec![marker];
+        bytes.extend_from_slice(&n.to_be_bytes());
+        assert!(matches!(
+            field_error(
+                decode_scalars(&scalars_with("ratio", &bytes)).unwrap_err(),
+                "ratio"
+            ),
+            Error::IntegerOutOfRange
+        ));
+    }
+
     // i32 boundaries (`small` field).
     let mut min_i32 = vec![0xd2];
     min_i32.extend_from_slice(&i32::MIN.to_be_bytes());

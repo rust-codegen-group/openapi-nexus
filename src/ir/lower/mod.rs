@@ -36,6 +36,7 @@ where
 
 mod error;
 pub use error::LowerError;
+pub(crate) use names::SchemaNames;
 
 /// Lower a parsed OpenAPI spec (any supported version) into the IR.
 pub fn lower(parsed: ParsedSpec) -> Result<IrSpec, LowerError> {

@@ -185,6 +185,61 @@ fn messagepack_dictionaries_follow_the_same_order_as_json() {
 }
 
 #[test]
+fn messagepack_requires_inline_dictionary_keys_in_both_modes() {
+    let choices = fixmap(&[("a", b"\xa1x")]);
+    let missing = fixmap(&[("choices", &choices)]);
+    let mut input: Input = from_str(REQUEST).unwrap();
+    input.choices.retain(|key, _| key != "z");
+    for error in [
+        decode_input(&missing).unwrap_err(),
+        encode_input(&input).unwrap_err(),
+    ] {
+        assert!(matches!(error, Error::Field { name: "choices", source }
+            if matches!(source.as_ref(), Error::MissingField("z"))));
+    }
+
+    let mut input: sorted::Input = from_str(REQUEST).unwrap();
+    input.choices.retain(|key, _| key != "z");
+    for error in [
+        sorted_wire::decode_input(&missing).unwrap_err(),
+        sorted_wire::encode_input(&input).unwrap_err(),
+    ] {
+        assert!(
+            matches!(error, SortedError::Field { name: "choices", source }
+            if matches!(source.as_ref(), SortedError::MissingField("z")))
+        );
+    }
+}
+
+#[test]
+fn messagepack_requires_named_record_extras_in_both_modes() {
+    // A nested "a" is not the required top-level additional property.
+    let nested = fixmap(&[("a", b"\x01")]);
+    let missing = fixmap(&[("name", b"\xa3row"), ("z", &nested)]);
+    let mut record: OpenRecord = from_str(RECORD).unwrap();
+    record.additional_properties.retain(|key, _| key != "a");
+    assert!(matches!(
+        decode_open_record(&missing),
+        Err(Error::MissingField("a"))
+    ));
+    assert!(matches!(
+        encode_open_record(&record),
+        Err(Error::MissingField("a"))
+    ));
+
+    let mut record: sorted::OpenRecord = from_str(RECORD).unwrap();
+    record.additional_properties.retain(|key, _| key != "a");
+    assert!(matches!(
+        sorted_wire::decode_open_record(&missing),
+        Err(SortedError::MissingField("a"))
+    ));
+    assert!(matches!(
+        sorted_wire::encode_open_record(&record),
+        Err(SortedError::MissingField("a"))
+    ));
+}
+
+#[test]
 fn messagepack_preserves_duplicate_key_errors_in_both_modes() {
     let duplicate = fixmap(&[("z", b"\xa1x"), ("a", b"\xa1y"), ("z", b"\xa1z")]);
     let request = fixmap(&[("choices", &duplicate)]);
@@ -197,7 +252,12 @@ fn messagepack_preserves_duplicate_key_errors_in_both_modes() {
         if matches!(source.as_ref(), SortedError::DuplicateField(key) if key == "z"))
     );
 
-    let extras = fixmap(&[("name", b"\xa3row"), ("z", b"\x80"), ("z", b"\x80")]);
+    let extras = fixmap(&[
+        ("name", b"\xa3row"),
+        ("a", b"\x80"),
+        ("z", b"\x80"),
+        ("z", b"\x80"),
+    ]);
     assert!(matches!(decode_open_record(&extras), Err(Error::DuplicateField(key)) if key == "z"));
     assert!(
         matches!(sorted_wire::decode_open_record(&extras), Err(SortedError::DuplicateField(key)) if key == "z")

@@ -1,5 +1,5 @@
 [messagepack]
-exports = ["Input", "OpenRecord"]
+enabled = true
 
 [rust-aioduct]
 crate_name = "rust-ordered-maps"

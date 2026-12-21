@@ -23,7 +23,7 @@ pub fn generate_project_files(
         operations,
         request_inputs,
         include_upload_file,
-        "httpx>=0.27",
+        &["httpx>=0.27"],
         std::iter::empty(),
     )
 }

@@ -53,6 +53,8 @@ impl RustReqwestCodeGenerator {
 
     fn generate_ir(&self, ir: &IrSpec) -> Result<Vec<FileInfo>, GeneratorError> {
         let config = self.config.as_ref().map_err(MapTypeRejection::error)?;
+        let wire_ir = crate::generators::messagepack::wire_models(ir, &self.transport);
+        let ir = wire_ir.as_ref();
         let header = project_files::render_file_header(&ir.info);
         let crate_name = project_files::crate_name(config, &ir.info);
         let plan = TransportPlan::build(ir, &self.transport, config)?;
@@ -99,6 +101,7 @@ impl RustReqwestCodeGenerator {
                 ir,
                 config,
                 plan.channels(),
+                &plan.adapters,
                 &header,
             )?);
         }

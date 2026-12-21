@@ -1,0 +1,15 @@
+[package]
+name = "messagepack-interop"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[[test]]
+name = "wire"
+path = "wire.rs"
+
+[dev-dependencies]
+message-pack-exports-fixture = { path = "rust-aioduct" }

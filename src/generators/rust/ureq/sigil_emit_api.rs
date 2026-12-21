@@ -11,6 +11,7 @@ use crate::generators::rust::common::emit_api::{
     try_emit_multipart_parts,
 };
 use crate::generators::rust::common::messagepack::{self, HttpHeaderStyle};
+use crate::generators::rust::common::transport::AdapterNames;
 use crate::ir::types::IrTypeExpr;
 
 /// Backend configuration for ureq (synchronous, no extra generics).
@@ -26,13 +27,15 @@ pub fn ureq_backend_config() -> RustBackendConfig {
 
 /// Emit the ureq-specific method body for an operation.
 pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
-    emit_method_body_with(plan, None, None).expect("ureq method body builds")
+    emit_method_body_with(plan, None, None, &AdapterNames::default())
+        .expect("ureq method body builds")
 }
 
 pub(super) fn emit_method_body_with(
     plan: &OpPlan<'_>,
     body_override: Option<&BodyBinding>,
     messagepack: Option<&HttpOperation<'_>>,
+    adapters: &AdapterNames,
 ) -> Result<CodeBlock, SigilStitchError> {
     let OpPlan {
         op,
@@ -148,10 +151,10 @@ pub(super) fn emit_method_body_with(
     if is_body_method || force_body {
         if let Some(body) = body {
             if body.required {
-                emit_body_send(&mut b, body, messagepack)?;
+                emit_body_send(&mut b, body, messagepack, adapters)?;
             } else {
                 let mut encoded = CodeBlock::builder();
-                emit_body_send(&mut encoded, body, messagepack)?;
+                emit_body_send(&mut encoded, body, messagepack, adapters)?;
                 let name = body.var_name.as_str();
                 b.add_code(resp_decl());
                 b.add_code(sigil_quote!(Rust {
@@ -170,7 +173,7 @@ pub(super) fn emit_method_body_with(
     }
     let read_body =
         sigil_quote!(RustLang { resp.into_body().read_to_vec().map_err(Error::Transport) })?;
-    ResponseBodyBytes::Slice.emit_dispatch(&mut b, plan, messagepack, read_body)?;
+    ResponseBodyBytes::Slice.emit_dispatch(&mut b, plan, messagepack, adapters, read_body)?;
 
     b.build()
 }
@@ -179,6 +182,7 @@ fn emit_body_send(
     b: &mut sigil_stitch::code_block::CodeBlockBuilder,
     body: &BodyBinding,
     messagepack: Option<&HttpOperation<'_>>,
+    adapters: &AdapterNames,
 ) -> Result<(), SigilStitchError> {
     let name = body.var_name.as_str();
     let media = body.media_type.as_str();
@@ -214,6 +218,7 @@ fn emit_body_send(
                 name,
                 media_type,
                 HttpHeaderStyle::InfallibleHeader,
+                adapters,
             )?);
             sigil_quote!(Rust { req.send(request_payload) })?
         }

@@ -7,13 +7,24 @@ use crate::error::Error;
 
 pub use crate::messagepack_runtime::ResponseFormat;
 
+/// Encode `BinaryCommand` into MessagePack bytes.
+pub fn encode_binary_command(value: &crate::models::BinaryCommand) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_binary_command_into)
+}
+
+/// Decode `BinaryCommand` from MessagePack bytes.
+pub fn decode_binary_command(bytes: &[u8]) -> Result<crate::models::BinaryCommand, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_binary_command_from)
+}
+
 #[allow(dead_code)]
 pub(crate) fn encode_binary_command_into(writer: &mut crate::messagepack_runtime::Writer,
     value: &crate::models::BinaryCommand) -> Result<(), Error> {
     let len = 1usize;
-    writer.write_map_len(len)?;
+    writer.enter_map(len)?;
     writer.write_string("bytes")?;
     writer.write_binary(&value.bytes).map_err(|error| error.at_field("bytes"))?;
+    writer.leave_container();
     Ok(())
 }
 
@@ -40,6 +51,54 @@ Error> {
     reader.leave_container();
     let output = crate::models::BinaryCommand {
         bytes: decoded_0.ok_or(Error::MissingField("bytes"))?,
+    };
+    Ok(output)
+}
+
+/// Encode `JsonCommand` into MessagePack bytes.
+pub fn encode_json_command(value: &crate::models::JsonCommand) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_json_command_into)
+}
+
+/// Decode `JsonCommand` from MessagePack bytes.
+pub fn decode_json_command(bytes: &[u8]) -> Result<crate::models::JsonCommand, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_json_command_from)
+}
+
+#[allow(dead_code)]
+pub(crate) fn encode_json_command_into(writer: &mut crate::messagepack_runtime::Writer,
+    value: &crate::models::JsonCommand) -> Result<(), Error> {
+    let len = 1usize;
+    writer.enter_map(len)?;
+    writer.write_string("text")?;
+    writer.write_string(&value.text).map_err(|error| error.at_field("text"))?;
+    writer.leave_container();
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_json_command_from(reader: &mut crate::messagepack_runtime::Reader<'_>) -> Result<crate::models::JsonCommand,
+Error> {
+    let len = reader.enter_map()?;
+    let mut decoded_0 = None;
+    let mut unknown = crate::messagepack_runtime::UnknownKeySet::new();
+    for _ in 0..len {
+        match reader.read_key_str()? {
+            "text" => {
+                if decoded_0.is_some() {
+                    return Err(Error::DuplicateField("text".to_owned()));
+                }
+                decoded_0 = Some(reader.read_string().map_err(|error| error.at_field("text"))?);
+            }
+            key => {
+                unknown.insert(key)?;
+                reader.skip_value()?;
+            }
+        }
+    }
+    reader.leave_container();
+    let output = crate::models::JsonCommand {
+        text: decoded_0.ok_or(Error::MissingField("text"))?,
     };
     Ok(output)
 }
@@ -85,11 +144,12 @@ pub(crate) fn encode_server_event_into(writer: &mut crate::messagepack_runtime::
         }
         => {
             let len = 2usize;
-            writer.write_map_len(len)?;
+            writer.enter_map(len)?;
             writer.write_string("kind")?;
             writer.write_string("record-added")?;
             writer.write_string("record")?;
             encode_server_record_into(writer, field_0).map_err(|error| error.at_field("record"))?;
+            writer.leave_container();
             Ok(())
         }
         crate::models::ServerEvent::Heartbeat {
@@ -97,11 +157,12 @@ pub(crate) fn encode_server_event_into(writer: &mut crate::messagepack_runtime::
         }
         => {
             let len = 2usize;
-            writer.write_map_len(len)?;
+            writer.enter_map(len)?;
             writer.write_string("kind")?;
             writer.write_string("heartbeat")?;
             writer.write_string("seq")?;
             writer.write_integer(field_0).map_err(|error| error.at_field("seq"))?;
+            writer.leave_container();
             Ok(())
         }
     }
@@ -179,6 +240,16 @@ Error> {
     Ok(output)
 }
 
+/// Encode `ServerKind` into MessagePack bytes.
+pub fn encode_server_kind(value: &crate::models::ServerKind) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_server_kind_into)
+}
+
+/// Decode `ServerKind` from MessagePack bytes.
+pub fn decode_server_kind(bytes: &[u8]) -> Result<crate::models::ServerKind, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_server_kind_from)
+}
+
 #[allow(dead_code)]
 pub(crate) fn encode_server_kind_into(writer: &mut crate::messagepack_runtime::Writer,
     value: &crate::models::ServerKind) -> Result<(), Error> {
@@ -200,15 +271,26 @@ Error> {
     }
 }
 
+/// Encode `ServerProblem` into MessagePack bytes.
+pub fn encode_server_problem(value: &crate::models::ServerProblem) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_server_problem_into)
+}
+
+/// Decode `ServerProblem` from MessagePack bytes.
+pub fn decode_server_problem(bytes: &[u8]) -> Result<crate::models::ServerProblem, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_server_problem_from)
+}
+
 #[allow(dead_code)]
 pub(crate) fn encode_server_problem_into(writer: &mut crate::messagepack_runtime::Writer,
     value: &crate::models::ServerProblem) -> Result<(), Error> {
     let len = 2usize;
-    writer.write_map_len(len)?;
+    writer.enter_map(len)?;
     writer.write_string("code")?;
     writer.write_integer(&value.code).map_err(|error| error.at_field("code"))?;
     writer.write_string("detail")?;
     writer.write_string(&value.detail).map_err(|error| error.at_field("detail"))?;
+    writer.leave_container();
     Ok(())
 }
 
@@ -264,7 +346,7 @@ pub(crate) fn encode_server_record_into(writer: &mut crate::messagepack_runtime:
     if !value.label.is_missing() {
         len += 1;
     }
-    writer.write_map_len(len)?;
+    writer.enter_map(len)?;
     writer.write_string("box")?;
     writer.write_integer(&value.r#box).map_err(|error| error.at_field("box"))?;
     writer.write_string("id")?;
@@ -280,6 +362,7 @@ pub(crate) fn encode_server_record_into(writer: &mut crate::messagepack_runtime:
     writer.write_nullable(&value.revision, crate::messagepack_runtime::Writer::write_integer).map_err(|error| error.at_field("revision"))?;
     writer.write_string("weights")?;
     writer.write_map(&value.weights, crate::messagepack_runtime::Writer::write_integer).map_err(|error| error.at_field("weights"))?;
+    writer.leave_container();
     Ok(())
 }
 
@@ -362,6 +445,54 @@ Error> {
         ratio: decoded_5.ok_or(Error::MissingField("ratio"))?,
         revision: decoded_6.ok_or(Error::MissingField("revision"))?,
         weights: decoded_7.ok_or(Error::MissingField("weights"))?,
+    };
+    Ok(output)
+}
+
+/// Encode `ServerStatus` into MessagePack bytes.
+pub fn encode_server_status(value: &crate::models::ServerStatus) -> Result<Vec<u8>, Error> {
+    crate::messagepack_runtime::encode(value, encode_server_status_into)
+}
+
+/// Decode `ServerStatus` from MessagePack bytes.
+pub fn decode_server_status(bytes: &[u8]) -> Result<crate::models::ServerStatus, Error> {
+    crate::messagepack_runtime::decode(bytes, decode_server_status_from)
+}
+
+#[allow(dead_code)]
+pub(crate) fn encode_server_status_into(writer: &mut crate::messagepack_runtime::Writer,
+    value: &crate::models::ServerStatus) -> Result<(), Error> {
+    let len = 1usize;
+    writer.enter_map(len)?;
+    writer.write_string("ready")?;
+    writer.write_boolean(&value.ready).map_err(|error| error.at_field("ready"))?;
+    writer.leave_container();
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_server_status_from(reader: &mut crate::messagepack_runtime::Reader<'_>) -> Result<crate::models::ServerStatus,
+Error> {
+    let len = reader.enter_map()?;
+    let mut decoded_0 = None;
+    let mut unknown = crate::messagepack_runtime::UnknownKeySet::new();
+    for _ in 0..len {
+        match reader.read_key_str()? {
+            "ready" => {
+                if decoded_0.is_some() {
+                    return Err(Error::DuplicateField("ready".to_owned()));
+                }
+                decoded_0 = Some(reader.read_boolean().map_err(|error| error.at_field("ready"))?);
+            }
+            key => {
+                unknown.insert(key)?;
+                reader.skip_value()?;
+            }
+        }
+    }
+    reader.leave_container();
+    let output = crate::models::ServerStatus {
+        ready: decoded_0.ok_or(Error::MissingField("ready"))?,
     };
     Ok(output)
 }

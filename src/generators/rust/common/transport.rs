@@ -17,7 +17,7 @@ use super::runtime::append_shared_runtime;
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::config::{TransportConfig, UnknownFieldsPolicy, WireFormat};
 use crate::generators::messagepack::{
-    HttpFormatPolicy, HttpOperation, Plan, Shape, plan_http_with_policy,
+    ExportRejection, HttpFormatPolicy, HttpOperation, Plan, plan_http_with_policy,
 };
 use crate::generators::request_inputs::{RequestInputPlan, plan_multipart_request_inputs};
 use crate::generators::websocket::{Channel, plan_channels};
@@ -29,6 +29,7 @@ use crate::ir::types::{IrEnumValueType, IrOperation, IrSchemaKind, IrSpec};
 pub(in crate::generators::rust) struct TransportPlan<'a> {
     map_type: RustMapType,
     exports: BTreeSet<&'a str>,
+    pub(in crate::generators::rust) adapters: AdapterNames,
     plan: Plan<'a>,
     unknown_fields: UnknownFieldsPolicy,
     http_format_mode: HttpFormatMode,
@@ -43,8 +44,7 @@ impl<'a> TransportPlan<'a> {
         config: &RustGeneratorConfig,
     ) -> Result<Self, GeneratorError> {
         let http_policy = validate_http_formats(transport)?;
-        let mut plan = Plan::new(ir);
-        let exports = plan_exports(ir, &mut plan, &transport.messagepack.exports)?;
+        let mut plan = Plan::new(ir).with_tagged_adapters(non_native_tagged_unions(ir, config));
         let http = if transport.http.enabled {
             plan_http_with_policy(&mut plan, &ir.operations, http_policy).map_err(|reason| {
                 GeneratorError::Invalid {
@@ -63,6 +63,11 @@ impl<'a> TransportPlan<'a> {
                 reason,
             }
         })?;
+        let exports = if transport.messagepack.enabled {
+            plan.discover_components()?
+        } else {
+            BTreeSet::new()
+        };
         // A bodyless-only API can have no codec roots and still exclude JSON.
         let http_format_mode = if !http_policy.messagepack {
             HttpFormatMode::JsonOnly
@@ -71,54 +76,32 @@ impl<'a> TransportPlan<'a> {
         } else {
             HttpFormatMode::MessagePackOnly
         };
-        let planned = Self {
+        let mut stems = BTreeSet::new();
+        let mut adapters = AdapterNames::default();
+        for name in plan.shapes().keys() {
+            let stem = name.to_snake_case();
+            if exports.contains(name) {
+                adapters.public.insert(format!("encode_{stem}"));
+                adapters.public.insert(format!("decode_{stem}"));
+            }
+            if !stems.insert(stem) {
+                return Err(ExportRejection::RustCollision {
+                    origin: plan.origin_of(name).unwrap_or("MessagePack schema").into(),
+                    schema: (*name).into(),
+                }
+                .into());
+            }
+        }
+        Ok(Self {
             map_type: config.map_type,
             exports,
+            adapters,
             plan,
             unknown_fields: transport.messagepack.unknown_fields,
             http_format_mode,
             http,
             channels,
-        };
-        planned.check_rust_representation(ir, config)?;
-        Ok(planned)
-    }
-
-    fn check_rust_representation(
-        &self,
-        ir: &IrSpec,
-        config: &RustGeneratorConfig,
-    ) -> Result<(), GeneratorError> {
-        let mut names = BTreeSet::new();
-        let non_native = non_native_tagged_unions(ir, config);
-        for (name, shape) in self.plan.shapes() {
-            let origin = self.plan.origin_of(name).unwrap_or("MessagePack schema");
-            let stem = name.to_snake_case();
-            let adapters = [format!("encode_{stem}_into"), format!("decode_{stem}_from")];
-            let exports = self
-                .is_export_root(name)
-                .then(|| [format!("encode_{stem}"), format!("decode_{stem}")]);
-            for function in adapters.into_iter().chain(exports.into_iter().flatten()) {
-                if !names.insert(function.clone()) {
-                    return Err(unsupported(
-                        origin,
-                        format!(
-                            "duplicate Rust MessagePack function name {function:?} for schema {name:?}"
-                        ),
-                    ));
-                }
-            }
-            if matches!(shape, Shape::Tagged { .. }) && non_native.contains(*name) {
-                return Err(unsupported(
-                    origin,
-                    format!(
-                        "{name}: the Rust model for this tagged union uses the tagged wire \
-                         adapter, which is outside the MessagePack profile"
-                    ),
-                ));
-            }
-        }
-        Ok(())
+        })
     }
 
     /// Emit models and derive the crate layout and multipart request input plan
@@ -175,7 +158,7 @@ impl<'a> TransportPlan<'a> {
         };
 
         let layout = CrateLayout {
-            // A scoped export may exclude every dictionary in the source spec.
+            // All source dictionaries may belong to unsupported components.
             map_type: if models.serde.dictionary {
                 self.map_type
             } else {
@@ -268,6 +251,30 @@ impl<'a> TransportPlan<'a> {
     }
 }
 
+/// Public functions always begin with `encode_` or `decode_`. A leading
+/// underscore moves only a colliding private adapter out of that namespace.
+#[derive(Default)]
+pub(in crate::generators::rust) struct AdapterNames {
+    public: BTreeSet<String>,
+}
+
+impl AdapterNames {
+    fn private(&self, mut name: String) -> String {
+        if self.public.contains(&name) {
+            name.insert(0, '_');
+        }
+        name
+    }
+
+    pub(super) fn encoder(&self, schema: &str) -> String {
+        self.private(format!("encode_{}_into", schema.to_snake_case()))
+    }
+
+    pub(super) fn decoder(&self, schema: &str) -> String {
+        self.private(format!("decode_{}_from", schema.to_snake_case()))
+    }
+}
+
 fn validate_http_formats(transport: &TransportConfig) -> Result<HttpFormatPolicy, GeneratorError> {
     let mut http_policy = HttpFormatPolicy {
         json: false,
@@ -296,33 +303,6 @@ fn validate_http_formats(transport: &TransportConfig) -> Result<HttpFormatPolicy
     Ok(http_policy)
 }
 
-fn plan_exports<'a>(
-    ir: &'a IrSpec,
-    plan: &mut Plan<'a>,
-    exports: &[String],
-) -> Result<BTreeSet<&'a str>, GeneratorError> {
-    let mut roots = BTreeSet::new();
-    for name in exports {
-        if !ir
-            .schemas
-            .get(name)
-            .is_some_and(|schema| schema.is_component)
-        {
-            return Err(invalid_config(format!("unknown component schema {name:?}")));
-        }
-        let origin = format!("MessagePack export {name:?}");
-        let root = plan
-            .require_with_origin(name, &origin)
-            .map_err(|reason| unsupported(&origin, reason))?;
-        if !roots.insert(root) {
-            return Err(invalid_config(format!(
-                "duplicate MessagePack export {name:?}"
-            )));
-        }
-    }
-    Ok(roots)
-}
-
 pub(in crate::generators::rust) fn schema_model_type(
     ir: &IrSpec,
     config: &RustGeneratorConfig,
@@ -335,14 +315,6 @@ pub(in crate::generators::rust) fn schema_model_type(
         return config.map_type.qualified_type(expr, ir);
     }
     TypeName::qualified("crate::models", &name.to_pascal_case())
-}
-
-fn unsupported(origin: &str, reason: String) -> GeneratorError {
-    GeneratorError::Invalid {
-        artifact: ArtifactKind::Model,
-        name: origin.to_owned(),
-        reason,
-    }
 }
 
 pub(in crate::generators::rust) fn invalid_config(reason: impl Into<String>) -> GeneratorError {
@@ -360,11 +332,11 @@ mod tests {
     use crate::ir::lower::lower;
     use crate::parser::parse_content_yaml;
 
-    fn model_layout(spec: &str, exports: &[&str]) -> CrateLayout {
+    fn model_layout(spec: &str, messagepack: bool) -> CrateLayout {
         let ir = lower(parse_content_yaml(spec).unwrap()).unwrap();
         let mut transport = TransportConfig::default();
         transport.http.enabled = false;
-        transport.messagepack.exports = exports.iter().map(|name| (*name).to_owned()).collect();
+        transport.messagepack.enabled = messagepack;
         let config = RustGeneratorConfig::default();
         let plan = TransportPlan::build(&ir, &transport, &config).unwrap();
         let (_, _, layout) = plan
@@ -374,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn model_dependencies_ignore_comments_wire_names_and_unselected_schemas() {
+    fn model_dependencies_ignore_comments_wire_names_and_unsupported_schemas() {
         let spec = r#"openapi: 3.1.0
 info: {title: serde_json, version: '1'}
 paths: {}
@@ -389,10 +361,10 @@ components:
       type: array
       items: {}
 "#;
-        let selected = model_layout(spec, &["Record"]);
+        let selected = model_layout(spec, true);
         assert!(!selected.needs_serde_json_in_models);
         assert!(!selected.serde_runtime);
-        assert!(model_layout(spec, &[]).needs_serde_json_in_models);
+        assert!(model_layout(spec, false).needs_serde_json_in_models);
     }
 
     #[test]
@@ -419,7 +391,7 @@ components:
         payload: {payload}
 "#
             );
-            let layout = model_layout(&spec, &[]);
+            let layout = model_layout(&spec, false);
             assert!(layout.serde_runtime);
             assert_eq!(layout.needs_serde_json_in_models, needs_json, "{payload}");
         }
@@ -435,7 +407,7 @@ components:
             let spec = format!(
                 "openapi: 3.1.0\ninfo: {{title: Models, version: '1'}}\npaths: {{}}\ncomponents:\n  schemas:\n    Item: {schema}\n"
             );
-            let layout = model_layout(&spec, &[]);
+            let layout = model_layout(&spec, false);
             assert!(layout.needs_serde_json_in_models, "{schema}");
             assert!(!layout.serde_runtime, "{schema}");
         }

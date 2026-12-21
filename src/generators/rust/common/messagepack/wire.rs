@@ -19,10 +19,10 @@ use crate::config::UnknownFieldsPolicy;
 use crate::generators::messagepack::{Field, Plan, Record, Shape, TaggedCase, Value};
 use crate::generators::rust::common::config::{RustGeneratorConfig, RustMapType};
 use crate::generators::rust::common::emit_models::{
-    AliasRepresentation, alias_representation, integer_enum_variant, string_enum_variant,
+    AliasRepresentation, alias_representation, integer_enum_variant, string_enum_variants,
     tagged_case_field_names, tagged_union_variants,
 };
-use crate::generators::rust::common::transport::{TransportPlan, schema_model_type};
+use crate::generators::rust::common::transport::{AdapterNames, TransportPlan, schema_model_type};
 use crate::generators::rust::common::{field_names::FieldNames, project_files::with_header};
 use crate::generators::{ArtifactKind, GeneratorError, type_application};
 use crate::ir::types::{IrSchemaKind, IrSpec};
@@ -33,10 +33,24 @@ pub(super) enum WireDirection {
     Decode,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum WireScope {
-    Local,
-    Qualified,
+#[derive(Clone, Copy)]
+pub(super) enum WireScope<'a> {
+    Local(&'a AdapterNames),
+    Qualified(&'a AdapterNames),
+}
+
+impl WireScope<'_> {
+    fn adapter(self, name: &str, direction: WireDirection) -> Result<CodeBlock, SigilStitchError> {
+        let (Self::Local(names) | Self::Qualified(names)) = self;
+        let method = match direction {
+            WireDirection::Encode => names.encoder(name),
+            WireDirection::Decode => names.decoder(name),
+        };
+        match self {
+            Self::Local(_) => sigil_quote!(Rust { $N(method) }),
+            Self::Qualified(_) => sigil_quote!(Rust { crate::messagepack::$N(method) }),
+        }
+    }
 }
 
 pub(in crate::generators::rust) fn emit_files(
@@ -60,7 +74,7 @@ pub(in crate::generators::rust) fn emit_files(
         for (name, shape) in plan.schema_plan().shapes() {
             let model = schema_model_type(ir, config, name);
             if plan.is_export_root(name) {
-                for adapter in public_exports(name, &model)? {
+                for adapter in public_exports(name, &model, &plan.adapters)? {
                     file = file.add_function(adapter);
                 }
             }
@@ -121,9 +135,15 @@ fn streaming_adapters(
     model: &TypeName,
     shape: &Shape<'_>,
 ) -> Result<[FunSpec; 2], SigilStitchError> {
-    let stem = name.to_snake_case();
     let (encode_body, decode_body) = match shape {
-        Shape::Alias(alias) => alias_adapters(ir, config, name, model, alias)?,
+        Shape::Alias(alias) => alias_adapters(
+            ir,
+            config,
+            name,
+            model,
+            alias,
+            WireScope::Local(&plan.adapters),
+        )?,
         Shape::Record(record) => record_adapters(plan, model, record)?,
         Shape::StringEnum(values) => string_enum_adapters(model, values)?,
         Shape::IntegerEnum(values) => integer_enum_adapters(model, values)?,
@@ -135,7 +155,7 @@ fn streaming_adapters(
         }
     };
     let allow_dead_code = AnnotationSpec::new("allow").arg("dead_code");
-    let encode = FunSpec::builder(&format!("encode_{stem}_into"))
+    let encode = FunSpec::builder(&plan.adapters.encoder(name))
         .annotate(allow_dead_code.clone())
         .visibility(Visibility::PublicCrate)
         .add_param(writer_param())
@@ -146,7 +166,7 @@ fn streaming_adapters(
         .returns(vec![result(TypeName::primitive("()"))])
         .body(encode_body)
         .build()?;
-    let decode = FunSpec::builder(&format!("decode_{stem}_from"))
+    let decode = FunSpec::builder(&plan.adapters.decoder(name))
         .annotate(allow_dead_code)
         .visibility(Visibility::PublicCrate)
         .add_param(reader_param())
@@ -162,6 +182,7 @@ fn alias_adapters(
     name: &str,
     model: &TypeName,
     alias: &Value<'_>,
+    scope: WireScope<'_>,
 ) -> Result<(CodeBlock, CodeBlock), SigilStitchError> {
     let schema = &ir.schemas[name];
     let IrSchemaKind::Alias(expr) = &schema.kind else {
@@ -169,27 +190,17 @@ fn alias_adapters(
     };
     match alias_representation(schema, expr, config) {
         AliasRepresentation::Newtype => {
-            let decode_inner = decode_expr(alias, "reader", WireScope::Local)?;
+            let decode_inner = decode_expr(alias, "reader", scope)?;
             Ok((
-                encode_expr(
-                    alias,
-                    "writer",
-                    sigil_quote!(Rust { &value.0 })?,
-                    WireScope::Local,
-                )?,
+                encode_expr(alias, "writer", sigil_quote!(Rust { &value.0 })?, scope)?,
                 sigil_quote!(Rust {
                     $C(decode_inner).map($T(model.clone()))
                 })?,
             ))
         }
         AliasRepresentation::TypeAlias | AliasRepresentation::Suppressed => Ok((
-            encode_expr(
-                alias,
-                "writer",
-                sigil_quote!(Rust { value })?,
-                WireScope::Local,
-            )?,
-            decode_expr(alias, "reader", WireScope::Local)?,
+            encode_expr(alias, "writer", sigil_quote!(Rust { value })?, scope)?,
+            decode_expr(alias, "reader", scope)?,
         )),
     }
 }
@@ -205,30 +216,28 @@ fn record_adapters(
         .iter()
         .map(|field| WireField::new(plan.schema_plan(), field, names.allocate(field.wire)))
         .collect::<Vec<_>>();
-    let encode = encode_record(&fields, record.additional.as_ref())?;
-    let decode = decode_record(
-        plan.unknown_fields(),
-        model,
-        &fields,
-        record.additional.as_ref(),
-    )?;
+    let scope = WireScope::Local(&plan.adapters);
+    let encode = encode_record(&fields, record, scope)?;
+    let decode = decode_record(plan.unknown_fields(), model, &fields, record, scope)?;
     Ok((encode, decode))
 }
 
 fn encode_record(
     fields: &[WireField<'_>],
-    additional: Option<&Value<'_>>,
+    record: &Record<'_>,
+    scope: WireScope<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
+    let additional = record.additional.as_ref();
     let EncodeFieldParts {
         optional_increments,
         writes,
-    } = encode_fields(fields, None)?;
+    } = encode_fields(fields, None, scope)?;
     let required_count = fields.len() - optional_increments.len();
     let keys: Vec<&str> = fields.iter().map(|field| field.wire).collect();
     let has_additional = additional.is_some();
     let additional_write: Vec<CodeBlock> = additional
         .map(|value| {
-            let item_fn = adapt_fn(value, WireDirection::Encode, WireScope::Local)?;
+            let item_fn = adapt_fn(value, WireDirection::Encode, scope)?;
             sigil_quote!(Rust {
                 writer.write_additional_entries(&value.additional_properties, $C(item_fn))?;
             })
@@ -246,7 +255,8 @@ fn encode_record(
     sigil_quote!(Rust {
         $if(fields.is_empty() && !has_additional) {
             let _ = value;
-            writer.write_map_len(0)?;
+            writer.enter_map(0)?;
+            writer.leave_container();
             Ok(())
         } $else {
             $if(has_additional) {
@@ -254,6 +264,11 @@ fn encode_record(
                     &[$for(key in &keys; separator = ", ") { $S(*key) }],
                     &value.additional_properties,
                 )?;
+                $for(key in &record.required_extra) {
+                    if !value.additional_properties.contains_key($S(*key)) {
+                        return Err(Error::MissingField($S(*key)));
+                    }
+                }
             }
             $if(has_optional) {
                 let mut len = $C(len_expr);
@@ -261,9 +276,10 @@ fn encode_record(
             } $else {
                 let len = $C(len_expr);
             }
-            writer.write_map_len(len)?;
+            writer.enter_map(len)?;
             $C_each(writes)
             $C_each(additional_write)
+            writer.leave_container();
             Ok(())
         }
     })
@@ -273,8 +289,10 @@ fn decode_record(
     unknown_fields: UnknownFieldsPolicy,
     model: &TypeName,
     fields: &[WireField<'_>],
-    additional: Option<&Value<'_>>,
+    record: &Record<'_>,
+    scope: WireScope<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
+    let additional = record.additional.as_ref();
     let has_additional = additional.is_some();
     let reject = unknown_fields == UnknownFieldsPolicy::Reject && !has_additional;
     let track_unknown = !reject && !has_additional;
@@ -284,14 +302,14 @@ fn decode_record(
         decls,
         arms: match_arms,
         mut members,
-    } = decode_field_parts(fields)?;
+    } = decode_field_parts(fields, scope)?;
     if has_additional {
         members.push(sigil_quote!(Rust {
             additional_properties,
         })?);
     }
     let catch_all = if let Some(extra_value) = additional {
-        let item_fn = adapt_fn(extra_value, WireDirection::Decode, WireScope::Local)?;
+        let item_fn = adapt_fn(extra_value, WireDirection::Decode, scope)?;
         sigil_quote!(Rust {
             key => reader.insert_entry(&mut additional_properties, key, $C(item_fn))?,
         })?
@@ -336,6 +354,11 @@ fn decode_record(
             }
         }
         reader.leave_container();
+        $for(key in &record.required_extra) {
+            if !additional_properties.contains_key($S(*key)) {
+                return Err(Error::MissingField($S(*key)));
+            }
+        }
         let output = $T(model.clone()) {
             $C_each(members)
         };
@@ -363,8 +386,9 @@ fn tagged_adapters(
             .zip(symbols)
             .map(|(field, symbol)| WireField::new(plan.schema_plan(), field, symbol))
             .collect::<Vec<_>>();
+        let scope = WireScope::Local(&plan.adapters);
         encode_arms.push(encode_tagged_case(
-            model, field, case.tag, variant, &fields,
+            model, field, case.tag, variant, &fields, scope,
         )?);
         decode_arms.push(decode_tagged_case(
             model,
@@ -373,6 +397,7 @@ fn tagged_adapters(
             variant,
             &fields,
             plan.unknown_fields(),
+            scope,
         )?);
     }
     let encode = sigil_quote!(Rust {
@@ -401,6 +426,7 @@ fn encode_tagged_case(
     tag: &str,
     variant: &str,
     fields: &[WireField<'_>],
+    scope: WireScope<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
     let locals: Vec<String> = (0..fields.len())
         .map(|index| format!("field_{index}"))
@@ -409,7 +435,7 @@ fn encode_tagged_case(
     let EncodeFieldParts {
         optional_increments,
         writes,
-    } = encode_fields(fields, Some(&locals))?;
+    } = encode_fields(fields, Some(&locals), scope)?;
     let required_count = fields.len() - optional_increments.len() + 1;
     let base_len_literal = format!("{required_count}usize");
     let has_optional = !optional_increments.is_empty();
@@ -421,9 +447,10 @@ fn encode_tagged_case(
     sigil_quote!(Rust {
         $if(unit) {
             $T(model.clone())::$N(variant) => {
-                writer.write_map_len(1)?;
+                writer.enter_map(1)?;
                 writer.write_string($S(field))?;
                 writer.write_string($S(tag))?;
+                writer.leave_container();
                 Ok(())
             }
         } $else {
@@ -436,10 +463,11 @@ fn encode_tagged_case(
                 } $else {
                     let len = $L(base_len_literal.as_str());
                 }
-                writer.write_map_len(len)?;
+                writer.enter_map(len)?;
                 writer.write_string($S(field))?;
                 writer.write_string($S(tag))?;
                 $C_each(writes)
+                writer.leave_container();
                 Ok(())
             }
         }
@@ -453,6 +481,7 @@ fn decode_tagged_case(
     variant: &str,
     fields: &[WireField<'_>],
     unknown_fields: UnknownFieldsPolicy,
+    scope: WireScope<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
     let unit = fields.is_empty();
     let reject = unknown_fields == UnknownFieldsPolicy::Reject;
@@ -460,7 +489,7 @@ fn decode_tagged_case(
         decls,
         arms: match_arms,
         members,
-    } = decode_field_parts(fields)?;
+    } = decode_field_parts(fields, scope)?;
     let catch_all = if reject {
         sigil_quote!(Rust {
             key => return Err(Error::UnknownField(key.to_owned())),
@@ -581,6 +610,7 @@ struct EncodeFieldParts {
 fn encode_fields(
     fields: &[WireField<'_>],
     tagged_locals: Option<&[String]>,
+    scope: WireScope<'_>,
 ) -> Result<EncodeFieldParts, SigilStitchError> {
     let mut optional_increments = Vec::new();
     let mut writes = Vec::with_capacity(fields.len());
@@ -604,7 +634,7 @@ fn encode_fields(
         };
         writes.push(match mode {
             FieldMode::Required => {
-                let encoded = encode_expr(value, "writer", input, WireScope::Local)?;
+                let encoded = encode_expr(value, "writer", input, scope)?;
                 sigil_quote!(Rust {
                     writer.write_string($S(*wire))?;
                     $C(encoded).map_err($L("|error|") error.at_field($S(*wire)))?;
@@ -617,12 +647,7 @@ fn encode_fields(
                         len += 1;
                     }
                 })?);
-                let encoded = encode_expr(
-                    value,
-                    "writer",
-                    sigil_quote!(Rust { present })?,
-                    WireScope::Local,
-                )?;
+                let encoded = encode_expr(value, "writer", sigil_quote!(Rust { present })?, scope)?;
                 sigil_quote!(Rust {
                     if let Some(present) = $C(input) {
                         writer.write_string($S(*wire))?;
@@ -637,7 +662,7 @@ fn encode_fields(
                         len += 1;
                     }
                 })?);
-                let encode = adapt_fn(value, WireDirection::Encode, WireScope::Local)?;
+                let encode = adapt_fn(value, WireDirection::Encode, scope)?;
                 sigil_quote!(Rust {
                     writer.write_optional_nullable_field($S(*wire), $C(input), $C(encode))?;
                 })?
@@ -658,7 +683,10 @@ struct DecodeFieldParts {
 
 /// Build local slot declarations, `match` arms, and struct member initializers
 /// for decoding record or tagged-union fields in one pass.
-fn decode_field_parts(fields: &[WireField<'_>]) -> Result<DecodeFieldParts, SigilStitchError> {
+fn decode_field_parts(
+    fields: &[WireField<'_>],
+    scope: WireScope<'_>,
+) -> Result<DecodeFieldParts, SigilStitchError> {
     let mut decls = Vec::with_capacity(fields.len());
     let mut arms = Vec::with_capacity(fields.len());
     let mut members = Vec::with_capacity(fields.len());
@@ -671,11 +699,9 @@ fn decode_field_parts(fields: &[WireField<'_>]) -> Result<DecodeFieldParts, Sigi
         } = field;
         let local = format!("decoded_{index}");
         let decoded = match mode {
-            FieldMode::Required | FieldMode::Optional => {
-                decode_expr(value, "reader", WireScope::Local)?
-            }
+            FieldMode::Required | FieldMode::Optional => decode_expr(value, "reader", scope)?,
             FieldMode::OptionalNullable => {
-                let decode = adapt_fn(value, WireDirection::Decode, WireScope::Local)?;
+                let decode = adapt_fn(value, WireDirection::Decode, scope)?;
                 sigil_quote!(Rust { reader.read_optional_nullable($C(decode)) })?
             }
         };
@@ -713,10 +739,7 @@ fn string_enum_adapters(
     model: &TypeName,
     values: &[&str],
 ) -> Result<(CodeBlock, CodeBlock), SigilStitchError> {
-    let variants: Vec<(String, &str)> = values
-        .iter()
-        .map(|value| (string_enum_variant(value), *value))
-        .collect();
+    let variants = string_enum_variants(values);
     let encode = sigil_quote!(Rust {
         let wire = match value {
             $for((variant, wire) in &variants) {
@@ -761,11 +784,15 @@ fn integer_enum_adapters(
     Ok((encode, decode))
 }
 
-fn public_exports(name: &str, model: &TypeName) -> Result<[FunSpec; 2], SigilStitchError> {
+fn public_exports(
+    name: &str,
+    model: &TypeName,
+    adapters: &AdapterNames,
+) -> Result<[FunSpec; 2], SigilStitchError> {
     let stem = name.to_snake_case();
     let type_name = name.to_pascal_case();
-    let encode_into = format!("encode_{stem}_into");
-    let decode_from = format!("decode_{stem}_from");
+    let encode_into = adapters.encoder(name);
+    let decode_from = adapters.decoder(name);
     let encode_doc = format!("Encode `{type_name}` into MessagePack bytes.");
     let decode_doc = format!("Decode `{type_name}` from MessagePack bytes.");
     let encode = FunSpec::builder(&format!("encode_{stem}"))
@@ -800,12 +827,12 @@ fn public_exports(name: &str, model: &TypeName) -> Result<[FunSpec; 2], SigilSti
 
 fn scalar_runtime_stem(value: &Value<'_>) -> Option<&'static str> {
     match value {
-        Value::Integer => Some("integer"),
-        Value::Number => Some("number"),
+        Value::Integer(_) => Some("integer"),
+        Value::Number(_) => Some("number"),
         Value::String => Some("string"),
         Value::Boolean => Some("boolean"),
         Value::Binary => Some("binary"),
-        Value::Named(_) | Value::Array(_) | Value::Map(_) | Value::Nullable(_) => None,
+        Value::Named(_) | Value::Array(_) | Value::Map(..) | Value::Nullable(_) => None,
     }
 }
 
@@ -815,7 +842,7 @@ fn scalar_runtime_stem(value: &Value<'_>) -> Option<&'static str> {
 pub(super) fn adapt_fn(
     value: &Value<'_>,
     direction: WireDirection,
-    scope: WireScope,
+    scope: WireScope<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
     if let Some(stem) = scalar_runtime_stem(value) {
         return match direction {
@@ -830,20 +857,8 @@ pub(super) fn adapt_fn(
         };
     }
     match value {
-        Value::Named(name) => {
-            let method = match direction {
-                WireDirection::Encode => format!("encode_{}_into", name.to_snake_case()),
-                WireDirection::Decode => format!("decode_{}_from", name.to_snake_case()),
-            };
-            sigil_quote!(Rust {
-                $if(scope == WireScope::Qualified) {
-                    crate::messagepack::$N(method)
-                } $else {
-                    $N(method)
-                }
-            })
-        }
-        Value::Array(_) | Value::Map(_) | Value::Nullable(_) => match direction {
+        Value::Named(name) => scope.adapter(name, direction),
+        Value::Array(_) | Value::Map(..) | Value::Nullable(_) => match direction {
             WireDirection::Encode => {
                 let body = encode_expr(value, "w", sigil_quote!(Rust { item })?, scope)?;
                 // sigil-stitch 0.7.8 tokenizes Rust closure pipes as spaced binary `|` operators.
@@ -854,7 +869,7 @@ pub(super) fn adapt_fn(
                 sigil_quote!(Rust { $L("|r|") $C(body) })
             }
         },
-        Value::Integer | Value::Number | Value::String | Value::Boolean | Value::Binary => {
+        Value::Integer(_) | Value::Number(_) | Value::String | Value::Boolean | Value::Binary => {
             unreachable!("scalars handled above")
         }
     }
@@ -864,7 +879,7 @@ fn encode_expr(
     schema: &Value<'_>,
     writer: &str,
     value: CodeBlock,
-    scope: WireScope,
+    scope: WireScope<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
     if let Some(stem) = scalar_runtime_stem(schema) {
         let method = format!("write_{stem}");
@@ -875,25 +890,29 @@ fn encode_expr(
             let inner_fn = adapt_fn(inner, WireDirection::Encode, scope)?;
             sigil_quote!(Rust { $N(writer).write_array($C(value), $C(inner_fn)) })
         }
-        Value::Map(inner) => {
+        Value::Map(inner, required) => {
             let inner_fn = adapt_fn(inner, WireDirection::Encode, scope)?;
-            sigil_quote!(Rust { $N(writer).write_map($C(value), $C(inner_fn)) })
+            if required.is_empty() {
+                return sigil_quote!(Rust { $N(writer).write_map($C(value), $C(inner_fn)) });
+            }
+            sigil_quote!(Rust {{
+                let entries = $C(value);
+                if let Some(key) = [$for(key in required; separator = ", ") { $S(*key) }].into_iter().find($L("|key|") !entries.contains_key(*key)) {
+                    Err(crate::error::Error::MissingField(key))
+                } else {
+                    $N(writer).write_map(entries, $C(inner_fn))
+                }
+            }})
         }
         Value::Nullable(inner) => {
             let inner_fn = adapt_fn(inner, WireDirection::Encode, scope)?;
             sigil_quote!(Rust { $N(writer).write_nullable($C(value), $C(inner_fn)) })
         }
         Value::Named(name) => {
-            let method = format!("encode_{}_into", name.to_snake_case());
-            sigil_quote!(Rust {
-                $if(scope == WireScope::Qualified) {
-                    crate::messagepack::$N(method)($N(writer), $C(value))
-                } $else {
-                    $N(method)($N(writer), $C(value))
-                }
-            })
+            let method = scope.adapter(name, WireDirection::Encode)?;
+            sigil_quote!(Rust { $C(method)($N(writer), $C(value)) })
         }
-        Value::Integer | Value::Number | Value::String | Value::Boolean | Value::Binary => {
+        Value::Integer(_) | Value::Number(_) | Value::String | Value::Boolean | Value::Binary => {
             unreachable!("scalars handled above")
         }
     }
@@ -902,7 +921,7 @@ fn encode_expr(
 fn decode_expr(
     schema: &Value<'_>,
     reader: &str,
-    scope: WireScope,
+    scope: WireScope<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
     if let Some(stem) = scalar_runtime_stem(schema) {
         let method = format!("read_{stem}");
@@ -913,25 +932,31 @@ fn decode_expr(
             let inner_fn = adapt_fn(inner, WireDirection::Decode, scope)?;
             sigil_quote!(Rust { $N(reader).read_array($C(inner_fn)) })
         }
-        Value::Map(inner) => {
+        Value::Map(inner, required) => {
             let inner_fn = adapt_fn(inner, WireDirection::Decode, scope)?;
-            sigil_quote!(Rust { $N(reader).read_map($C(inner_fn)) })
+            if required.is_empty() {
+                return sigil_quote!(Rust { $N(reader).read_map($C(inner_fn)) });
+            }
+            sigil_quote!(Rust {
+                $N(reader).read_map($C(inner_fn)).and_then($L("|entries|") {
+                    $for(key in required) {
+                        if !entries.contains_key($S(*key)) {
+                            return Err(crate::error::Error::MissingField($S(*key)));
+                        }
+                    }
+                    Ok(entries)
+                })
+            })
         }
         Value::Nullable(inner) => {
             let inner_fn = adapt_fn(inner, WireDirection::Decode, scope)?;
             sigil_quote!(Rust { $N(reader).read_nullable($C(inner_fn)) })
         }
         Value::Named(name) => {
-            let method = format!("decode_{}_from", name.to_snake_case());
-            sigil_quote!(Rust {
-                $if(scope == WireScope::Qualified) {
-                    crate::messagepack::$N(method)($N(reader))
-                } $else {
-                    $N(method)($N(reader))
-                }
-            })
+            let method = scope.adapter(name, WireDirection::Decode)?;
+            sigil_quote!(Rust { $C(method)($N(reader)) })
         }
-        Value::Integer | Value::Number | Value::String | Value::Boolean | Value::Binary => {
+        Value::Integer(_) | Value::Number(_) | Value::String | Value::Boolean | Value::Binary => {
             unreachable!("scalars handled above")
         }
     }
@@ -943,13 +968,14 @@ mod tests {
     use sigil_stitch::lang::rust::Rust;
 
     use super::*;
+    use crate::generators::messagepack::IntegerKind;
 
     #[test]
     fn container_adapt_fn_renders_tight_closure_pipes() {
         let decode_block = adapt_fn(
-            &Value::Nullable(Box::new(Value::Integer)),
+            &Value::Nullable(Box::new(Value::Integer(IntegerKind::Int64))),
             WireDirection::Decode,
-            WireScope::Local,
+            WireScope::Local(&AdapterNames::default()),
         )
         .expect("decode container adapter closure builds");
         assert_rendered!(
@@ -960,9 +986,9 @@ mod tests {
         );
 
         let encode_block = adapt_fn(
-            &Value::Nullable(Box::new(Value::Integer)),
+            &Value::Nullable(Box::new(Value::Integer(IntegerKind::Int64))),
             WireDirection::Encode,
-            WireScope::Local,
+            WireScope::Local(&AdapterNames::default()),
         )
         .expect("encode container adapter closure builds");
         assert_rendered!(

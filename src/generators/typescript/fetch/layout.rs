@@ -834,6 +834,24 @@ pub(super) fn array(items: &[CodeBlock], column: usize) -> Result<CodeBlock, Sig
     ))
 }
 
+/// Oxfmt lays out an array of two or more tuples as a table, with one tuple
+/// per line even when the flattened form would otherwise fit the line width.
+pub(super) fn tuple_rows(
+    items: &[CodeBlock],
+    column: usize,
+) -> Result<CodeBlock, SigilStitchError> {
+    if items.len() < 2 {
+        return array(items, column);
+    }
+    Ok(delimited(
+        sigil_quote!(TypeScript {})?,
+        "[",
+        "]",
+        items,
+        true,
+    ))
+}
+
 pub(super) fn const_value(
     name: &str,
     value: CodeBlock,
@@ -942,6 +960,17 @@ pub(super) fn type_guard(
         CodeNode::Newline,
     ]);
     Ok(header)
+}
+
+/// Keep nested configuration objects expanded, with one property per line.
+pub(super) fn block_object(fields: &[CodeBlock]) -> Result<CodeBlock, SigilStitchError> {
+    Ok(delimited(
+        sigil_quote!(TypeScript {})?,
+        "{",
+        "}",
+        fields,
+        true,
+    ))
 }
 
 /// Render a compact object expression or destructuring pattern. The upper
