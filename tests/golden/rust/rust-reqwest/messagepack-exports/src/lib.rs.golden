@@ -4,7 +4,8 @@
 // MessagePack Exports Fixture — 1.0.0
 
 #![allow(clippy::all)]
-#![allow(unused_imports)]
+mod error;
+pub use error::MessagePackExportsFixtureError;
 
 pub mod models;
 mod serde_runtime;

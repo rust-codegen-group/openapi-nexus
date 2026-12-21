@@ -4,6 +4,9 @@
 // No Response Body API — 1.0.0
 
 #![allow(clippy::all)]
+mod error;
+pub use error::NoResponseBodyApiError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

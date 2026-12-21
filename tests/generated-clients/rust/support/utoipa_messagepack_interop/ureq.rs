@@ -12,16 +12,14 @@ use test_server::spawn_capturing_server as serve_once;
 use tungstenite::Message;
 use tungstenite::accept_hdr;
 use tungstenite::handshake::server::{Request, Response};
-use utoipa_messagepack_fixture::apis::{
-    ConvertCommandError, CreateRecordError, DefaultApi, GetRecordError,
-};
+use utoipa_messagepack_fixture::apis::DefaultApi;
 use utoipa_messagepack_fixture::models::{
     BinaryCommand as ClientBinaryCommand, JsonCommand as ClientJsonCommand,
     ServerEvent as ClientEvent, ServerRecord as ClientRecord,
 };
 use utoipa_messagepack_fixture::runtime::client::Client;
-use utoipa_messagepack_fixture::runtime::error::Error as HttpError;
 use utoipa_messagepack_fixture::websocket::{EventsChannel, SinkChannel};
+use utoipa_messagepack_fixture::{ErrorBody, UtoipaMessagepackFixtureError};
 
 #[test]
 fn utoipa_http_matrix_with_independent_rmp_serde_server() {
@@ -55,13 +53,12 @@ fn utoipa_http_matrix_with_independent_rmp_serde_server() {
         rmp_serde::to_vec_named(&problem).unwrap(),
     );
     let client = Client::new(&url);
-    let CreateRecordError::BadRequest(err) = DefaultApi::new(&client)
+    let err = DefaultApi::new(&client)
         .create_record(&client_record)
-        .unwrap_err()
-    else {
-        panic!("expected 400 BadRequest");
+        .unwrap_err();
+    let Some(Ok(ErrorBody::CreateRecordBadRequest(body))) = err.body() else {
+        panic!("expected 400 BadRequest, got {err:?}");
     };
-    let body = err.body().unwrap();
     assert_eq!((body.code, body.detail.as_str()), (4001, "bad record"));
 
     let (url, _) = serve_once(
@@ -71,11 +68,12 @@ fn utoipa_http_matrix_with_independent_rmp_serde_server() {
     );
     let client = Client::new(&url);
     let err = DefaultApi::new(&client).get_record(1).unwrap_err();
-    assert!(matches!(
-        err,
-        GetRecordError::Transport(HttpError::UnexpectedContentType(Some(ref media)))
-            if media == "application/octet-stream"
-    ));
+    let UtoipaMessagepackFixtureError::Operation { source, .. } = err else {
+        panic!("expected an operation failure, got {err:?}")
+    };
+    assert!(
+        matches!(source.as_ref(), UtoipaMessagepackFixtureError::UnexpectedContentType(Some(media)) if media == "application/octet-stream")
+    );
 
     let binary_reply = BinaryCommand {
         bytes: vec![0xde, 0xad, 0xbe, 0xef],
@@ -116,19 +114,19 @@ fn utoipa_http_matrix_with_independent_rmp_serde_server() {
         rmp_serde::to_vec_named(&problem).unwrap(),
     );
     let client = Client::new(&url);
-    let ConvertCommandError::Default(err) = DefaultApi::new(&client)
+    let err = DefaultApi::new(&client)
         .convert_command_msgpack(
             &None,
             &ClientBinaryCommand {
                 bytes: vec![0x01, 0x02, 0x03],
             },
         )
-        .unwrap_err()
-    else {
-        panic!("expected default error variant");
+        .unwrap_err();
+    assert_eq!(err.status_code(), Some(503));
+    let Some(Ok(ErrorBody::ConvertCommandDefault(problem))) = err.body() else {
+        panic!("expected default error variant, got {err:?}");
     };
-    assert_eq!(err.status_code(), 503);
-    assert_eq!(err.body().unwrap().code, 4001);
+    assert_eq!(problem.code, 4001);
     let req = captured.recv().unwrap();
     assert_eq!(
         req.header("content-type"),
@@ -172,7 +170,9 @@ fn utoipa_http_matrix_with_independent_rmp_serde_server() {
         )
         .unwrap_err();
     assert!(
-        matches!(err, ConvertCommandError::Unexpected(ref api_err) if api_err.status_code() == 304 && api_err.raw_body().is_empty()),
+        err.status_code() == Some(304)
+            && err.raw_body() == Some([].as_slice())
+            && matches!(err.body(), Some(Ok(ErrorBody::Unexpected))),
         "304 on default-body op must bypass decoding into Unexpected, got {err:?}"
     );
 

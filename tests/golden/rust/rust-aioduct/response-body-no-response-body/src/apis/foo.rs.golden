@@ -3,8 +3,8 @@
 //
 // No Response Body API — 1.0.0
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "Foo" tag.
 pub struct FooApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -24,35 +24,40 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> FooApi<'a, R, C> {
         &self,
         foo_id: &str,
         body: &crate::models::FooRequest,
-    ) -> Result<UpdateFooBarResponse, UpdateFooBarError> {
-        let mut path = "/foo/bar".to_string();
-        path = path.replace("{foo_id}", &foo_id.to_string());
-        let mut req = self.client.patch(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = UpdateFooBarResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
+    ) -> Result<UpdateFooBarResponse, Error> {
+        async {
+            let mut path = "/foo/bar".to_string();
+            path = path.replace("{foo_id}", &foo_id.to_string());
+            let mut req = self.client.patch(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    400 => {
-                        let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                        return Err(UpdateFooBarError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::UpdateFooBarBadRequest),
+                            500 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::UpdateFooBarInternalServerError),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes.to_vec()), body)
                     }
-                    500 => {
-                        let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                        return Err(UpdateFooBarError::InternalServerError(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                    }
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(UpdateFooBarError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                    }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "updateFooBar",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = UpdateFooBarResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("updateFooBar"))
     }
 }
 
@@ -61,50 +66,4 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> FooApi<'a, R, C> {
 pub struct UpdateFooBarResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
-}
-
-/// Error from `update_foo_bar`.
-#[derive(Debug)]
-pub enum UpdateFooBarError {
-    BadRequest(ApiError<crate::models::ErrorResponse>),
-    InternalServerError(ApiError<crate::models::ErrorResponse>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for UpdateFooBarError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<UpdateFooBarError> for ApiCallError {
-    fn from(error: UpdateFooBarError) -> Self {
-        match error {
-            UpdateFooBarError::BadRequest(error) => Self::from_api_error("updateFooBar", error),
-            UpdateFooBarError::InternalServerError(error) => Self::from_api_error("updateFooBar", error),
-            UpdateFooBarError::Unexpected(error) => Self::from_api_error("updateFooBar", error),
-            UpdateFooBarError::Transport(error) => Self::from_runtime_error("updateFooBar", error),
-        }
-    }
-}
-
-impl std::fmt::Display for UpdateFooBarError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::InternalServerError(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for UpdateFooBarError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

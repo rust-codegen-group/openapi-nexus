@@ -2,88 +2,87 @@
 
 All three Rust backends support the top-level `[http]`, `[websocket]`, and
 `[messagepack]` settings described in [Transports and Wire Formats](transports_and_formats.md).
-HTTP and WebSocket calls are asynchronous in `rust-reqwest` and `rust-aioduct`
+HTTP and WebSocket calls are asynchronous in `rust-aioduct` and `rust-reqwest`
 and synchronous in `rust-ureq`. Standalone codecs are synchronous in all three.
 
 Use `[rust-aioduct.aioduct]` for aioduct-specific features.
 
 ## Generated Error Handling
 
-Every operation keeps its generated error enum, so callers can match a specific status and use its typed body:
+Import the SDK's error from the crate root. Its name is the final crate name in
+PascalCase followed by `Error`. For example, `typed-error-responses-api` exports
+`TypedErrorResponsesApiError`. The same non-generic type works with `?` across
+HTTP operations, WebSocket channels and standalone MessagePack codecs. Only
+enabled capabilities contribute variants. The SDK implements `Display` and
+`std::error::Error` without an error-derive dependency.
+
+For example, an `aioduct` client can propagate errors from two operations
+without converting or discarding a decoded response body:
 
 ```rust
-match api.create_resource(&request).await {
-    Err(CreateResourceError::NotFound(error)) => {
-        if let Ok(body) = error.body() {
-            println!("missing resource: {}", body.message);
-        }
-    }
-    Err(error) => return Err(error.into()),
-    Ok(response) => use_response(response),
-}
-```
+use typed_error_responses_api::{
+    TypedErrorResponsesApiError, apis::ResourcesApi, models::CreateResourceRequest,
+};
 
-Each operation error also implements `Into<ApiCallError>`. Use the common type when a workflow calls multiple operations and does not need their distinct body types:
-
-```rust
-use generated_sdk::runtime::error::ApiCallError;
-
-async fn run_workflow(
-    api: &ResourcesApi<'_>,
+async fn run_workflow<R: aioduct::RuntimePoll, C: aioduct::ConnectorSend>(
+    api: &ResourcesApi<'_, R, C>,
     request: &CreateResourceRequest,
-    resource_id: &str,
-) -> Result<(), ApiCallError> {
+) -> Result<(), TypedErrorResponsesApiError> {
     api.create_resource(request).await?;
-    api.refresh_resource(resource_id).await?;
+    api.check_no_success_body().await?;
     Ok(())
 }
 ```
 
-`ApiCallError` exposes the operation identifier (generated from the HTTP method and path if the OpenAPI document omits one) and optional HTTP status, native headers, and raw response body. Transport errors and error-body decoding failures remain available through `std::error::Error::source()`.
+### Inspecting an HTTP failure
 
-Conversion consumes the operation-specific error, performs one heap allocation
-for the pointer-sized erased representation, and erases its decoded payload
-type. Operation-specific errors remain inline until conversion. Match the
-operation error before conversion when its decoded payload is needed.
+For clients with HTTP operations, `operation_id()` identifies the originating
+operation when known. `is_transport()` and `is_timeout()` also check failures
+wrapped in `Operation { operation_id, source }`. A non-success HTTP response
+uses `Http(Box<HttpFailure>)` instead. `status_code()`, `headers()` and
+`raw_body()` expose its metadata and bytes. `body()` distinguishes three cases:
 
-### `thiserror`
-
-`thiserror` does not chain two `From` conversions for `?`. A single generic adapter on the application error converts every generated operation error directly:
+| `body()` | Meaning |
+| --- | --- |
+| `Some(Ok(body))` | Inspect the borrowed `ErrorBody` payload. Its typed variants identify the operation and response case. |
+| `Some(Err(cause))` | Reading or decoding the body failed. The status and headers are still available. |
+| `None` | There is no HTTP error response to inspect, for example when sending failed. |
 
 ```rust
-#[derive(Debug, thiserror::Error)]
-#[error("SDK request failed: {source}")]
-struct AppError {
-    #[source]
-    source: ApiCallError,
-}
+use typed_error_responses_api::{ErrorBody, TypedErrorResponsesApiError};
 
-impl<E> From<E> for AppError
-where
-    E: Into<ApiCallError>,
-{
-    fn from(error: E) -> Self {
-        Self {
-            source: error.into(),
+fn report(error: &TypedErrorResponsesApiError) {
+    match error.body() {
+        Some(Ok(ErrorBody::CreateResourceServerError(server))) => {
+            eprintln!("{} (retryable: {})", server.message, server.retryable);
         }
+        Some(Err(cause)) => eprintln!("invalid error body: {cause}"),
+        _ => eprintln!("{error}"),
     }
 }
 ```
 
-Do not also put `#[from]` on the `ApiCallError` field; the generic implementation already includes `ApiCallError` itself.
+`raw_body()` returns `None` when the transport could not read the complete
+body, `Some(&[])` for an empty response, and the original bytes even when
+decoding fails. `is_transport()` and `is_timeout()` inspect the underlying
+read failure too. On aioduct, `Send` retains the native `aioduct::SendError`
+and its request URL. `source()` exposes the underlying `aioduct::Error` one
+level further down the chain.
 
-### SNAFU
+When no declared response matches, `body()` returns
+`Some(Ok(ErrorBody::Unexpected))`. This variant carries no data. Read the
+original bytes from `error.raw_body()` instead.
 
-SNAFU 0.9's generic source conversion provides the same direct `?` behavior:
+`ErrorBody` is response data, not a second error type. Borrow the whole
+`HttpFailure` with `error.response()`. If you own the `Http` variant, call
+`response.into_body()` on its payload to take the decoded body or decoding
+error without cloning. This consumes the response, including the metadata.
 
-```rust
-#[derive(Debug, snafu::Snafu)]
-#[snafu(context(false))]
-struct AppError {
-    #[snafu(source(from(generic)))]
-    source: ApiCallError,
-}
-```
+When matching the `#[non_exhaustive]` SDK error or `ErrorBody` directly,
+include a wildcard arm for future variants. Inspect underlying causes with
+`std::error::Error::source()` rather than parsing messages.
+See [response headers](response_headers.md) and the
+[Rust error migration guide](rust_error_migration.md).
 
 ## Model fields
 
@@ -108,7 +107,9 @@ this feature does not turn it into an arbitrary-precision decimal.
 Clients that already depend on `serde_json` use its parser for buffered numbers.
 Crates without that dependency use Rust's `FromStr` when a caller supplies such
 numbers through Serde, so the last bit can differ from an external parser's
-rounding. No extra dependency is required.
+rounding. This fallback rejects non-finite results at the field's own precision:
+for example, `1e39` fits in `f64` but overflows `f32`. No extra dependency is
+required.
 
 When compatible `allOf` object members share a key that one member declares
 required and nullable, the composed Rust record exposes its fields directly
@@ -261,7 +262,9 @@ dependency = '{ version = "6" }'
 
 ### `crate_name` / `package_name`
 
-Override the generated crate name. Defaults to the spec title converted to kebab-case.
+Override the generated crate name. It defaults to the spec title converted to
+kebab-case. The example below also names the SDK error `MyApiClientError`.
+Set this explicitly to keep imports stable if the spec title changes.
 
 ```toml
 crate_name = "my-api-client"

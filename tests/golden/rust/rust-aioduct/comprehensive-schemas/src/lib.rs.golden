@@ -5,6 +5,9 @@
 // Comprehensive test for all OpenAPI v3.1.2 schema types
 
 #![allow(clippy::all)]
+mod error;
+pub use error::ComprehensiveSchemaTypesExampleError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

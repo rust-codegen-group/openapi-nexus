@@ -4,8 +4,8 @@
 // Utoipa Mixed Types Test — 1.0.0
 // Test fixture covering all schema kinds with utoipa enabled
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "default" tag.
 pub struct DefaultApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -24,127 +24,179 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> DefaultApi<'a, R, C
     pub async fn create_feed(
         &self,
         body: &crate::models::FeedSource,
-    ) -> Result<CreateFeedResponse, CreateFeedError> {
-        let path = "/feeds".to_string();
-        let mut req = self.client.post(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = CreateFeedResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<CreateFeedResponse, Error> {
+        async {
+            let path = "/feeds".to_string();
+            let mut req = self.client.post(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "create_feed",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = CreateFeedResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(CreateFeedError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("create_feed"))
     }
 
     /// Create payment
     pub async fn create_payment(
         &self,
         body: &crate::models::PaymentMethod,
-    ) -> Result<CreatePaymentResponse, CreatePaymentError> {
-        let path = "/payments".to_string();
-        let mut req = self.client.post(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = CreatePaymentResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<CreatePaymentResponse, Error> {
+        async {
+            let path = "/payments".to_string();
+            let mut req = self.client.post(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "create_payment",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = CreatePaymentResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(CreatePaymentError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("create_payment"))
     }
 
     /// List pets
     pub async fn list_pets(
         &self,
         status: &Option<crate::models::PetStatus>,
-    ) -> Result<ListPetsResponse, ListPetsError> {
-        let mut path = "/pets".to_string();
-        let mut query_parts: Vec<(&str, String)> = Vec::new();
-        if let Some(v) = &status {
-            query_parts.push(("status", v.to_string()));
-        }
-        if !query_parts.is_empty() {
-            let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts.iter().map(|(k, v)| (*k, v.as_str()))).finish();
-            path = format!("{}?{}", path, qs);
-        }
-        let req = self.client.get(&path)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = ListPetsResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<ListPetsResponse, Error> {
+        async {
+            let mut path = "/pets".to_string();
+            let mut query_parts: Vec<(&str, String)> = Vec::new();
+            if let Some(v) = &status {
+                query_parts.push(("status", v.to_string()));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            if !query_parts.is_empty() {
+                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts.iter().map(|(k, v)| (*k, v.as_str()))).finish();
+                path = format!("{}?{}", path, qs);
+            }
+            let req = self.client.get(&path)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "list_pets",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let body_bytes = bytes?;
+            let mut result = ListPetsResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(ListPetsError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("list_pets"))
     }
 
     /// Create pet
     pub async fn create_pet(
         &self,
         body: &crate::models::Pet,
-    ) -> Result<CreatePetResponse, CreatePetError> {
-        let path = "/pets".to_string();
-        let mut req = self.client.post(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = CreatePetResponse { status_code, headers: response_headers.clone(), created: None };
-        match status_code {
-            201 => {
-                result.created = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<CreatePetResponse, Error> {
+        async {
+            let path = "/pets".to_string();
+            let mut req = self.client.post(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "create_pet",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = CreatePetResponse { status_code, headers: response_headers, created: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(CreatePetError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                201 => {
+                    result.created = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("create_pet"))
     }
 }
 
@@ -156,92 +208,12 @@ pub struct CreateFeedResponse {
     pub data: Option<crate::models::FeedSource>,
 }
 
-/// Error from `create_feed`.
-#[derive(Debug)]
-pub enum CreateFeedError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for CreateFeedError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<CreateFeedError> for ApiCallError {
-    fn from(error: CreateFeedError) -> Self {
-        match error {
-            CreateFeedError::Unexpected(error) => Self::from_api_error("create_feed", error),
-            CreateFeedError::Transport(error) => Self::from_runtime_error("create_feed", error),
-        }
-    }
-}
-
-impl std::fmt::Display for CreateFeedError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for CreateFeedError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `create_payment`.
 #[derive(Debug)]
 pub struct CreatePaymentResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
     pub data: Option<crate::models::PaymentMethod>,
-}
-
-/// Error from `create_payment`.
-#[derive(Debug)]
-pub enum CreatePaymentError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for CreatePaymentError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<CreatePaymentError> for ApiCallError {
-    fn from(error: CreatePaymentError) -> Self {
-        match error {
-            CreatePaymentError::Unexpected(error) => Self::from_api_error("create_payment", error),
-            CreatePaymentError::Transport(error) => Self::from_runtime_error("create_payment", error),
-        }
-    }
-}
-
-impl std::fmt::Display for CreatePaymentError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for CreatePaymentError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }
 
 /// Response from `list_pets`.
@@ -252,90 +224,10 @@ pub struct ListPetsResponse {
     pub data: Option<Vec<crate::models::Pet>>,
 }
 
-/// Error from `list_pets`.
-#[derive(Debug)]
-pub enum ListPetsError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for ListPetsError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<ListPetsError> for ApiCallError {
-    fn from(error: ListPetsError) -> Self {
-        match error {
-            ListPetsError::Unexpected(error) => Self::from_api_error("list_pets", error),
-            ListPetsError::Transport(error) => Self::from_runtime_error("list_pets", error),
-        }
-    }
-}
-
-impl std::fmt::Display for ListPetsError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for ListPetsError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `create_pet`.
 #[derive(Debug)]
 pub struct CreatePetResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
     pub created: Option<crate::models::Pet>,
-}
-
-/// Error from `create_pet`.
-#[derive(Debug)]
-pub enum CreatePetError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for CreatePetError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<CreatePetError> for ApiCallError {
-    fn from(error: CreatePetError) -> Self {
-        match error {
-            CreatePetError::Unexpected(error) => Self::from_api_error("create_pet", error),
-            CreatePetError::Transport(error) => Self::from_runtime_error("create_pet", error),
-        }
-    }
-}
-
-impl std::fmt::Display for CreatePetError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for CreatePetError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

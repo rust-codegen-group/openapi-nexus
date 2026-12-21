@@ -7,6 +7,9 @@
 // 100-char render width. Ensures PEP 695 parenthesization is correct.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::DiscriminatedUnionWithLongTypeNamesTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

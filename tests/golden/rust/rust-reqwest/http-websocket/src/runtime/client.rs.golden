@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use reqwest::header::HeaderMap;
 
+use crate::error::Error;
 use crate::runtime::auth::Authenticator;
-use crate::runtime::error::Error;
 
 fn default_ws_client() -> reqwest::Client {
     reqwest::Client::builder().http1_only().build().expect("reqwest HTTP/1.1 WebSocket client build")
@@ -75,7 +75,7 @@ impl Client {
 
     /// Send a request and return the response.
     pub async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, Error> {
-        let response = request.send().await.map_err(Error::Network)?;
+        let response = request.send().await.map_err(Error::Transport)?;
         Ok(response)
     }
 

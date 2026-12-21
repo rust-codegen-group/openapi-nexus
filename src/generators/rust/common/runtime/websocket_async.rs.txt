@@ -1,7 +1,3 @@
-fn http(error: impl Into<crate::runtime::error::Error>) -> Error {
-    Error::Http(error.into())
-}
-
 // Erase the upgraded stream type so the channel works across HTTP client releases.
 trait StreamSink:
     Stream<Item = Result<Message, tungstenite::Error>>

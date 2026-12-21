@@ -5,6 +5,9 @@
 // Test fixture for allOf intersection types
 
 #![allow(clippy::all)]
+mod error;
+pub use error::IntersectionTypeAllOfTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

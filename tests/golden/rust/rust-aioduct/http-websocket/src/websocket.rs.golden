@@ -3,9 +3,8 @@
 //
 // HTTP MessagePack Fixture — 1.0.0
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-
-pub use crate::websocket_runtime::Error;
 
 /// Negotiated wire payload format for a multi-format WebSocket channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,8 +43,7 @@ impl EventsChannel {
             Ok(payload) => payload,
             Err(error) => return Some(Err(error)),
         };
-        let decoded = crate::messagepack_runtime::decode(&payload, crate::messagepack::decode_problem_from).map_err(Error::from);
-        Some(decoded)
+        Some(crate::messagepack_runtime::decode(&payload, crate::messagepack::decode_problem_from))
     }
 
     /// Start the closing handshake.
@@ -113,7 +111,7 @@ impl HybridChannel {
                 self.socket.send_binary(payload).await
             }
             WireFormat::Json => {
-                let payload = serde_json::to_string(message)?;
+                let payload = serde_json::to_string(message).map_err(Error::Serialize)?;
                 self.socket.send_text(payload).await
             }
         }
@@ -127,15 +125,14 @@ impl HybridChannel {
                     Ok(payload) => payload,
                     Err(error) => return Some(Err(error)),
                 };
-                let decoded = crate::messagepack_runtime::decode(&payload, crate::messagepack::decode_record_from).map_err(Error::from);
-                Some(decoded)
+                Some(crate::messagepack_runtime::decode(&payload, crate::messagepack::decode_record_from))
             }
             WireFormat::Json => {
                 let payload = match self.socket.receive_text().await? {
                     Ok(payload) => payload,
                     Err(error) => return Some(Err(error)),
                 };
-                Some(serde_json::from_str(&payload).map_err(Error::from))
+                Some(serde_json::from_str(&payload).map_err(Error::Deserialize))
             }
         }
     }
@@ -170,7 +167,7 @@ impl NotificationsChannel {
 
     /// Send one `Status` over the channel.
     pub async fn send(&mut self, message: &crate::models::Status) -> Result<(), Error> {
-        let payload = serde_json::to_string(message)?;
+        let payload = serde_json::to_string(message).map_err(Error::Serialize)?;
         self.socket.send_text(payload).await
     }
 
@@ -180,7 +177,7 @@ impl NotificationsChannel {
             Ok(payload) => payload,
             Err(error) => return Some(Err(error)),
         };
-        Some(serde_json::from_str(&payload).map_err(Error::from))
+        Some(serde_json::from_str(&payload).map_err(Error::Deserialize))
     }
 
     /// Start the closing handshake.
@@ -223,8 +220,7 @@ impl RecordsChannel {
             Ok(payload) => payload,
             Err(error) => return Some(Err(error)),
         };
-        let decoded = crate::messagepack_runtime::decode(&payload, crate::messagepack::decode_record_from).map_err(Error::from);
-        Some(decoded)
+        Some(crate::messagepack_runtime::decode(&payload, crate::messagepack::decode_record_from))
     }
 
     /// Start the closing handshake.

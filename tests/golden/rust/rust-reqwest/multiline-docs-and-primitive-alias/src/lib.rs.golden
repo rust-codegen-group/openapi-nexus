@@ -6,6 +6,9 @@
 // and primitive type alias suppression.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::MultilineDocsError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

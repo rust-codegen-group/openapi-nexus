@@ -5,6 +5,9 @@
 // Test fixture for union types (oneOf) with inline object schemas that should generate named interfaces
 
 #![allow(clippy::all)]
+mod error;
+pub use error::UnionTypeWithInlineObjectsTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

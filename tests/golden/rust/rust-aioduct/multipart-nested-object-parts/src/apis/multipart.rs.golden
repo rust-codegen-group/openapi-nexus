@@ -4,8 +4,8 @@
 // Multipart Nested Object Parts — 1.0.0
 // Covers multipart object parts whose wire names differ from ergonomic names.
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "multipart" tag.
 pub struct MultipartApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -24,29 +24,38 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> MultipartApi<'a, R,
     pub async fn send_nested_object_part(
         &self,
         body: &crate::models::SendNestedObjectPartMultipartRequestBody,
-    ) -> Result<SendNestedObjectPartResponse, SendNestedObjectPartError> {
-        let path = "/multipart/nested-object".to_string();
-        let mut req = self.client.post(&path)?;
-        let mut multipart = aioduct::multipart::Multipart::new();
-        multipart = multipart.file("file", body.file.filename_or_default("file").to_string(), "application/octet-stream", body.file.data.clone());
-        multipart = multipart.part(aioduct::multipart::Part::text("item_config", serde_json::to_string(&body.item_config).map_err(Error::Deserialize)?).mime_str("application/json"));
-        req = req.multipart(multipart);
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = SendNestedObjectPartResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
+    ) -> Result<SendNestedObjectPartResponse, Error> {
+        async {
+            let path = "/multipart/nested-object".to_string();
+            let mut req = self.client.post(&path)?;
+            let mut multipart = aioduct::multipart::Multipart::new();
+            multipart = multipart.file("file", body.file.filename_or_default("file").to_string(), "application/octet-stream", body.file.data.clone());
+            multipart = multipart.part(aioduct::multipart::Part::text("item_config", serde_json::to_string(&body.item_config).map_err(Error::Serialize)?).mime_str("application/json"));
+            req = req.multipart(multipart);
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(SendNestedObjectPartError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "send_nested_object_part",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = SendNestedObjectPartResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("send_nested_object_part"))
     }
 }
 
@@ -55,44 +64,4 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> MultipartApi<'a, R,
 pub struct SendNestedObjectPartResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
-}
-
-/// Error from `send_nested_object_part`.
-#[derive(Debug)]
-pub enum SendNestedObjectPartError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for SendNestedObjectPartError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<SendNestedObjectPartError> for ApiCallError {
-    fn from(error: SendNestedObjectPartError) -> Self {
-        match error {
-            SendNestedObjectPartError::Unexpected(error) => Self::from_api_error("send_nested_object_part", error),
-            SendNestedObjectPartError::Transport(error) => Self::from_runtime_error("send_nested_object_part", error),
-        }
-    }
-}
-
-impl std::fmt::Display for SendNestedObjectPartError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for SendNestedObjectPartError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

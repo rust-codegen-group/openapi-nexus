@@ -5,6 +5,9 @@
 // Test fixture for allOf intersection types with nullable reference properties
 
 #![allow(clippy::all)]
+mod error;
+pub use error::IntersectionTypeWithNullableReferenceTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

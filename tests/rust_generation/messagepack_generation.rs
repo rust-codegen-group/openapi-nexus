@@ -575,6 +575,17 @@ components:
     assert!(!lib.contains("pub mod runtime;"), "{lib}");
     assert!(!lib.contains("pub mod messagepack;"), "{lib}");
     assert!(!lib.contains("pub mod websocket;"), "{lib}");
+    let error = &models_only
+        .iter()
+        .find(|f| f.filename == "src/error.rs")
+        .unwrap()
+        .content;
+    assert!(
+        !error.contains(" as Error;"),
+        "unused internal alias: {error}"
+    );
+    assert!(!error.contains("NoTransport"), "{error}");
+    assert!(error.contains("impl std::error::Error for "), "{error}");
 }
 
 #[test]
@@ -870,11 +881,13 @@ fn websocket_only_spec_and_send_only_channel_emit_cleanly() {
     assert!(!ws.contains("pub async fn receive("), "{ws}");
     let runtime_error = files
         .iter()
-        .find(|f| f.filename == "error.rs")
+        .find(|f| f.filename == "src/error.rs")
         .unwrap()
         .content
         .as_str();
-    // No HTTP MessagePack operations -> HTTP Error keeps its baseline variants.
+    // Only HTTP operations with MessagePack responses need content-type errors.
+    assert!(runtime_error.contains("WebSocket("));
+    assert!(runtime_error.contains("IntegerOutOfRange,"));
     assert!(!runtime_error.contains("UnexpectedContentType"));
 }
 
@@ -979,7 +992,10 @@ components:
     );
     // 2XX skips bodyless 204/205 and default skips bodyless 304.
     assert!(api.contains("204 | 205 => {}"), "{api}");
-    assert!(api.contains("304 => {"), "{api}");
+    assert!(
+        api.contains("304 => Ok(crate::error::ErrorBody::Unexpected"),
+        "{api}"
+    );
     let accept_default = api.find(r#"header_str("Accept", __nexus_accept)"#).unwrap();
     let accept_param = api.find(r#"if let Some(v) = &accept"#).unwrap();
     assert_eq!(api.matches("if accept.is_none() {").count(), 2, "{api}");
@@ -1595,7 +1611,7 @@ components:
             .content;
         for expected in [
             "pub data: Option<crate::models::Record>",
-            "BadRequest(ApiError<crate::models::Issue>)",
+            "crate::error::ErrorBody::ListRecordsBadRequest",
             "crate::messagepack::decode_record_from",
             "crate::messagepack::decode_issue_from",
         ] {
@@ -1603,6 +1619,22 @@ components:
                 api.contains(expected),
                 "{backend}: missing {expected}\n{api}"
             );
+        }
+        let error = &files
+            .iter()
+            .find(|f| f.filename == "src/error.rs")
+            .unwrap()
+            .content;
+        assert!(
+            error.contains("ListRecordsBadRequest(crate::models::Issue)"),
+            "{backend}: {error}"
+        );
+        for disabled in [
+            "serde_json::Error",
+            "serde_xml_rs::Error",
+            "UnsupportedMultipart",
+        ] {
+            assert!(!error.contains(disabled), "{backend}: {error}");
         }
         assert!(!api.contains("application/json"), "{backend}: {api}");
     }
@@ -1660,10 +1692,10 @@ paths:
                 "{backend}: {api}"
             );
             let not_modified = api
-                .split_once("304 => {")
+                .split_once("304 =>")
                 .unwrap()
                 .1
-                .split_once("_ => {")
+                .split_once("_ =>")
                 .unwrap()
                 .0;
             assert!(
@@ -1674,6 +1706,92 @@ paths:
                 api.matches("crate::messagepack_runtime::decode(").count(),
                 2,
                 "{backend}: {api}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bodyless_errors_preserve_exact_statuses_across_http_formats() {
+    let spec = r#"
+openapi: 3.1.0
+info: {title: Bodyless errors, version: 1.0.0}
+paths:
+  /items:
+    head:
+      operationId: probe
+      responses:
+        '200':
+          description: Metadata for a GET representation
+          content:
+            application/json: {schema: {type: string}}
+            application/msgpack: {schema: {type: string}}
+        '4XX': {description: Other client errors}
+        '404':
+          description: Missing
+          content:
+            application/json: {schema: {type: string}}
+            application/msgpack: {schema: {type: string}}
+        default: {description: Other errors}
+    get:
+      operationId: fetch
+      responses:
+        '304':
+          description: Not modified
+          content:
+            application/json: {schema: {type: integer}}
+            application/msgpack: {schema: {type: integer}}
+        default:
+          description: Other errors
+          content:
+            application/json: {schema: {type: string}}
+            application/msgpack: {schema: {type: string}}
+"#;
+    let ir = lower(parse_content_yaml(spec).unwrap()).unwrap();
+    for backend in [
+        GeneratorType::RustAioduct,
+        GeneratorType::RustReqwest,
+        GeneratorType::RustUreq,
+    ] {
+        for formats in [
+            r#"["json"]"#,
+            r#"["messagepack"]"#,
+            r#"["json", "messagepack"]"#,
+        ] {
+            let files = generate_for_backend(backend, &ir, &format!("[http]\nformats = {formats}"))
+                .unwrap();
+            let source = |name: &str| {
+                files
+                    .iter()
+                    .find(|f| f.filename == name)
+                    .unwrap()
+                    .content
+                    .as_str()
+            };
+            let api = source("default.rs");
+            let error = source("src/error.rs");
+            assert!(
+                api.contains("let result = ProbeResponse"),
+                "{backend} {formats}: {api}"
+            );
+            assert!(
+                !api.contains("result.data = Some("),
+                "{backend} {formats}: {api}"
+            );
+            for (status, variant) in [("404", "ProbeNotFound"), ("304", "FetchStatus304")] {
+                assert!(
+                    error.contains(&format!("{variant}(())")),
+                    "{backend} {formats}: {error}"
+                );
+                let arm = format!(
+                    "{status} => Ok::<(), Error>(()).map(crate::error::ErrorBody::{variant})"
+                );
+                assert!(api.contains(&arm), "{backend} {formats}: {api}");
+            }
+            assert!(api.find("404 =>").unwrap() < api.find("400..=499 =>").unwrap());
+            assert!(
+                error.contains("FetchDefault(String)"),
+                "{backend} {formats}: {error}"
             );
         }
     }
@@ -1924,7 +2042,7 @@ paths:
         "{api}"
     );
     assert!(
-        api.contains("let resp = req.send(request_payload).map_err(Error::Http)?;"),
+        api.contains("let resp = req.send(request_payload).map_err(Error::Transport)?;"),
         "{api}"
     );
     assert_eq!(
@@ -2005,9 +2123,17 @@ components:
         "{head_fn}"
     );
     assert!(!head_fn.contains("let mut result"), "{head_fn}");
-    assert!(head_fn.contains("404 => {"), "{head_fn}");
-    assert!(head_fn.contains("HeadItemError::NotFound"), "{head_fn}");
-    assert!(!head_fn.contains("400 =>"), "{head_fn}");
+    assert!(
+        head_fn
+            .contains("404 => Ok::<(), Error>(()).map(crate::error::ErrorBody::HeadItemNotFound)"),
+        "{head_fn}"
+    );
+    assert!(
+        head_fn.contains(
+            "400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::HeadItemBadRequest)"
+        ),
+        "{head_fn}"
+    );
     assert!(!head_fn.contains("304 =>"), "{head_fn}");
 
     let get_fn = api
@@ -2018,8 +2144,11 @@ components:
         .next()
         .unwrap();
     assert!(get_fn.contains("204 | 205 => {}"), "{get_fn}");
-    assert!(get_fn.contains("304 => {"), "{get_fn}");
-    assert!(get_fn.contains("400..=499 => {"), "{get_fn}");
+    assert!(
+        get_fn.contains("304 => Ok(crate::error::ErrorBody::Unexpected"),
+        "{get_fn}"
+    );
+    assert!(get_fn.contains("400..=499 =>"), "{get_fn}");
 }
 
 #[test]
@@ -2419,7 +2548,14 @@ components:
     assert!(ureq_ws_deps.contains_key("rustls"));
     assert!(ureq_ws_deps.contains_key("webpki-roots"));
     assert!(!ureq_ws_deps.contains_key("serde_json"));
-    assert!(!ureq_ws_only.iter().any(|f| f.filename == "error.rs"));
+    let error = &ureq_ws_only
+        .iter()
+        .find(|f| f.filename == "src/error.rs")
+        .unwrap()
+        .content;
+    assert!(!error.contains("ureq::"), "{error}");
+    assert!(!error.contains("serde_json::"), "{error}");
+    assert!(error.contains("WebSocket("), "{error}");
 }
 
 #[test]

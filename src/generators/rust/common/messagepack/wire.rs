@@ -8,6 +8,7 @@ use sigil_stitch::prelude::sigil_quote;
 use sigil_stitch::spec::annotation_spec::AnnotationSpec;
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::fun_spec::FunSpec;
+use sigil_stitch::spec::import_spec::ImportSpec;
 use sigil_stitch::spec::modifiers::Visibility;
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::type_name::TypeName;
@@ -44,16 +45,17 @@ pub(in crate::generators::rust) fn emit_files(
     config: &RustGeneratorConfig,
     header: &str,
 ) -> Result<Vec<FileInfo>, GeneratorError> {
-    let has_response_format = plan.has_response_format_choice();
     let render = || -> Result<String, SigilStitchError> {
         let mut file = FileSpec::builder("messagepack.rs");
-        // Re-export the MessagePack error type (and ResponseFormat when negotiated).
-        file = file.add_code(sigil_quote!(Rust {
-            pub use crate::messagepack_runtime::Error;
-            $if(has_response_format) {
+        // Scalar-only transports call the runtime directly, without named adapters.
+        if !plan.schema_plan().shapes().is_empty() {
+            file = file.add_import(ImportSpec::named("crate::error", "Error"));
+        }
+        if plan.has_response_format_choice() {
+            file = file.add_code(sigil_quote!(Rust {
                 pub use crate::messagepack_runtime::ResponseFormat;
-            }
-        })?);
+            })?);
+        }
         for (name, shape) in plan.schema_plan().shapes() {
             let model = schema_model_type(ir, config, name);
             if plan.is_export_root(name) {

@@ -4,8 +4,8 @@
 // Multipart Explicit Encoding — 1.0.0
 // Covers explicit multipart part content types.
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "transfer" tag.
 pub struct TransferApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -24,31 +24,40 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> TransferApi<'a, R, 
     pub async fn upload_encoded_asset(
         &self,
         body: &crate::models::UploadEncodedAssetMultipartRequestBody,
-    ) -> Result<UploadEncodedAssetResponse, UploadEncodedAssetError> {
-        let path = "/uploads/encoded".to_string();
-        let mut req = self.client.post(&path)?;
-        let mut multipart = aioduct::multipart::Multipart::new();
-        multipart = multipart.part(aioduct::multipart::Part::text("audit", serde_json::to_string(&body.audit).map_err(Error::Deserialize)?).mime_str("application/json"));
-        multipart = multipart.file("file", body.file.filename_or_default("file").to_string(), "application/pdf", body.file.data.clone());
-        multipart = multipart.part(aioduct::multipart::Part::text("metadata", serde_json::to_string(&body.metadata).map_err(Error::Deserialize)?).mime_str("application/vnd.openapi-nexus.metadata+json"));
-        multipart = multipart.part(aioduct::multipart::Part::text("purpose", body.purpose.to_string()).mime_str("text/plain"));
-        req = req.multipart(multipart);
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = UploadEncodedAssetResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
+    ) -> Result<UploadEncodedAssetResponse, Error> {
+        async {
+            let path = "/uploads/encoded".to_string();
+            let mut req = self.client.post(&path)?;
+            let mut multipart = aioduct::multipart::Multipart::new();
+            multipart = multipart.part(aioduct::multipart::Part::text("audit", serde_json::to_string(&body.audit).map_err(Error::Serialize)?).mime_str("application/json"));
+            multipart = multipart.file("file", body.file.filename_or_default("file").to_string(), "application/pdf", body.file.data.clone());
+            multipart = multipart.part(aioduct::multipart::Part::text("metadata", serde_json::to_string(&body.metadata).map_err(Error::Serialize)?).mime_str("application/vnd.openapi-nexus.metadata+json"));
+            multipart = multipart.part(aioduct::multipart::Part::text("purpose", body.purpose.to_string()).mime_str("text/plain"));
+            req = req.multipart(multipart);
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(UploadEncodedAssetError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "upload_encoded_asset",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = UploadEncodedAssetResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("upload_encoded_asset"))
     }
 }
 
@@ -57,44 +66,4 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> TransferApi<'a, R, 
 pub struct UploadEncodedAssetResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
-}
-
-/// Error from `upload_encoded_asset`.
-#[derive(Debug)]
-pub enum UploadEncodedAssetError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for UploadEncodedAssetError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<UploadEncodedAssetError> for ApiCallError {
-    fn from(error: UploadEncodedAssetError) -> Self {
-        match error {
-            UploadEncodedAssetError::Unexpected(error) => Self::from_api_error("upload_encoded_asset", error),
-            UploadEncodedAssetError::Transport(error) => Self::from_runtime_error("upload_encoded_asset", error),
-        }
-    }
-}
-
-impl std::fmt::Display for UploadEncodedAssetError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for UploadEncodedAssetError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

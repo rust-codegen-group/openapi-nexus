@@ -8,6 +8,9 @@
 // the same Kind.ts file causing conflicts.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::MultipleDiscriminatedUnionsTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

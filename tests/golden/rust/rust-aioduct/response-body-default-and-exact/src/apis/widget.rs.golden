@@ -3,8 +3,8 @@
 //
 // Default And Exact Response API — 1.0.0
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "Widget" tag.
 pub struct WidgetApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -22,29 +22,45 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> WidgetApi<'a, R, C>
     /// GET /widgets
     pub async fn get_widget(
         &self,
-    ) -> Result<GetWidgetResponse, GetWidgetError> {
-        let path = "/widgets".to_string();
-        let req = self.client.get(&path)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = GetWidgetResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<GetWidgetResponse, Error> {
+        async {
+            let path = "/widgets".to_string();
+            let req = self.client.get(&path)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            304 => Ok(crate::error::ErrorBody::Unexpected),
+                            _ => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::GetWidgetDefault),
+                        };
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "getWidget",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = GetWidgetResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(GetWidgetError::Default(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("getWidget"))
     }
 }
 
@@ -54,47 +70,4 @@ pub struct GetWidgetResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
     pub data: Option<crate::models::Widget>,
-}
-
-/// Error from `get_widget`.
-#[derive(Debug)]
-pub enum GetWidgetError {
-    Default(ApiError<crate::models::ErrorResponse>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetWidgetError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetWidgetError> for ApiCallError {
-    fn from(error: GetWidgetError) -> Self {
-        match error {
-            GetWidgetError::Default(error) => Self::from_api_error("getWidget", error),
-            GetWidgetError::Unexpected(error) => Self::from_api_error("getWidget", error),
-            GetWidgetError::Transport(error) => Self::from_runtime_error("getWidget", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetWidgetError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Default(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetWidgetError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

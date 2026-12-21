@@ -5,6 +5,9 @@
 // Test case for optional array of referenced model types
 
 #![allow(clippy::all)]
+mod error;
+pub use error::OptionalArrayOfReferencedTypesTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

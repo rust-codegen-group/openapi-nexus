@@ -5,14 +5,12 @@ use std::error::Error as StdError;
 
 use super::{make_authed_client, make_client};
 use futures_util::{SinkExt, StreamExt};
+use http_websocket_fixture::HttpWebsocketFixtureError;
 use http_websocket_fixture::apis::DefaultApi;
-use http_websocket_fixture::messagepack::{
-    Error as MessagePackError, decode_record, encode_record,
-};
+use http_websocket_fixture::messagepack::{decode_record, encode_record};
 use http_websocket_fixture::models::{Kind, Problem, Record, Status};
 use http_websocket_fixture::websocket::{
-    Error as WsError, EventsChannel, HybridChannel, NotificationsChannel, RecordsChannel,
-    WireFormat,
+    EventsChannel, HybridChannel, NotificationsChannel, RecordsChannel, WireFormat,
 };
 use test_server::msgpack_wire::fixmap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -21,6 +19,21 @@ use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+fn check_subprotocol_error(
+    error: &HttpWebsocketFixtureError,
+    expected: &str,
+    received: &[Option<&str>],
+) {
+    let HttpWebsocketFixtureError::HandshakeSubprotocol { offered, selected } = error else {
+        panic!("expected subprotocol mismatch, got {error:?}");
+    };
+    assert_eq!(offered.as_slice(), [expected]);
+    assert_eq!(
+        selected.iter().map(Option::as_deref).collect::<Vec<_>>(),
+        received
+    );
+}
 
 fn sample_record() -> Record {
     Record {
@@ -32,12 +45,13 @@ fn sample_record() -> Record {
 }
 
 #[tokio::test]
-async fn same_schema_works_across_standalone_http_and_bidirectional_websocket() {
+async fn same_schema_works_across_standalone_http_and_bidirectional_websocket()
+-> Result<(), HttpWebsocketFixtureError> {
     let original = sample_record();
 
     // 1. Standalone MessagePack round-trip.
-    let standalone_bytes = encode_record(&original).expect("standalone encode");
-    let standalone_decoded = decode_record(&standalone_bytes).expect("standalone decode");
+    let standalone_bytes = encode_record(&original)?;
+    let standalone_decoded = decode_record(&standalone_bytes)?;
     assert_eq!(standalone_decoded.id, 42);
     assert_eq!(standalone_decoded.kind, Kind::First);
     assert_eq!(standalone_decoded.payload, [0x00, 0xfe, 0xff]);
@@ -97,23 +111,23 @@ async fn same_schema_works_across_standalone_http_and_bidirectional_websocket() 
     });
 
     let client = make_client(&format!("http://{addr}"));
-    let mut channel = RecordsChannel::connect(&client).await.unwrap();
+    let mut channel = RecordsChannel::connect(&client).await?;
     assert_eq!(channel.subprotocol(), "nexus.records.msgpack.v1");
     assert!(format!("{channel:?}").contains("RecordsChannel"));
-    channel.send(&original).await.unwrap();
-    let received = channel.receive().await.unwrap().unwrap();
+    channel.send(&original).await?;
+    let received = channel.receive().await.unwrap()?;
     assert_eq!(received.id, 99);
     assert_eq!(received.kind, Kind::Second);
     assert_eq!(received.payload, [0xaa, 0xbb]);
     assert_eq!(received.label, None, "omitted field stays None");
-    channel.close().await.unwrap();
+    channel.close().await?;
     assert!(channel.receive().await.is_none());
     server.await.unwrap();
 
     // 3. Same generated crate's HTTP client using the same Record schema.
     let http_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let http_addr = http_listener.local_addr().unwrap();
-    let reply_bytes = encode_record(&received).unwrap();
+    let reply_bytes = encode_record(&received)?;
     let http_server = tokio::spawn(async move {
         let (mut stream, _) = http_listener.accept().await.unwrap();
         let mut buf = vec![0u8; 4096];
@@ -135,10 +149,10 @@ async fn same_schema_works_across_standalone_http_and_bidirectional_websocket() 
     let http_client = make_client(&format!("http://{http_addr}"));
     let resp = DefaultApi::new(&http_client)
         .create_record_msgpack(&original)
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(resp.created.unwrap().id, 99);
     http_server.await.unwrap();
+    Ok(())
 }
 
 #[tokio::test]
@@ -217,24 +231,27 @@ async fn rejects_text_malformed_binary_trailing_bytes_and_bad_handshakes() {
     let client = make_client(&format!("http://{addr}"));
     let mut events = EventsChannel::connect(&client).await.unwrap();
     let text_err = events.receive().await.unwrap().unwrap_err();
-    assert!(matches!(text_err, WsError::UnexpectedText));
+    assert!(matches!(
+        text_err,
+        HttpWebsocketFixtureError::UnexpectedText
+    ));
     assert!(text_err.source().is_none());
     assert!(text_err.to_string().contains("unexpected text message"));
 
     let truncated_err = events.receive().await.unwrap().unwrap_err();
     assert!(matches!(
         truncated_err,
-        WsError::MessagePack(MessagePackError::Decode(_))
+        HttpWebsocketFixtureError::Decode(_)
     ));
-    assert!(truncated_err.source().is_some());
+    assert!(truncated_err.source().unwrap().is::<std::io::Error>());
     assert!(truncated_err.to_string().contains("MessagePack"));
 
     let trailing_err = events.receive().await.unwrap().unwrap_err();
     assert!(matches!(
         trailing_err,
-        WsError::MessagePack(MessagePackError::TrailingBytes)
+        HttpWebsocketFixtureError::TrailingBytes
     ));
-    assert!(trailing_err.source().is_some());
+    assert!(trailing_err.source().is_none());
 
     assert!(events.receive().await.is_none());
     server.await.unwrap();
@@ -256,10 +273,7 @@ async fn rejects_text_malformed_binary_trailing_bytes_and_bad_handshakes() {
     let err = EventsChannel::connect(&client)
         .await
         .expect_err("missing subprotocol must fail handshake");
-    assert!(
-        matches!(err, WsError::Handshake(ref msg) if msg.contains("nexus.v1") && msg.contains("none")),
-        "{err}"
-    );
+    check_subprotocol_error(&err, "nexus.v1", &[]);
     assert!(err.source().is_none());
     server.await.unwrap();
 
@@ -281,7 +295,10 @@ async fn rejects_text_malformed_binary_trailing_bytes_and_bad_handshakes() {
         .await
         .expect_err("403 must fail handshake");
     assert!(
-        matches!(err, WsError::Handshake(ref msg) if msg.contains("403")),
+        matches!(
+            err,
+            HttpWebsocketFixtureError::HandshakeStatus { status: 403 }
+        ),
         "{err}"
     );
     server.await.unwrap();
@@ -438,7 +455,7 @@ async fn reassembles_fragmented_binary_frames_and_handles_large_payloads() {
     // The server dropped its queued reply. Sending Close is not evidence of peer closure.
     assert!(matches!(
         channel.receive().await,
-        Some(Err(WsError::WebSocket(_)))
+        Some(Err(HttpWebsocketFixtureError::WebSocket(_)))
     ));
 }
 
@@ -511,10 +528,14 @@ async fn rejects_every_malformed_handshake_and_handles_abrupt_eof() {
             .await
             .err()
             .unwrap_or_else(|| panic!("handshake missing {expected_fragment} must fail"));
-        assert!(
-            matches!(err, WsError::Handshake(ref msg) if msg.contains(expected_fragment)),
-            "expected handshake error mentioning {expected_fragment}, got {err}"
-        );
+        if expected_fragment == "subprotocol" {
+            check_subprotocol_error(&err, "nexus.records.msgpack.v1", &[Some("unsolicited.v1")]);
+        } else {
+            assert!(
+                matches!(err, HttpWebsocketFixtureError::HandshakeHeader { name } if name == expected_fragment),
+                "{err:?}"
+            );
+        }
         server.await.unwrap();
     }
 
@@ -550,7 +571,10 @@ async fn rejects_every_malformed_handshake_and_handles_abrupt_eof() {
     assert_eq!(first.id, first_record.id);
     let after_eof = channel.receive().await;
     assert!(
-        matches!(after_eof, None | Some(Err(WsError::WebSocket(_)))),
+        matches!(
+            after_eof,
+            None | Some(Err(HttpWebsocketFixtureError::WebSocket(_)))
+        ),
         "abrupt EOF must end stream or surface WebSocket error, got {after_eof:?}"
     );
     if let Some(Err(ref err)) = after_eof {
@@ -581,24 +605,27 @@ async fn uppercase_ws_prefix_wrong_and_duplicate_subprotocols_http_error_and_sen
     });
     let client = make_client(&format!("WS://{addr}/api/v1/"));
     let mut channel = RecordsChannel::connect(&client).await.unwrap();
-    // Sending an out-of-range integer fails with WsError::MessagePack before writing to the socket.
+    // Sending an out-of-range integer fails in the MessagePack encoder before writing to the socket.
     let mut invalid = sample_record();
     invalid.id = 1 << 53;
     let send_err = channel.send(&invalid).await.unwrap_err();
     assert!(matches!(
         send_err,
-        WsError::MessagePack(MessagePackError::Field { name: "id", .. })
+        HttpWebsocketFixtureError::Field { name: "id", ref source } if matches!(source.as_ref(), HttpWebsocketFixtureError::IntegerOutOfRange)
     ));
     assert!(send_err.source().is_some());
     assert!(channel.receive().await.is_none());
     server.await.unwrap();
 
     // 2. Wrong subprotocol and duplicate Sec-WebSocket-Protocol headers are rejected.
-    for (extra_headers, expected_fragment) in [
-        ("Sec-WebSocket-Protocol: other.v1\r\n", "\"other.v1\""),
+    for (extra_headers, expected) in [
+        (
+            "Sec-WebSocket-Protocol: other.v1\r\n",
+            vec![Some("other.v1")],
+        ),
         (
             "Sec-WebSocket-Protocol: nexus.v1\r\nSec-WebSocket-Protocol: nexus.v1\r\n",
-            "\"nexus.v1\", \"nexus.v1\"",
+            vec![Some("nexus.v1"), Some("nexus.v1")],
         ),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -620,14 +647,11 @@ async fn uppercase_ws_prefix_wrong_and_duplicate_subprotocols_http_error_and_sen
         let err = EventsChannel::connect(&client)
             .await
             .expect_err("invalid subprotocol response must fail handshake");
-        assert!(
-            matches!(err, WsError::Handshake(ref msg) if msg.contains("nexus.v1") && msg.contains(expected_fragment)),
-            "expected subprotocol mismatch mentioning {expected_fragment}, got {err}"
-        );
+        check_subprotocol_error(&err, "nexus.v1", &expected);
         server.await.unwrap();
     }
 
-    // 3. Connection refused surfaces WsError::Http with Error::source() intact.
+    // A failed handshake preserves the backend's native send error.
     let closed_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let closed_addr = closed_listener.local_addr().unwrap();
     drop(closed_listener);
@@ -636,11 +660,11 @@ async fn uppercase_ws_prefix_wrong_and_duplicate_subprotocols_http_error_and_sen
         .await
         .expect_err("connection to closed port must fail");
     assert!(
-        matches!(err, WsError::Http(_)),
-        "expected WsError::Http, got {err:?}"
+        err.is_transport(),
+        "expected a transport error, got {err:?}"
     );
     assert!(err.source().is_some());
-    assert!(err.to_string().contains("WebSocket upgrade request failed"));
+    assert!(err.to_string().contains(&err.source().unwrap().to_string()));
 
     // 4. `wss://` maps to `https://` and attempts TLS (so speaking plaintext HTTP fails in TLS,
     //    NOT by silently downgrading to plaintext ws://).
@@ -661,7 +685,7 @@ async fn uppercase_ws_prefix_wrong_and_duplicate_subprotocols_http_error_and_sen
     let tls_err = RecordsChannel::connect(&tls_client)
         .await
         .expect_err("plaintext drop after TLS ClientHello must fail");
-    assert!(matches!(tls_err, WsError::Http(_)), "{tls_err:?}");
+    assert!(tls_err.is_transport(), "{tls_err:?}");
     server.await.unwrap();
 }
 
@@ -712,13 +736,19 @@ async fn json_default_websocket_channel_uses_text_frames_and_rejects_binary() {
     assert!(!reply.ready);
 
     let bin_err = channel.receive().await.unwrap().unwrap_err();
-    assert!(matches!(bin_err, WsError::UnexpectedBinary));
+    assert!(matches!(
+        bin_err,
+        HttpWebsocketFixtureError::UnexpectedBinary
+    ));
     assert!(bin_err.source().is_none());
     assert!(bin_err.to_string().contains("unexpected binary message"));
 
     let json_err = channel.receive().await.unwrap().unwrap_err();
-    assert!(matches!(json_err, WsError::Json(_)));
-    assert!(json_err.source().is_some());
+    assert!(matches!(
+        json_err,
+        HttpWebsocketFixtureError::Deserialize(_)
+    ));
+    assert!(json_err.source().unwrap().is::<serde_json::Error>());
     assert!(json_err.to_string().contains("JSON"));
 
     assert!(channel.receive().await.is_none());
@@ -770,7 +800,7 @@ async fn dual_format_websocket_channel_negotiates_subprotocol_and_enforces_frame
     assert_eq!(received.label, Some(None));
     assert!(matches!(
         mp_channel.receive().await.unwrap(),
-        Err(WsError::UnexpectedText)
+        Err(HttpWebsocketFixtureError::UnexpectedText)
     ));
     assert!(mp_channel.receive().await.is_none());
     server.await.unwrap();
@@ -816,7 +846,7 @@ async fn dual_format_websocket_channel_negotiates_subprotocol_and_enforces_frame
     assert_eq!(received.label, Some(None));
     assert!(matches!(
         json_channel.receive().await.unwrap(),
-        Err(WsError::UnexpectedBinary)
+        Err(HttpWebsocketFixtureError::UnexpectedBinary)
     ));
     assert!(json_channel.receive().await.is_none());
     server.await.unwrap();
@@ -876,9 +906,10 @@ async fn dual_format_websocket_channel_negotiates_subprotocol_and_enforces_frame
     let err = HybridChannel::connect_with_format(&client, WireFormat::Json)
         .await
         .expect_err("pinned JSON connect must reject MessagePack subprotocol");
-    assert!(
-        matches!(err, WsError::Handshake(ref msg) if msg.contains("nexus.hybrid.json.v1") && msg.contains("nexus.hybrid.msgpack.v1")),
-        "{err}"
+    check_subprotocol_error(
+        &err,
+        "nexus.hybrid.json.v1",
+        &[Some("nexus.hybrid.msgpack.v1")],
     );
     server.await.unwrap();
 }

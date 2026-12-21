@@ -17,9 +17,9 @@ fn path_and_placeholders_are_rust_string_literals() {
         Box::new(RustAioductCodeGenerator::new(Default::default())),
     ];
     let expected = [
-        r#"        let mut path = "/items/\"quoted\\prefix\"/{item\"\\key}/{values}".to_string();"#,
-        r#"        path = path.replace("{item\"\\key}", &item_key.to_string());"#,
-        r#"        path = path.replace("{values}", &values.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));"#,
+        r#"            let mut path = "/items/\"quoted\\prefix\"/{item\"\\key}/{values}".to_string();"#,
+        r#"            path = path.replace("{item\"\\key}", &item_key.to_string());"#,
+        r#"            path = path.replace("{values}", &values.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));"#,
     ];
 
     for generator in generators {

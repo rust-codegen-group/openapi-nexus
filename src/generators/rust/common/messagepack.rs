@@ -1,6 +1,7 @@
 //! MessagePack wire-format and HTTP media-type emission shared by all Rust
 //! generators (`rust-aioduct`, `rust-reqwest`, `rust-ureq`).
 
+pub(in crate::generators::rust) mod error;
 mod http;
 mod wire;
 

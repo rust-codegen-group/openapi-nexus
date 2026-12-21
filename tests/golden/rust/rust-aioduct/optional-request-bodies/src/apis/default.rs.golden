@@ -4,8 +4,8 @@
 // Optional Request Bodies — 1.0.0
 // Covers optional non-multipart request bodies.
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "default" tag.
 pub struct DefaultApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -24,112 +24,148 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> DefaultApi<'a, R, C
     pub async fn send_optional_binary(
         &self,
         body: Option<&Vec<u8>>,
-    ) -> Result<SendOptionalBinaryResponse, SendOptionalBinaryError> {
-        let path = "/optional-binary".to_string();
-        let mut req = self.client.post(&path)?;
-        if let Some(body) = body {
-            req = req.header_str("Content-Type", "application/octet-stream").map_err(Error::from)?;
-            req = req.body(body.clone());
-        }
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = SendOptionalBinaryResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
-            if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(SendOptionalBinaryError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                    }
-                }
+    ) -> Result<SendOptionalBinaryResponse, Error> {
+        async {
+            let path = "/optional-binary".to_string();
+            let mut req = self.client.post(&path)?;
+            if let Some(body) = body {
+                req = req.header_str("Content-Type", "application/octet-stream").map_err(Error::from)?;
+                req = req.body(body.clone());
             }
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "send_optional_binary",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let result = SendOptionalBinaryResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("send_optional_binary"))
     }
 
     /// POST /optional-json
     pub async fn send_optional_json(
         &self,
         body: Option<&crate::models::Payload>,
-    ) -> Result<SendOptionalJsonResponse, SendOptionalJsonError> {
-        let path = "/optional-json".to_string();
-        let mut req = self.client.post(&path)?;
-        if let Some(body) = body {
-            req = req.json(&body).map_err(Error::from)?;
-        }
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = SendOptionalJsonResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
-            if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(SendOptionalJsonError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                    }
-                }
+    ) -> Result<SendOptionalJsonResponse, Error> {
+        async {
+            let path = "/optional-json".to_string();
+            let mut req = self.client.post(&path)?;
+            if let Some(body) = body {
+                req = req.json(&body).map_err(Error::from)?;
             }
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "send_optional_json",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let result = SendOptionalJsonResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("send_optional_json"))
     }
 
     /// POST /optional-text
     pub async fn send_optional_text(
         &self,
         body: Option<&String>,
-    ) -> Result<SendOptionalTextResponse, SendOptionalTextError> {
-        let path = "/optional-text".to_string();
-        let mut req = self.client.post(&path)?;
-        if let Some(body) = body {
-            req = req.header_str("Content-Type", "text/plain").map_err(Error::from)?;
-            req = req.body(body.clone().into_bytes());
-        }
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = SendOptionalTextResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
-            if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(SendOptionalTextError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                    }
-                }
+    ) -> Result<SendOptionalTextResponse, Error> {
+        async {
+            let path = "/optional-text".to_string();
+            let mut req = self.client.post(&path)?;
+            if let Some(body) = body {
+                req = req.header_str("Content-Type", "text/plain").map_err(Error::from)?;
+                req = req.body(body.clone().into_bytes());
             }
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "send_optional_text",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let result = SendOptionalTextResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("send_optional_text"))
     }
 
     /// POST /required-json
     pub async fn send_required_json(
         &self,
         body: &crate::models::Payload,
-    ) -> Result<SendRequiredJsonResponse, SendRequiredJsonError> {
-        let path = "/required-json".to_string();
-        let mut req = self.client.post(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = SendRequiredJsonResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
+    ) -> Result<SendRequiredJsonResponse, Error> {
+        async {
+            let path = "/required-json".to_string();
+            let mut req = self.client.post(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(SendRequiredJsonError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "send_required_json",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = SendRequiredJsonResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("send_required_json"))
     }
 }
 
@@ -140,91 +176,11 @@ pub struct SendOptionalBinaryResponse {
     pub headers: aioduct::HeaderMap,
 }
 
-/// Error from `send_optional_binary`.
-#[derive(Debug)]
-pub enum SendOptionalBinaryError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for SendOptionalBinaryError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<SendOptionalBinaryError> for ApiCallError {
-    fn from(error: SendOptionalBinaryError) -> Self {
-        match error {
-            SendOptionalBinaryError::Unexpected(error) => Self::from_api_error("send_optional_binary", error),
-            SendOptionalBinaryError::Transport(error) => Self::from_runtime_error("send_optional_binary", error),
-        }
-    }
-}
-
-impl std::fmt::Display for SendOptionalBinaryError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for SendOptionalBinaryError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `send_optional_json`.
 #[derive(Debug)]
 pub struct SendOptionalJsonResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
-}
-
-/// Error from `send_optional_json`.
-#[derive(Debug)]
-pub enum SendOptionalJsonError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for SendOptionalJsonError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<SendOptionalJsonError> for ApiCallError {
-    fn from(error: SendOptionalJsonError) -> Self {
-        match error {
-            SendOptionalJsonError::Unexpected(error) => Self::from_api_error("send_optional_json", error),
-            SendOptionalJsonError::Transport(error) => Self::from_runtime_error("send_optional_json", error),
-        }
-    }
-}
-
-impl std::fmt::Display for SendOptionalJsonError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for SendOptionalJsonError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }
 
 /// Response from `send_optional_text`.
@@ -234,89 +190,9 @@ pub struct SendOptionalTextResponse {
     pub headers: aioduct::HeaderMap,
 }
 
-/// Error from `send_optional_text`.
-#[derive(Debug)]
-pub enum SendOptionalTextError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for SendOptionalTextError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<SendOptionalTextError> for ApiCallError {
-    fn from(error: SendOptionalTextError) -> Self {
-        match error {
-            SendOptionalTextError::Unexpected(error) => Self::from_api_error("send_optional_text", error),
-            SendOptionalTextError::Transport(error) => Self::from_runtime_error("send_optional_text", error),
-        }
-    }
-}
-
-impl std::fmt::Display for SendOptionalTextError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for SendOptionalTextError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `send_required_json`.
 #[derive(Debug)]
 pub struct SendRequiredJsonResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
-}
-
-/// Error from `send_required_json`.
-#[derive(Debug)]
-pub enum SendRequiredJsonError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for SendRequiredJsonError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<SendRequiredJsonError> for ApiCallError {
-    fn from(error: SendRequiredJsonError) -> Self {
-        match error {
-            SendRequiredJsonError::Unexpected(error) => Self::from_api_error("send_required_json", error),
-            SendRequiredJsonError::Transport(error) => Self::from_runtime_error("send_required_json", error),
-        }
-    }
-}
-
-impl std::fmt::Display for SendRequiredJsonError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for SendRequiredJsonError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

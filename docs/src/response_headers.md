@@ -41,8 +41,8 @@ paths:
 
 ## Reading headers
 
-Generated accessor names follow the operation and header names in the OpenAPI
-document. This Rust example uses an accessor for each declared header and falls
+Generated accessor names follow the header names in the OpenAPI document.
+This Rust example uses an accessor for each declared header and falls
 back to the backend-native header map for an undeclared tracing header:
 
 ```rust
@@ -57,10 +57,7 @@ match api.create_resource(&request).await {
         println!("request_id={request_id:?} traceparent={traceparent:?}");
     }
     Err(error) => {
-        let retry_after = error.retry_after_header().map(str::to_owned);
-
-        // Erase the payload type when only common response metadata is needed.
-        let error: ApiCallError = error.into();
+        let retry_after = error.retry_after_header();
         let traceparent = error
             .headers()
             .and_then(|headers| headers.get("traceparent"))
@@ -73,8 +70,8 @@ match api.create_resource(&request).await {
 
 In this example, `X-Request-Id` and `Retry-After` are declared in OpenAPI, so
 the generator provides typed accessors. `traceparent` is undeclared and remains
-available through the native header map. Match the operation-specific error
-before converting it to `ApiCallError` when its decoded body is needed; see
+available through the native header map. Both `headers()` and `body()` borrow
+from the same SDK error. No conversion is needed to access the decoded body; see
 [Generated Error Handling](rust_config.md#generated-error-handling).
 
 ## Generated access
@@ -83,7 +80,7 @@ before converting it to `ApiCallError` when its decoded body is needed; see
 |---|---|---|
 | TypeScript Fetch | raw response wrapper `headers`; generated `get...Header` functions | `ResponseError.response.headers`; generated methods on the operation error |
 | Go HTTP | `response.Raw.Header`; generated `(value, ok)` methods | `error.Header`; generated `(value, ok)` methods |
-| Rust reqwest, ureq, aioduct | native `HeaderMap` in `response.headers`; generated `Option<T>` methods | native `HeaderMap` from `ApiError::headers()`; generated `Option<T>` methods on the operation error |
+| Rust aioduct, reqwest, ureq | native `HeaderMap` in `response.headers`; generated `Option<T>` methods | `headers()` returns `Option<&HeaderMap>`; generated `Option<T>` methods on the SDK error |
 | Python httpx, requests | `method_with_http_info(...).headers`; generated optional properties | `ApiError.headers`; generated optional properties |
 | Java OkHttp | `response.getRaw().headers()`; generated nullable getters | `exception.headers()`; generated nullable getters |
 | Kotlin OkHttp | `response.raw.headers`; generated nullable methods | `exception.headers`; generated nullable methods |

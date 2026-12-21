@@ -4,6 +4,8 @@
 // Open tagged additional properties — 1.0.0
 
 #![allow(clippy::all)]
+mod error;
+pub use error::OpenTaggedAdditionalPropertiesError;
 
 pub mod apis;
 pub mod models;

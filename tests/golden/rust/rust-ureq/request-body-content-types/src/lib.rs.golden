@@ -5,6 +5,9 @@
 // Covers non-JSON request body media types to pin Content-Type emission.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::RequestBodyContentTypesError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

@@ -4,6 +4,9 @@
 // Response Fallback Test API — 1.0.0
 
 #![allow(clippy::all)]
+mod error;
+pub use error::ResponseFallbackTestApiError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

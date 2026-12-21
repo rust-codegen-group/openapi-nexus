@@ -82,6 +82,11 @@ impl SerdeSupportUsage {
         self.buf_value || self.union_fields || self.union_map
     }
 
+    /// The error variants and parser must agree without adding a JSON dependency.
+    pub(crate) fn pure_number_replay(&self, transport_uses_json: bool) -> bool {
+        self.buf_value && !transport_uses_json && !self.needs_serde_json
+    }
+
     /// Render `src/serde_runtime.rs` if any helper was requested.
     pub(crate) fn build_file(&self, header: &str, transport_uses_json: bool) -> Option<FileInfo> {
         if !self.needs_runtime() {
@@ -91,10 +96,10 @@ impl SerdeSupportUsage {
         if self.buf_value {
             // Use the same float parser as a streaming JSON field whenever the
             // crate already depends on serde_json. Never add it just for replay.
-            content.push_str(if transport_uses_json || self.needs_serde_json {
-                BUF_JSON_NUMBER
-            } else {
+            content.push_str(if self.pure_number_replay(transport_uses_json) {
                 BUF_PURE_NUMBER
+            } else {
+                BUF_JSON_NUMBER
             });
             content.push('\n');
             content.push_str(BUF_CORE);

@@ -5,6 +5,9 @@
 // Test that utoipa::ToSchema is additive alongside user extra_derives
 
 #![allow(clippy::all)]
+mod error;
+pub use error::UtoipaWithExtraDerivesTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

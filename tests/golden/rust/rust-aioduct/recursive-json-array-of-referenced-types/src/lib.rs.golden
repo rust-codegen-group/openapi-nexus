@@ -5,6 +5,9 @@
 // Test case for array of referenced model types with recursive FromJSON calls
 
 #![allow(clippy::all)]
+mod error;
+pub use error::ArrayOfReferencedTypesTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

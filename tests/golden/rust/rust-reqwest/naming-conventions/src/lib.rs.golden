@@ -5,6 +5,9 @@
 // Test fixture to verify language property naming conventions
 
 #![allow(clippy::all)]
+mod error;
+pub use error::NamingConventionsTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

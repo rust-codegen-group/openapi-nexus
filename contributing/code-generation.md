@@ -23,6 +23,20 @@ raw or dynamically typed values through configuration or CLI options.
 Test the default and the opt-in behavior. Reject generation unconditionally
 only when no usable client can be produced.
 
+### Rust SDK errors
+
+Resolve the [SDK error name](rust-coding-standards.md#generated-rust-sdk-errors)
+once from the final crate name. Reuse it in operation signatures, codecs and
+the crate-root export. Vary the enum's variants with the enabled capabilities;
+standalone MessagePack exports must not pull in an HTTP client. Allocate typed
+HTTP body variants by operation and response case, not by schema alone. Two
+statuses can use the same model and still require distinct handling.
+
+Check that a native caller can propagate two operations with `?` in one
+function. Exercise an error response whose body fails to decode and verify
+the original status, headers and bytes as well as the cause. See the
+[consumer interface](../docs/src/rust_config.md#generated-error-handling).
+
 ## Keep source structured until rendering
 
 Use sigil-stitch for new and substantially changed emission. Build files and

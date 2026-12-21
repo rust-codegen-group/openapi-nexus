@@ -5,6 +5,9 @@
 // Test case for array of inline objects where each object has nested inline objects
 
 #![allow(clippy::all)]
+mod error;
+pub use error::ComplexArrayStructureTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

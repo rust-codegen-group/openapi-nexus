@@ -4,6 +4,8 @@
 // Optional and multi-valued discriminators — 1.0.0
 
 #![allow(clippy::all)]
+mod error;
+pub use error::OptionalAndMultiValuedDiscriminatorsError;
 
 pub mod apis;
 pub mod models;

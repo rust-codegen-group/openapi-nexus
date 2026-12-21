@@ -1,12 +1,11 @@
 //! Hardcoded Rust runtime source files for reqwest.
 //!
-//! The runtime provides a reqwest-based `Client`, `Error` enum, and `Auth`
+//! The runtime provides a reqwest-based `Client` and `Auth`
 //! trait, with optional MessagePack and WebSocket extensions.
 
 use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::prelude::sigil_quote;
 use sigil_stitch::spec::annotation_spec::AnnotationSpec;
-use sigil_stitch::spec::enum_variant_spec::EnumVariantSpec;
 use sigil_stitch::spec::field_spec::FieldSpec;
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::fun_spec::FunSpec;
@@ -18,28 +17,13 @@ use sigil_stitch::type_name::TypeName;
 
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::generators::rust::common::project_files::with_header;
-use crate::generators::rust::common::runtime::{RuntimeOptions, render_api_call_error};
+use crate::generators::rust::common::runtime::RuntimeOptions;
 use crate::generators::{ArtifactKind, GeneratorError, type_application};
 
 const CLIENT_RS: &str = include_str!("runtime/client.rs.txt");
-const ERROR_RS: &str = include_str!("runtime/error.rs.txt");
-const API_ERROR_RS: &str = include_str!("runtime/api_error.rs.txt");
 const AUTH_RS: &str = include_str!("runtime/auth.rs.txt");
 const MOD_RS: &str = include_str!("runtime/mod.rs.txt");
 const UPLOAD_FILE_RS: &str = include_str!("runtime/upload_file.rs.txt");
-
-/// Returns baseline HTTP runtime files ready to write.
-pub fn runtime_files(
-    header: &str,
-    include_api_call_error: bool,
-    include_upload_file: bool,
-) -> Vec<FileInfo> {
-    runtime_files_with(
-        header,
-        RuntimeOptions::baseline(include_api_call_error, include_upload_file),
-    )
-    .expect("baseline reqwest runtime renders")
-}
 
 /// Returns runtime files ready to write, including optional MessagePack and WebSocket extensions.
 pub(super) fn runtime_files_with(
@@ -54,28 +38,8 @@ pub(super) fn runtime_files_with(
         })?
     };
     let mut mod_rs = MOD_RS.to_string();
-    let mut error_rs = if !options.http {
-        render_transport_only_error_rs().map_err(|source| {
-            GeneratorError::emission(ArtifactKind::Runtime, "WebSocket error runtime", source)
-        })?
-    } else if options.messagepack {
-        render_messagepack_error_rs().map_err(|source| {
-            GeneratorError::emission(ArtifactKind::Runtime, "MessagePack error runtime", source)
-        })?
-    } else {
-        format!("{ERROR_RS}\n{API_ERROR_RS}")
-    };
-    if options.api_call_error {
-        error_rs.push('\n');
-        error_rs.push_str(
-            &render_api_call_error(TypeName::qualified("reqwest::header", "HeaderMap")).map_err(
-                |source| GeneratorError::emission(ArtifactKind::Runtime, "ApiCallError", source),
-            )?,
-        );
-    }
     let mut files = vec![
         FileInfo::runtime("client.rs".to_string(), with_header(header, &client_rs)),
-        FileInfo::runtime("error.rs".to_string(), with_header(header, &error_rs)),
         FileInfo::runtime("auth.rs".to_string(), with_header(header, AUTH_RS)),
     ];
     if options.upload_file {
@@ -271,7 +235,7 @@ fn render_websocket_client_rs(has_http: bool) -> Result<String, SigilStitchError
                 ],
             )])
             .body(sigil_quote!(Rust {
-                let response = request.send().await.map_err(Error::Network)?;
+                let response = request.send().await.map_err(Error::Transport)?;
                 Ok(response)
             })?)
             .build()?;
@@ -318,183 +282,16 @@ fn render_websocket_client_rs(has_http: bool) -> Result<String, SigilStitchError
         .add_import(ImportSpec::named("std::sync", "Arc"))
         .add_import(ImportSpec::named("reqwest::header", "HeaderMap"))
         .add_import(ImportSpec::named("crate::runtime::auth", "Authenticator"))
-        .add_import(ImportSpec::named("crate::runtime::error", "Error"))
+        .add_import(ImportSpec::named("crate::error", "Error"))
         .add_function(default_ws_client)
         .add_type(client.add_method(upgrade_get).build()?)
         .build()?
         .render(100)
 }
 
-fn api_variant() -> Result<EnumVariantSpec, SigilStitchError> {
-    EnumVariantSpec::builder("Api")
-        .doc("API returned a non-success status code.")
-        .record_payload_field(
-            FieldSpec::builder("status", TypeName::qualified("reqwest", "StatusCode")).build()?,
-        )
-        .record_payload_field(FieldSpec::builder("body", TypeName::primitive("String")).build()?)
-        .build()
-}
-
-fn render_transport_only_error_rs() -> Result<String, SigilStitchError> {
-    let error_enum = TypeSpec::builder("Error", TypeKind::Enum)
-        .doc("Transport error types for the generated client.")
-        .visibility(Visibility::Public)
-        .annotate(AnnotationSpec::new("derive").arg("Debug"))
-        .add_variant(
-            EnumVariantSpec::builder("Network")
-                .doc("Network-level error from reqwest.")
-                .positional_payload(TypeName::qualified("reqwest", "Error"))
-                .build()?,
-        )
-        .add_variant(api_variant()?)
-        .build()?;
-    FileSpec::builder("error.rs")
-        .add_type(error_enum)
-        .add_code(sigil_quote!(Rust {
-            impl std::fmt::Display for Error {
-                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                    match self {
-                        Error::Network(e) => write!(f, "network error: {e}"),
-                        Error::Api { status, body } => write!(f, "API error {status}: {body}"),
-                    }
-                }
-            }
-
-            impl std::error::Error for Error {
-                fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-                    match self {
-                        Error::Network(e) => Some(e),
-                        Error::Api { .. } => None,
-                    }
-                }
-            }
-
-            impl From<reqwest::Error> for Error {
-                fn from(e: reqwest::Error) -> Self {
-                    Error::Network(e)
-                }
-            }
-        })?)
-        .build()?
-        .render(100)
-}
-
-fn render_messagepack_error_rs() -> Result<String, SigilStitchError> {
-    let error_enum = TypeSpec::builder("Error", TypeKind::Enum)
-        .doc("Errors that can occur during API calls.")
-        .visibility(Visibility::Public)
-        .annotate(AnnotationSpec::new("derive").arg("Debug"))
-        .add_variant(
-            EnumVariantSpec::builder("Network")
-                .doc("Network-level error from reqwest.")
-                .positional_payload(TypeName::qualified("reqwest", "Error"))
-                .build()?,
-        )
-        .add_variant(api_variant()?)
-        .add_variant(
-            EnumVariantSpec::builder("Deserialize")
-                .doc("Failed to deserialize the response body.")
-                .positional_payload(TypeName::qualified("serde_json", "Error"))
-                .build()?,
-        )
-        .add_variant(
-            EnumVariantSpec::builder("Xml")
-                .doc("Failed to serialize the request body as XML.")
-                .positional_payload(TypeName::qualified("serde_xml_rs", "Error"))
-                .build()?,
-        )
-        .add_variant(
-            EnumVariantSpec::builder("MessagePack")
-                .doc("MessagePack encoding or decoding error.")
-                .positional_payload(TypeName::qualified("crate::messagepack", "Error"))
-                .build()?,
-        )
-        .add_variant(
-            EnumVariantSpec::builder("UnexpectedContentType")
-                .doc("Response `Content-Type` does not match any representation declared for this status.")
-                .positional_payload(TypeName::optional(TypeName::primitive("String")))
-                .build()?,
-        )
-        .add_variant(
-            EnumVariantSpec::builder("Unsupported")
-                .doc("Unsupported generated operation.")
-                .positional_payload(TypeName::reference_with_lifetime(
-                    TypeName::primitive("str"),
-                    "'static",
-                ))
-                .build()?,
-        )
-        .build()?;
-    let mut rendered = FileSpec::builder("error.rs")
-        .add_type(error_enum)
-        .add_code(sigil_quote!(Rust {
-            impl std::fmt::Display for Error {
-                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                    match self {
-                        Error::Network(e) => write!(f, "network error: {e}"),
-                        Error::Api { status, body } => write!(f, "API error {status}: {body}"),
-                        Error::Deserialize(e) => write!(f, "deserialization error: {e}"),
-                        Error::Xml(e) => write!(f, "XML serialization error: {e}"),
-                        Error::MessagePack(e) => write!(f, "MessagePack error: {e}"),
-                        Error::UnexpectedContentType(Some(media)) => {
-                            write!(f, "Unexpected response Content-Type: {media}")
-                        }
-                        Error::UnexpectedContentType(None) => {
-                            write!(f, "Missing response Content-Type")
-                        }
-                        Error::Unsupported(e) => write!(f, "Unsupported operation: {e}"),
-                    }
-                }
-            }
-
-            impl std::error::Error for Error {
-                fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-                    match self {
-                        Error::Network(e) => Some(e),
-                        Error::Deserialize(e) => Some(e),
-                        Error::Xml(e) => Some(e),
-                        Error::MessagePack(e) => Some(e),
-                        Error::Api { .. }
-                        | Error::UnexpectedContentType(_)
-                        | Error::Unsupported(_) => None,
-                    }
-                }
-            }
-
-            impl From<reqwest::Error> for Error {
-                fn from(e: reqwest::Error) -> Self {
-                    Error::Network(e)
-                }
-            }
-
-            impl From<serde_json::Error> for Error {
-                fn from(e: serde_json::Error) -> Self {
-                    Error::Deserialize(e)
-                }
-            }
-
-            impl From<serde_xml_rs::Error> for Error {
-                fn from(e: serde_xml_rs::Error) -> Self {
-                    Error::Xml(e)
-                }
-            }
-
-            impl From<crate::messagepack::Error> for Error {
-                fn from(e: crate::messagepack::Error) -> Self {
-                    Error::MessagePack(e)
-                }
-            }
-        })?)
-        .build()?
-        .render(100)?;
-    rendered.push('\n');
-    rendered.push_str(API_ERROR_RS);
-    Ok(rendered)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{render_messagepack_error_rs, render_websocket_client_rs};
+    use super::render_websocket_client_rs;
 
     #[test]
     fn websocket_client_renders_clean_docs_and_visibility() {
@@ -507,19 +304,5 @@ mod tests {
             assert!(!rendered.contains("#[doc ="), "{rendered}");
             assert!(!rendered.contains("pub (crate)"), "{rendered}");
         }
-    }
-
-    #[test]
-    fn messagepack_error_runtime_renders_variants_and_reuses_api_error() {
-        let rendered = render_messagepack_error_rs().expect("messagepack error renders");
-        assert!(
-            rendered.contains("MessagePack(crate::messagepack::Error),"),
-            "{rendered}"
-        );
-        assert!(
-            rendered.contains("UnexpectedContentType(Option<String>),"),
-            "{rendered}"
-        );
-        assert!(rendered.contains("pub struct ApiError<T>"), "{rendered}");
     }
 }

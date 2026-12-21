@@ -5,6 +5,9 @@
 // Test case for arrays with primitive items (should not be affected by recursive parsing)
 
 #![allow(clippy::all)]
+mod error;
+pub use error::PrimitiveArrayTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::runtime::auth::Authenticator;
-use crate::runtime::error::Error;
+use crate::error::Error;
 
 /// Async HTTP client wrapping `aioduct::HttpEngineSend<R, C>`.
 pub struct Client<R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {

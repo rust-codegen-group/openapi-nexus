@@ -6,9 +6,9 @@ use sigil_stitch::prelude::sigil_quote;
 
 use crate::generators::messagepack::HttpOperation;
 use crate::generators::rust::common::emit_api::{
-    BodyBinding, BodyEncoding, HttpDispatch, MultipartPart, MultipartValue, OpPlan,
-    ResponseBodyBytes, RustBackendConfig, emit_multipart_parts, emit_request_path,
-    render_to_string, rust_string_literal,
+    BodyBinding, BodyEncoding, MultipartPart, MultipartValue, OpPlan, RequestBodyDisposition,
+    ResponseBodyBytes, RustBackendConfig, emit_request_guard, emit_request_path, render_to_string,
+    rust_string_literal, try_emit_multipart_parts,
 };
 use crate::generators::rust::common::messagepack::{self, HttpHeaderStyle};
 
@@ -25,15 +25,14 @@ pub fn reqwest_backend_config() -> RustBackendConfig {
 
 /// Emit the reqwest-specific method body for an operation.
 pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
-    emit_method_body_with(plan, None, HttpDispatch::JSON).expect("reqwest method body builds")
+    emit_method_body_with(plan, None, None).expect("reqwest method body builds")
 }
 
 pub(super) fn emit_method_body_with(
     plan: &OpPlan<'_>,
     body_override: Option<&BodyBinding>,
-    dispatch: HttpDispatch<'_>,
+    messagepack: Option<&HttpOperation<'_>>,
 ) -> Result<CodeBlock, SigilStitchError> {
-    let messagepack = dispatch.messagepack;
     let OpPlan {
         op,
         path_params,
@@ -45,18 +44,10 @@ pub(super) fn emit_method_body_with(
 
     let mut b = CodeBlock::builder();
 
-    if let Some(body) = body
-        && matches!(&body.encoding, BodyEncoding::Multipart)
-        && !body.multipart_supported
-    {
-        if body.required {
-            b.add_code(unsupported_multipart_body(&body.var_name));
-            return b.build();
-        }
-        b.begin_control_flow(&format!("if {}.is_some()", body.var_name), ());
-        b.add_code(unsupported_multipart_body(&body.var_name));
-        b.end_control_flow();
-    }
+    let RequestBodyDisposition::Send(body) = emit_request_guard(&mut b, plan, body, messagepack)?
+    else {
+        return b.build();
+    };
 
     // The query string is appended to path below.
     b.add_code(emit_request_path(
@@ -102,7 +93,9 @@ pub(super) fn emit_method_body_with(
         HttpHeaderStyle::InfallibleHeader,
     )?;
     let needs_mut_req = !header_params.is_empty() || body.is_some() || accept_block.is_some();
-    b.add_code(reqwest_request(needs_mut_req, &method));
+    b.add_code(sigil_quote!(Rust {
+        let $if(needs_mut_req) { mut req } $else { req } = self.client.request(reqwest::Method::$N(method), &path).await?;
+    })?);
 
     if let Some(accept) = accept_block {
         b.add_code(accept);
@@ -126,42 +119,26 @@ pub(super) fn emit_method_body_with(
 
     // Body
     if let Some(body) = body {
-        let can_emit_body =
-            !matches!(&body.encoding, BodyEncoding::Multipart) || body.multipart_supported;
-        if can_emit_body {
-            if !body.required {
-                b.begin_control_flow(
-                    &format!("if let Some({}) = {}", body.var_name, body.var_name),
-                    (),
-                );
-            }
+        if body.required {
             emit_body(&mut b, body, messagepack)?;
-            if !body.required {
-                b.end_control_flow();
-            }
+        } else {
+            let mut encoded = CodeBlock::builder();
+            emit_body(&mut encoded, body, messagepack)?;
+            let name = body.var_name.as_str();
+            b.add_code(sigil_quote!(Rust {
+                if let Some($N(name)) = $N(name) {
+                    $C(encoded.build()?)
+                }
+            })?);
         }
     }
 
     // Send
     b.add_code(reqwest_send());
-    ResponseBodyBytes::Borrowed.emit_dispatch(&mut b, plan, dispatch, reqwest_body_bytes_init())?;
+    let read_body = sigil_quote!(RustLang { resp.bytes().await.map_err(Error::Transport) })?;
+    ResponseBodyBytes::Borrowed.emit_dispatch(&mut b, plan, messagepack, read_body)?;
 
     b.build()
-}
-
-fn reqwest_request(needs_mut_req: bool, method: &str) -> CodeBlock {
-    let mutable_request_stmt =
-        format!("let mut req = self.client.request(reqwest::Method::{method}, &path).await?;");
-    let request_stmt =
-        format!("let req = self.client.request(reqwest::Method::{method}, &path).await?;");
-    sigil_quote!(RustLang {
-        $if(needs_mut_req) {
-            $L(mutable_request_stmt.as_str())
-        } $else {
-            $L(request_stmt.as_str())
-        }
-    })
-    .expect("reqwest request builds")
 }
 
 fn rust_query_part(
@@ -209,14 +186,6 @@ fn reqwest_send() -> CodeBlock {
     .expect("reqwest send builds")
 }
 
-fn reqwest_body_bytes_init() -> CodeBlock {
-    let body_bytes_stmt = "let body_bytes = resp.bytes().await.map_err(Error::Network)?;";
-    sigil_quote!(RustLang {
-        $L(body_bytes_stmt)
-    })
-    .expect("reqwest body bytes init builds")
-}
-
 fn emit_body(
     b: &mut sigil_stitch::code_block::CodeBlockBuilder,
     body: &BodyBinding,
@@ -239,42 +208,18 @@ fn emit_body(
             b.add_code(octet_stream_body(&body.var_name, &body.media_type));
         }
         BodyEncoding::Multipart => {
-            emit_multipart_body(b, &body.var_name, &body.multipart_parts);
+            emit_multipart_body(b, &body.var_name, &body.multipart_parts)?;
         }
         BodyEncoding::Other(media_type) => {
-            match messagepack.and_then(|http| http.request.as_ref()) {
-                Some((declared, value)) if declared == media_type => {
-                    b.add_code(messagepack::http_request_body(
-                        value,
-                        &body.var_name,
-                        media_type,
-                        HttpHeaderStyle::InfallibleHeader,
-                    )?);
-                }
-                _ => {
-                    b.add_code(unsupported_media_type_body(media_type));
-                }
-            }
+            b.add_code(messagepack::http_request_body(
+                body.messagepack_value(messagepack),
+                &body.var_name,
+                media_type,
+                HttpHeaderStyle::InfallibleHeader,
+            )?);
         }
     }
     Ok(())
-}
-
-fn unsupported_multipart_body(body_var: &str) -> CodeBlock {
-    sigil_quote!(RustLang {
-        let _ = self.client;
-        let _ = $L(body_var);
-        return Err(Error::Unsupported($S("multipart/form-data request bodies must be object schemas")).into());
-    })
-    .expect("unsupported multipart body builds")
-}
-
-fn unsupported_media_type_body(media_type: &str) -> CodeBlock {
-    let message = format!("unsupported request body media type: {media_type}");
-    sigil_quote!(RustLang {
-        return Err(Error::Unsupported($S(&message)).into());
-    })
-    .expect("unsupported media type body builds")
 }
 
 fn json_body(body_var: &str) -> CodeBlock {
@@ -319,10 +264,11 @@ fn emit_multipart_body(
     b: &mut sigil_stitch::code_block::CodeBlockBuilder,
     body_var: &str,
     parts: &[MultipartPart],
-) {
+) -> Result<(), SigilStitchError> {
     b.add_code(multipart_init());
-    emit_multipart_parts(b, body_var, parts, reqwest_multipart_part);
+    try_emit_multipart_parts(b, body_var, parts, reqwest_multipart_part)?;
     b.add_code(multipart_finish());
+    Ok(())
 }
 
 fn multipart_init() -> CodeBlock {
@@ -337,10 +283,10 @@ fn reqwest_multipart_part(part: &MultipartPart, value: MultipartValue) -> CodeBl
     let mime = &part.content_type;
     match value {
         MultipartValue::File { filename, data } => sigil_quote!(RustLang {
-            multipart = multipart.part($S(wire), reqwest::multipart::Part::bytes($C(data)).file_name($C(filename)).mime_str($S(mime)).map_err(Error::Network)?);
+            multipart = multipart.part($S(wire), reqwest::multipart::Part::bytes($C(data)).file_name($C(filename)).mime_str($S(mime)).map_err(Error::Transport)?);
         }),
         MultipartValue::Text(text) => sigil_quote!(RustLang {
-            multipart = multipart.part($S(wire), reqwest::multipart::Part::text($C(text)).mime_str($S(mime)).map_err(Error::Network)?);
+            multipart = multipart.part($S(wire), reqwest::multipart::Part::text($C(text)).mime_str($S(mime)).map_err(Error::Transport)?);
         }),
     }.expect("reqwest multipart part builds")
 }

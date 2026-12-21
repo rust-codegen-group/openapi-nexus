@@ -5,11 +5,40 @@
 
 // Model-only crates can receive JSON through a caller's Serde deserializer
 // without depending on a JSON library themselves.
-fn parse_buffered_number<T: std::str::FromStr>(text: &str) -> Result<T, &'static str> {
-    if !text.parse::<f64>().is_ok_and(f64::is_finite) {
-        return Err("number out of range");
+use crate::error::Error;
+
+// Integer FromStr already rejects overflow. Float FromStr can return infinity,
+// so check the parsed target rather than parsing a second time as f64.
+trait BufferedNumber: std::str::FromStr {
+    fn in_range(&self) -> bool {
+        true
     }
-    text.parse().map_err(|_| "invalid number")
+}
+
+impl BufferedNumber for i128 {}
+impl BufferedNumber for u128 {}
+
+impl BufferedNumber for f32 {
+    fn in_range(&self) -> bool {
+        self.is_finite()
+    }
+}
+
+impl BufferedNumber for f64 {
+    fn in_range(&self) -> bool {
+        self.is_finite()
+    }
+}
+
+fn parse_buffered_number<T: BufferedNumber>(text: &str) -> Result<T, Error>
+where
+    Error: From<T::Err>,
+{
+    let value = T::from_str(text)?;
+    if !value.in_range() {
+        return Err(Error::NumberOutOfRange);
+    }
+    Ok(value)
 }
 
 use std::borrow::Cow;

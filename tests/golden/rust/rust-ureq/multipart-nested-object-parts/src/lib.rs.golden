@@ -5,6 +5,9 @@
 // Covers multipart object parts whose wire names differ from ergonomic names.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::MultipartNestedObjectPartsError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

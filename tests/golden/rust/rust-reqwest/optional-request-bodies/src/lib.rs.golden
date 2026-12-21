@@ -5,6 +5,9 @@
 // Covers optional non-multipart request bodies.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::OptionalRequestBodiesError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

@@ -4,8 +4,8 @@
 // Request Body Content Types — 1.0.0
 // Covers non-JSON request body media types to pin Content-Type emission.
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "default" tag.
 pub struct DefaultApi<'a> {
@@ -24,79 +24,106 @@ impl<'a> DefaultApi<'a> {
     pub async fn post_binary(
         &self,
         body: &Vec<u8>,
-    ) -> Result<PostBinaryResponse, PostBinaryError> {
-        let path = "/binary".to_string();
-        let mut req = self.client.request(reqwest::Method::POST, &path).await?;
-        req = req.header("Content-Type", "application/octet-stream");
-        req = req.body(body.clone());
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = PostBinaryResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::Network)?;
+    ) -> Result<PostBinaryResponse, Error> {
+        async {
+            let path = "/binary".to_string();
+            let mut req = self.client.request(reqwest::Method::POST, &path).await?;
+            req = req.header("Content-Type", "application/octet-stream");
+            req = req.body(body.clone());
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(PostBinaryError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "postBinary",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = PostBinaryResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("postBinary"))
     }
 
     /// POST /form
     pub async fn post_form(
         &self,
         body: &crate::models::Payload,
-    ) -> Result<PostFormResponse, PostFormError> {
-        let path = "/form".to_string();
-        let mut req = self.client.request(reqwest::Method::POST, &path).await?;
-        req = req.form(&body);
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = PostFormResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::Network)?;
+    ) -> Result<PostFormResponse, Error> {
+        async {
+            let path = "/form".to_string();
+            let mut req = self.client.request(reqwest::Method::POST, &path).await?;
+            req = req.form(&body);
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(PostFormError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "postForm",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = PostFormResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("postForm"))
     }
 
     /// POST /json
     pub async fn post_json(
         &self,
         body: &crate::models::Payload,
-    ) -> Result<PostJsonResponse, PostJsonError> {
-        let path = "/json".to_string();
-        let mut req = self.client.request(reqwest::Method::POST, &path).await?;
-        req = req.json(&body);
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = PostJsonResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::Network)?;
+    ) -> Result<PostJsonResponse, Error> {
+        async {
+            let path = "/json".to_string();
+            let mut req = self.client.request(reqwest::Method::POST, &path).await?;
+            req = req.json(&body);
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(PostJsonError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "postJson",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = PostJsonResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("postJson"))
     }
 
     /// POST /json-or-xml
@@ -105,134 +132,183 @@ impl<'a> DefaultApi<'a> {
     pub async fn post_json_or_xml(
         &self,
         body: &crate::models::Payload,
-    ) -> Result<PostJsonOrXmlResponse, PostJsonOrXmlError> {
-        let path = "/json-or-xml".to_string();
-        let mut req = self.client.request(reqwest::Method::POST, &path).await?;
-        req = req.json(&body);
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = PostJsonOrXmlResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::Network)?;
+    ) -> Result<PostJsonOrXmlResponse, Error> {
+        async {
+            let path = "/json-or-xml".to_string();
+            let mut req = self.client.request(reqwest::Method::POST, &path).await?;
+            req = req.json(&body);
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(PostJsonOrXmlError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "postJsonOrXml",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = PostJsonOrXmlResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("postJsonOrXml"))
     }
 
     /// PATCH /merge-patch
     pub async fn patch_merge_json(
         &self,
         body: &crate::models::Payload,
-    ) -> Result<PatchMergeJsonResponse, PatchMergeJsonError> {
-        let path = "/merge-patch".to_string();
-        let mut req = self.client.request(reqwest::Method::PATCH, &path).await?;
-        req = req.json(&body);
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = PatchMergeJsonResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::Network)?;
+    ) -> Result<PatchMergeJsonResponse, Error> {
+        async {
+            let path = "/merge-patch".to_string();
+            let mut req = self.client.request(reqwest::Method::PATCH, &path).await?;
+            req = req.json(&body);
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(PatchMergeJsonError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "patchMergeJson",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = PatchMergeJsonResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("patchMergeJson"))
     }
 
     /// POST /text
     pub async fn post_text(
         &self,
         body: &String,
-    ) -> Result<PostTextResponse, PostTextError> {
-        let path = "/text".to_string();
-        let mut req = self.client.request(reqwest::Method::POST, &path).await?;
-        req = req.header("Content-Type", "text/plain");
-        req = req.body(body.clone());
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = PostTextResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::Network)?;
+    ) -> Result<PostTextResponse, Error> {
+        async {
+            let path = "/text".to_string();
+            let mut req = self.client.request(reqwest::Method::POST, &path).await?;
+            req = req.header("Content-Type", "text/plain");
+            req = req.body(body.clone());
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(PostTextError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "postText",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = PostTextResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("postText"))
     }
 
     /// POST /xml
     pub async fn post_xml(
         &self,
         body: &crate::models::Payload,
-    ) -> Result<PostXmlResponse, PostXmlError> {
-        let path = "/xml".to_string();
-        let mut req = self.client.request(reqwest::Method::POST, &path).await?;
-        let body_xml = serde_xml_rs::to_string(body).map_err(Error::Xml)?;
-        req = req.header("Content-Type", "application/xml").body(body_xml);
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = PostXmlResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::Network)?;
+    ) -> Result<PostXmlResponse, Error> {
+        async {
+            let path = "/xml".to_string();
+            let mut req = self.client.request(reqwest::Method::POST, &path).await?;
+            let body_xml = serde_xml_rs::to_string(body).map_err(Error::Xml)?;
+            req = req.header("Content-Type", "application/xml").body(body_xml);
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(PostXmlError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "postXml",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = PostXmlResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("postXml"))
     }
 
     /// GET /xml-response
     pub async fn get_xml_response(
         &self,
-    ) -> Result<GetXmlResponseResponse, GetXmlResponseError> {
-        let path = "/xml-response".to_string();
-        let req = self.client.request(reqwest::Method::GET, &path).await?;
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::Network)?;
-        let mut result = GetXmlResponseResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_xml_rs::from_reader(std::io::Cursor::new(&body_bytes)).map_err(Error::Xml)?);
+    ) -> Result<GetXmlResponseResponse, Error> {
+        async {
+            let path = "/xml-response".to_string();
+            let req = self.client.request(reqwest::Method::GET, &path).await?;
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "getXmlResponse",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = GetXmlResponseResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetXmlResponseError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_xml_rs::from_reader(std::io::Cursor::new(&body_bytes)).map_err(Error::Xml)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("getXmlResponse"))
     }
 }
 
@@ -243,91 +319,11 @@ pub struct PostBinaryResponse {
     pub headers: reqwest::header::HeaderMap,
 }
 
-/// Error from `post_binary`.
-#[derive(Debug)]
-pub enum PostBinaryError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for PostBinaryError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<PostBinaryError> for ApiCallError {
-    fn from(error: PostBinaryError) -> Self {
-        match error {
-            PostBinaryError::Unexpected(error) => Self::from_api_error("postBinary", error),
-            PostBinaryError::Transport(error) => Self::from_runtime_error("postBinary", error),
-        }
-    }
-}
-
-impl std::fmt::Display for PostBinaryError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for PostBinaryError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `post_form`.
 #[derive(Debug)]
 pub struct PostFormResponse {
     pub status_code: u16,
     pub headers: reqwest::header::HeaderMap,
-}
-
-/// Error from `post_form`.
-#[derive(Debug)]
-pub enum PostFormError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for PostFormError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<PostFormError> for ApiCallError {
-    fn from(error: PostFormError) -> Self {
-        match error {
-            PostFormError::Unexpected(error) => Self::from_api_error("postForm", error),
-            PostFormError::Transport(error) => Self::from_runtime_error("postForm", error),
-        }
-    }
-}
-
-impl std::fmt::Display for PostFormError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for PostFormError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }
 
 /// Response from `post_json`.
@@ -337,91 +333,11 @@ pub struct PostJsonResponse {
     pub headers: reqwest::header::HeaderMap,
 }
 
-/// Error from `post_json`.
-#[derive(Debug)]
-pub enum PostJsonError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for PostJsonError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<PostJsonError> for ApiCallError {
-    fn from(error: PostJsonError) -> Self {
-        match error {
-            PostJsonError::Unexpected(error) => Self::from_api_error("postJson", error),
-            PostJsonError::Transport(error) => Self::from_runtime_error("postJson", error),
-        }
-    }
-}
-
-impl std::fmt::Display for PostJsonError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for PostJsonError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `post_json_or_xml`.
 #[derive(Debug)]
 pub struct PostJsonOrXmlResponse {
     pub status_code: u16,
     pub headers: reqwest::header::HeaderMap,
-}
-
-/// Error from `post_json_or_xml`.
-#[derive(Debug)]
-pub enum PostJsonOrXmlError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for PostJsonOrXmlError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<PostJsonOrXmlError> for ApiCallError {
-    fn from(error: PostJsonOrXmlError) -> Self {
-        match error {
-            PostJsonOrXmlError::Unexpected(error) => Self::from_api_error("postJsonOrXml", error),
-            PostJsonOrXmlError::Transport(error) => Self::from_runtime_error("postJsonOrXml", error),
-        }
-    }
-}
-
-impl std::fmt::Display for PostJsonOrXmlError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for PostJsonOrXmlError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }
 
 /// Response from `patch_merge_json`.
@@ -431,91 +347,11 @@ pub struct PatchMergeJsonResponse {
     pub headers: reqwest::header::HeaderMap,
 }
 
-/// Error from `patch_merge_json`.
-#[derive(Debug)]
-pub enum PatchMergeJsonError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for PatchMergeJsonError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<PatchMergeJsonError> for ApiCallError {
-    fn from(error: PatchMergeJsonError) -> Self {
-        match error {
-            PatchMergeJsonError::Unexpected(error) => Self::from_api_error("patchMergeJson", error),
-            PatchMergeJsonError::Transport(error) => Self::from_runtime_error("patchMergeJson", error),
-        }
-    }
-}
-
-impl std::fmt::Display for PatchMergeJsonError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for PatchMergeJsonError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `post_text`.
 #[derive(Debug)]
 pub struct PostTextResponse {
     pub status_code: u16,
     pub headers: reqwest::header::HeaderMap,
-}
-
-/// Error from `post_text`.
-#[derive(Debug)]
-pub enum PostTextError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for PostTextError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<PostTextError> for ApiCallError {
-    fn from(error: PostTextError) -> Self {
-        match error {
-            PostTextError::Unexpected(error) => Self::from_api_error("postText", error),
-            PostTextError::Transport(error) => Self::from_runtime_error("postText", error),
-        }
-    }
-}
-
-impl std::fmt::Display for PostTextError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for PostTextError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }
 
 /// Response from `post_xml`.
@@ -525,90 +361,10 @@ pub struct PostXmlResponse {
     pub headers: reqwest::header::HeaderMap,
 }
 
-/// Error from `post_xml`.
-#[derive(Debug)]
-pub enum PostXmlError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for PostXmlError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<PostXmlError> for ApiCallError {
-    fn from(error: PostXmlError) -> Self {
-        match error {
-            PostXmlError::Unexpected(error) => Self::from_api_error("postXml", error),
-            PostXmlError::Transport(error) => Self::from_runtime_error("postXml", error),
-        }
-    }
-}
-
-impl std::fmt::Display for PostXmlError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for PostXmlError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `get_xml_response`.
 #[derive(Debug)]
 pub struct GetXmlResponseResponse {
     pub status_code: u16,
     pub headers: reqwest::header::HeaderMap,
     pub data: Option<crate::models::Payload>,
-}
-
-/// Error from `get_xml_response`.
-#[derive(Debug)]
-pub enum GetXmlResponseError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetXmlResponseError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetXmlResponseError> for ApiCallError {
-    fn from(error: GetXmlResponseError) -> Self {
-        match error {
-            GetXmlResponseError::Unexpected(error) => Self::from_api_error("getXmlResponse", error),
-            GetXmlResponseError::Transport(error) => Self::from_runtime_error("getXmlResponse", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetXmlResponseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetXmlResponseError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

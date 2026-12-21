@@ -5,6 +5,9 @@
 // Test fixture for oneOf/anyOf union types with interface members
 
 #![allow(clippy::all)]
+mod error;
+pub use error::UnionTypeWithInterfacesTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

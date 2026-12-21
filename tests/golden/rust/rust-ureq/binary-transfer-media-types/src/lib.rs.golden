@@ -5,6 +5,9 @@
 // Covers multipart upload and octet-stream download.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::BinaryTransferMediaTypesError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

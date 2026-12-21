@@ -57,12 +57,12 @@ fn status_dispatch_preserves_precedence_dedup_and_media_decoders() {
 
     for (generator, bytes, to_vec_source) in [
         (
-            Box::new(RustReqwestCodeGenerator::new(Default::default())) as Box<dyn CodeGenerator>,
+            Box::new(RustAioductCodeGenerator::new(Default::default())) as Box<dyn CodeGenerator>,
             "&body_bytes",
             "body_bytes",
         ),
         (
-            Box::new(RustAioductCodeGenerator::new(Default::default())) as Box<dyn CodeGenerator>,
+            Box::new(RustReqwestCodeGenerator::new(Default::default())) as Box<dyn CodeGenerator>,
             "&body_bytes",
             "body_bytes",
         ),
@@ -93,23 +93,25 @@ fn status_dispatch_preserves_precedence_dedup_and_media_decoders() {
             .find(|file| file.filename == "responses.rs")
             .expect("find generated response API")
             .content;
-        let dispatch = api.split_once("        match status_code {\n").unwrap().1;
-        let dispatch = dispatch.split_once("        Ok(result)\n").unwrap().0;
-        let arms: Vec<_> = dispatch
+        let dispatch = api.split_once("let body = match status_code {").unwrap().1;
+        let (error_arms, rest) = dispatch.split_once("(Some(body_bytes").unwrap();
+        let (_, success) = rest.split_once("return Err(Error::Http(").unwrap();
+        assert_eq!(
+            error_arms
+                .lines()
+                .filter_map(|line| line.trim().split_once(" => ").map(|(pattern, _)| pattern))
+                .collect::<Vec<_>>(),
+            ["304", "404", "400..=499", "_"],
+            "{backend}"
+        );
+        let success_arms: Vec<_> = success
             .lines()
             .map(str::trim)
             .filter(|line| line.ends_with("=> {") || *line == "_ => {}")
             .collect();
         assert_eq!(
-            arms,
-            [
-                "201 => {",
-                "200..=299 => {",
-                "_ => {}",
-                "404 => {",
-                "400..=499 => {",
-                "_ => {"
-            ],
+            success_arms,
+            ["201 => {", "200..=299 => {", "_ => {}"],
             "{backend}"
         );
         for expression in [
@@ -120,12 +122,16 @@ fn status_dispatch_preserves_precedence_dedup_and_media_decoders() {
                 "result.status_2xx = Some(Ok::<String, Error>(String::from_utf8_lossy({bytes}).into_owned())?);"
             ),
             "if !(200..300).contains(&status_code) {".into(),
-            "let body = Ok::<(), Error>(());".into(),
-            format!("let body = Ok::<Vec<u8>, Error>({to_vec_source}.to_vec());"),
-            format!("let body = serde_json::from_slice({bytes}).map_err(Error::Deserialize);"),
+            "404 => Ok::<(), Error>(()).map(crate::error::ErrorBody::GetResponseNotFound),".into(),
+            format!(
+                "400..=499 => Ok::<Vec<u8>, Error>({to_vec_source}.to_vec()).map(crate::error::ErrorBody::GetResponseClientError),"
+            ),
+            format!(
+                "_ => serde_json::from_slice({bytes}).map_err(Error::Deserialize).map(crate::error::ErrorBody::GetResponseDefault),"
+            ),
         ] {
             assert!(
-                dispatch.lines().any(|line| line.trim() == expression),
+                api.lines().any(|line| line.trim() == expression),
                 "{backend}: {expression}"
             );
         }

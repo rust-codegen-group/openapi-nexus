@@ -4,7 +4,9 @@
 // Utoipa MessagePack Interop Fixture — 1.0.0
 
 #![allow(clippy::all)]
-#![allow(unused_imports)]
+mod error;
+pub use error::UtoipaMessagepackFixtureError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

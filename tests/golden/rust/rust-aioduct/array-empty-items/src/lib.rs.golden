@@ -4,6 +4,8 @@
 // Empty array item schemas — 1
 
 #![allow(clippy::all)]
+mod error;
+pub use error::EmptyArrayItemSchemasError;
 
 pub mod apis;
 pub mod models;

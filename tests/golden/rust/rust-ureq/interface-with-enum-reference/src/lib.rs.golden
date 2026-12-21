@@ -5,6 +5,8 @@
 // Test case for interfaces that reference enum types
 
 #![allow(clippy::all)]
+mod error;
+pub use error::InterfaceWithEnumReferenceTestError;
 
 pub mod apis;
 pub mod models;

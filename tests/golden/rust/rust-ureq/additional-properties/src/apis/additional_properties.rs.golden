@@ -4,8 +4,8 @@
 // Additional Properties API — 1.0.0
 // API demonstrating OpenAPI additionalProperties with multiple levels of structs (RootLevel -> MiddleLevel -> LeafValue), each with HashMap fields.
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "additional-properties" tag.
 pub struct AdditionalPropertiesApi<'a> {
@@ -24,99 +24,135 @@ impl<'a> AdditionalPropertiesApi<'a> {
     pub fn post_leaf(
         &self,
         body: &crate::models::LeafValue,
-    ) -> Result<PostLeafResponse, PostLeafError> {
-        let path = "/leaf".to_string();
-        let req = self.client.post(&path);
-        let resp = req.send_json(&body).map_err(Error::Http)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
-        let mut result = PostLeafResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
+    ) -> Result<PostLeafResponse, Error> {
+        (|| {
+            let path = "/leaf".to_string();
+            let req = self.client.post(&path);
+            let resp = req.send_json(&body).map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.into_body().read_to_vec().map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::PostLeafBadRequest),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "post_leaf",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = PostLeafResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(PostLeafError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(PostLeafError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
-        }
-        Ok(result)
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("post_leaf"))
     }
 
     /// Echo middle-level payload (nested + extra maps).
     pub fn post_middle(
         &self,
         body: &crate::models::MiddleLevel,
-    ) -> Result<PostMiddleResponse, PostMiddleError> {
-        let path = "/middle".to_string();
-        let req = self.client.post(&path);
-        let resp = req.send_json(&body).map_err(Error::Http)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
-        let mut result = PostMiddleResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
+    ) -> Result<PostMiddleResponse, Error> {
+        (|| {
+            let path = "/middle".to_string();
+            let req = self.client.post(&path);
+            let resp = req.send_json(&body).map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.into_body().read_to_vec().map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::PostMiddleBadRequest),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "post_middle",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = PostMiddleResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(PostMiddleError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(PostMiddleError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
-        }
-        Ok(result)
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("post_middle"))
     }
 
     /// Echo root payload (all three levels with additional-properties-style maps).
     pub fn post_root(
         &self,
         body: &crate::models::RootLevel,
-    ) -> Result<PostRootResponse, PostRootError> {
-        let path = "/root".to_string();
-        let req = self.client.post(&path);
-        let resp = req.send_json(&body).map_err(Error::Http)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
-        let mut result = PostRootResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
+    ) -> Result<PostRootResponse, Error> {
+        (|| {
+            let path = "/root".to_string();
+            let req = self.client.post(&path);
+            let resp = req.send_json(&body).map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.into_body().read_to_vec().map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::PostRootBadRequest),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "post_root",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = PostRootResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(PostRootError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(PostRootError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
-        }
-        Ok(result)
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("post_root"))
     }
 }
 
@@ -128,49 +164,6 @@ pub struct PostLeafResponse {
     pub data: Option<crate::models::LeafValue>,
 }
 
-/// Error from `post_leaf`.
-#[derive(Debug)]
-pub enum PostLeafError {
-    BadRequest(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for PostLeafError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<PostLeafError> for ApiCallError {
-    fn from(error: PostLeafError) -> Self {
-        match error {
-            PostLeafError::BadRequest(error) => Self::from_api_error("post_leaf", error),
-            PostLeafError::Unexpected(error) => Self::from_api_error("post_leaf", error),
-            PostLeafError::Transport(error) => Self::from_runtime_error("post_leaf", error),
-        }
-    }
-}
-
-impl std::fmt::Display for PostLeafError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for PostLeafError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `post_middle`.
 #[derive(Debug)]
 pub struct PostMiddleResponse {
@@ -179,96 +172,10 @@ pub struct PostMiddleResponse {
     pub data: Option<crate::models::MiddleLevel>,
 }
 
-/// Error from `post_middle`.
-#[derive(Debug)]
-pub enum PostMiddleError {
-    BadRequest(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for PostMiddleError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<PostMiddleError> for ApiCallError {
-    fn from(error: PostMiddleError) -> Self {
-        match error {
-            PostMiddleError::BadRequest(error) => Self::from_api_error("post_middle", error),
-            PostMiddleError::Unexpected(error) => Self::from_api_error("post_middle", error),
-            PostMiddleError::Transport(error) => Self::from_runtime_error("post_middle", error),
-        }
-    }
-}
-
-impl std::fmt::Display for PostMiddleError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for PostMiddleError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `post_root`.
 #[derive(Debug)]
 pub struct PostRootResponse {
     pub status_code: u16,
     pub headers: ureq::http::HeaderMap,
     pub data: Option<crate::models::RootLevel>,
-}
-
-/// Error from `post_root`.
-#[derive(Debug)]
-pub enum PostRootError {
-    BadRequest(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for PostRootError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<PostRootError> for ApiCallError {
-    fn from(error: PostRootError) -> Self {
-        match error {
-            PostRootError::BadRequest(error) => Self::from_api_error("post_root", error),
-            PostRootError::Unexpected(error) => Self::from_api_error("post_root", error),
-            PostRootError::Transport(error) => Self::from_runtime_error("post_root", error),
-        }
-    }
-}
-
-impl std::fmt::Display for PostRootError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for PostRootError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

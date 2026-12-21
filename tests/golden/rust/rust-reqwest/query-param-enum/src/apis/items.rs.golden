@@ -4,8 +4,8 @@
 // Query Parameter Enum Test — 1.0.0
 // Test case for query parameters that reference enum schemas
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "items" tag.
 pub struct ItemsApi<'a> {
@@ -24,41 +24,53 @@ impl<'a> ItemsApi<'a> {
     pub async fn get_items(
         &self,
         status: &Option<crate::models::FooStatus>,
-    ) -> Result<GetItemsResponse, GetItemsError> {
-        let mut path = "/items".to_string();
-        let mut query_parts: Vec<(&str, String)> = Vec::new();
-        if let Some(v) = &status {
-            query_parts.push(("status", v.to_string()));
-        }
-        if !query_parts.is_empty() {
-            let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts.iter().map(|(k, v)| (*k, v.as_str()))).finish();
-            path = format!("{}?{}", path, qs);
-        }
-        let req = self.client.request(reqwest::Method::GET, &path).await?;
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::Network)?;
-        let mut result = GetItemsResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<GetItemsResponse, Error> {
+        async {
+            let mut path = "/items".to_string();
+            let mut query_parts: Vec<(&str, String)> = Vec::new();
+            if let Some(v) = &status {
+                query_parts.push(("status", v.to_string()));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            if !query_parts.is_empty() {
+                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts.iter().map(|(k, v)| (*k, v.as_str()))).finish();
+                path = format!("{}?{}", path, qs);
+            }
+            let req = self.client.request(reqwest::Method::GET, &path).await?;
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::GetItemsBadRequest),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "get_items",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let body_bytes = bytes?;
+            let mut result = GetItemsResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(GetItemsError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetItemsError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("get_items"))
     }
 }
 
@@ -68,47 +80,4 @@ pub struct GetItemsResponse {
     pub status_code: u16,
     pub headers: reqwest::header::HeaderMap,
     pub data: Option<crate::models::GetItemsResponse200>,
-}
-
-/// Error from `get_items`.
-#[derive(Debug)]
-pub enum GetItemsError {
-    BadRequest(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetItemsError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetItemsError> for ApiCallError {
-    fn from(error: GetItemsError) -> Self {
-        match error {
-            GetItemsError::BadRequest(error) => Self::from_api_error("get_items", error),
-            GetItemsError::Unexpected(error) => Self::from_api_error("get_items", error),
-            GetItemsError::Transport(error) => Self::from_runtime_error("get_items", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetItemsError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetItemsError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

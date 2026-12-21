@@ -12,7 +12,7 @@ use std::sync::Arc;
 use reqwest::header::HeaderMap;
 
 use crate::runtime::auth::Authenticator;
-use crate::runtime::error::Error;
+use crate::error::Error;
 
 /// HTTP client wrapper around reqwest.
 #[derive(Debug, Clone)]
@@ -70,7 +70,7 @@ impl Client {
         &self,
         request: reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, Error> {
-        let response = request.send().await.map_err(Error::Network)?;
+        let response = request.send().await.map_err(Error::Transport)?;
         Ok(response)
     }
 }

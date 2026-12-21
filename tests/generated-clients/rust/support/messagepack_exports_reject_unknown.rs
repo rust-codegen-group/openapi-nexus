@@ -1,7 +1,8 @@
 //! The same schemas generated with `[messagepack] unknown_fields = "reject"`.
 
+use message_pack_exports_reject_unknown::MessagePackExportsRejectUnknownError as Error;
 use message_pack_exports_reject_unknown::messagepack::{
-    Error, decode_choice, decode_extensible, decode_packet,
+    decode_choice, decode_extensible, decode_packet,
 };
 
 #[test]

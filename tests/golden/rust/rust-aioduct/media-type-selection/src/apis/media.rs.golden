@@ -4,8 +4,8 @@
 // Media Type Selection — 1.0.0
 // Covers normalized media-type selection for requests and responses.
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "media" tag.
 pub struct MediaApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -24,167 +24,233 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> MediaApi<'a, R, C> 
     pub async fn send_json_preferred(
         &self,
         body: &crate::models::Payload,
-    ) -> Result<SendJsonPreferredResponse, SendJsonPreferredError> {
-        let path = "/request/json-vs-multipart".to_string();
-        let mut req = self.client.post(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = SendJsonPreferredResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
+    ) -> Result<SendJsonPreferredResponse, Error> {
+        async {
+            let path = "/request/json-vs-multipart".to_string();
+            let mut req = self.client.post(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(SendJsonPreferredError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "send_json_preferred",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = SendJsonPreferredResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("send_json_preferred"))
     }
 
     /// POST /request/parameterized-multipart
     pub async fn send_parameterized_multipart(
         &self,
         body: &crate::models::SendParameterizedMultipartMultipartRequestBody,
-    ) -> Result<SendParameterizedMultipartResponse, SendParameterizedMultipartError> {
-        let path = "/request/parameterized-multipart".to_string();
-        let mut req = self.client.post(&path)?;
-        let mut multipart = aioduct::multipart::Multipart::new();
-        multipart = multipart.file("file", body.file.filename_or_default("file").to_string(), "application/octet-stream", body.file.data.clone());
-        if let Some(value) = &body.note {
-            multipart = multipart.part(aioduct::multipart::Part::text("note", value.to_string()).mime_str("text/plain"));
-        }
-        req = req.multipart(multipart);
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = SendParameterizedMultipartResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
-            if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(SendParameterizedMultipartError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                    }
-                }
+    ) -> Result<SendParameterizedMultipartResponse, Error> {
+        async {
+            let path = "/request/parameterized-multipart".to_string();
+            let mut req = self.client.post(&path)?;
+            let mut multipart = aioduct::multipart::Multipart::new();
+            multipart = multipart.file("file", body.file.filename_or_default("file").to_string(), "application/octet-stream", body.file.data.clone());
+            if let Some(value) = &body.note {
+                multipart = multipart.part(aioduct::multipart::Part::text("note", value.to_string()).mime_str("text/plain"));
             }
+            req = req.multipart(multipart);
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "send_parameterized_multipart",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let result = SendParameterizedMultipartResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("send_parameterized_multipart"))
     }
 
     /// PATCH /request/vendor-json
     pub async fn send_vendor_json(
         &self,
         body: &crate::models::Payload,
-    ) -> Result<SendVendorJsonResponse, SendVendorJsonError> {
-        let path = "/request/vendor-json".to_string();
-        let mut req = self.client.patch(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = SendVendorJsonResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
+    ) -> Result<SendVendorJsonResponse, Error> {
+        async {
+            let path = "/request/vendor-json".to_string();
+            let mut req = self.client.patch(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(SendVendorJsonError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "send_vendor_json",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = SendVendorJsonResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("send_vendor_json"))
     }
 
     /// GET /response/octet-before-xml
     pub async fn get_octet_preferred(
         &self,
-    ) -> Result<GetOctetPreferredResponse, GetOctetPreferredError> {
-        let path = "/response/octet-before-xml".to_string();
-        let req = self.client.get(&path)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = GetOctetPreferredResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(Ok::<Vec<u8>, Error>(body_bytes.to_vec())?);
+    ) -> Result<GetOctetPreferredResponse, Error> {
+        async {
+            let path = "/response/octet-before-xml".to_string();
+            let req = self.client.get(&path)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "get_octet_preferred",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = GetOctetPreferredResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetOctetPreferredError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(Ok::<Vec<u8>, Error>(body_bytes.to_vec())?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("get_octet_preferred"))
     }
 
     /// GET /response/text-before-xml
     pub async fn get_text_preferred(
         &self,
-    ) -> Result<GetTextPreferredResponse, GetTextPreferredError> {
-        let path = "/response/text-before-xml".to_string();
-        let req = self.client.get(&path)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = GetTextPreferredResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(Ok::<String, Error>(String::from_utf8_lossy(&body_bytes).into_owned())?);
+    ) -> Result<GetTextPreferredResponse, Error> {
+        async {
+            let path = "/response/text-before-xml".to_string();
+            let req = self.client.get(&path)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "get_text_preferred",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = GetTextPreferredResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetTextPreferredError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(Ok::<String, Error>(String::from_utf8_lossy(&body_bytes).into_owned())?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("get_text_preferred"))
     }
 
     /// GET /response/vendor-json
     pub async fn get_vendor_json(
         &self,
-    ) -> Result<GetVendorJsonResponse, GetVendorJsonError> {
-        let path = "/response/vendor-json".to_string();
-        let req = self.client.get(&path)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = GetVendorJsonResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<GetVendorJsonResponse, Error> {
+        async {
+            let path = "/response/vendor-json".to_string();
+            let req = self.client.get(&path)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "get_vendor_json",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = GetVendorJsonResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetVendorJsonError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("get_vendor_json"))
     }
 }
 
@@ -195,46 +261,6 @@ pub struct SendJsonPreferredResponse {
     pub headers: aioduct::HeaderMap,
 }
 
-/// Error from `send_json_preferred`.
-#[derive(Debug)]
-pub enum SendJsonPreferredError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for SendJsonPreferredError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<SendJsonPreferredError> for ApiCallError {
-    fn from(error: SendJsonPreferredError) -> Self {
-        match error {
-            SendJsonPreferredError::Unexpected(error) => Self::from_api_error("send_json_preferred", error),
-            SendJsonPreferredError::Transport(error) => Self::from_runtime_error("send_json_preferred", error),
-        }
-    }
-}
-
-impl std::fmt::Display for SendJsonPreferredError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for SendJsonPreferredError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `send_parameterized_multipart`.
 #[derive(Debug)]
 pub struct SendParameterizedMultipartResponse {
@@ -242,91 +268,11 @@ pub struct SendParameterizedMultipartResponse {
     pub headers: aioduct::HeaderMap,
 }
 
-/// Error from `send_parameterized_multipart`.
-#[derive(Debug)]
-pub enum SendParameterizedMultipartError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for SendParameterizedMultipartError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<SendParameterizedMultipartError> for ApiCallError {
-    fn from(error: SendParameterizedMultipartError) -> Self {
-        match error {
-            SendParameterizedMultipartError::Unexpected(error) => Self::from_api_error("send_parameterized_multipart", error),
-            SendParameterizedMultipartError::Transport(error) => Self::from_runtime_error("send_parameterized_multipart", error),
-        }
-    }
-}
-
-impl std::fmt::Display for SendParameterizedMultipartError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for SendParameterizedMultipartError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `send_vendor_json`.
 #[derive(Debug)]
 pub struct SendVendorJsonResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
-}
-
-/// Error from `send_vendor_json`.
-#[derive(Debug)]
-pub enum SendVendorJsonError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for SendVendorJsonError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<SendVendorJsonError> for ApiCallError {
-    fn from(error: SendVendorJsonError) -> Self {
-        match error {
-            SendVendorJsonError::Unexpected(error) => Self::from_api_error("send_vendor_json", error),
-            SendVendorJsonError::Transport(error) => Self::from_runtime_error("send_vendor_json", error),
-        }
-    }
-}
-
-impl std::fmt::Display for SendVendorJsonError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for SendVendorJsonError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }
 
 /// Response from `get_octet_preferred`.
@@ -337,46 +283,6 @@ pub struct GetOctetPreferredResponse {
     pub data: Option<Vec<u8>>,
 }
 
-/// Error from `get_octet_preferred`.
-#[derive(Debug)]
-pub enum GetOctetPreferredError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetOctetPreferredError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetOctetPreferredError> for ApiCallError {
-    fn from(error: GetOctetPreferredError) -> Self {
-        match error {
-            GetOctetPreferredError::Unexpected(error) => Self::from_api_error("get_octet_preferred", error),
-            GetOctetPreferredError::Transport(error) => Self::from_runtime_error("get_octet_preferred", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetOctetPreferredError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetOctetPreferredError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `get_text_preferred`.
 #[derive(Debug)]
 pub struct GetTextPreferredResponse {
@@ -385,90 +291,10 @@ pub struct GetTextPreferredResponse {
     pub data: Option<String>,
 }
 
-/// Error from `get_text_preferred`.
-#[derive(Debug)]
-pub enum GetTextPreferredError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetTextPreferredError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetTextPreferredError> for ApiCallError {
-    fn from(error: GetTextPreferredError) -> Self {
-        match error {
-            GetTextPreferredError::Unexpected(error) => Self::from_api_error("get_text_preferred", error),
-            GetTextPreferredError::Transport(error) => Self::from_runtime_error("get_text_preferred", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetTextPreferredError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetTextPreferredError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `get_vendor_json`.
 #[derive(Debug)]
 pub struct GetVendorJsonResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
     pub data: Option<crate::models::Payload>,
-}
-
-/// Error from `get_vendor_json`.
-#[derive(Debug)]
-pub enum GetVendorJsonError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetVendorJsonError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetVendorJsonError> for ApiCallError {
-    fn from(error: GetVendorJsonError) -> Self {
-        match error {
-            GetVendorJsonError::Unexpected(error) => Self::from_api_error("get_vendor_json", error),
-            GetVendorJsonError::Transport(error) => Self::from_runtime_error("get_vendor_json", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetVendorJsonError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetVendorJsonError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

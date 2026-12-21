@@ -4,8 +4,8 @@
 // Enum Representation API — 1.0.0
 // This API demonstrates all 4 kinds of enum representation types: Externally Tagged, Internally Tagged, Adjacently Tagged, and Untagged
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "enum-repr" tag.
 pub struct EnumReprApi<'a> {
@@ -24,165 +24,225 @@ impl<'a> EnumReprApi<'a> {
     pub fn handle_adjacently_tagged(
         &self,
         body: &crate::models::AdjacentlyTaggedEnum,
-    ) -> Result<HandleAdjacentlyTaggedResponse, HandleAdjacentlyTaggedError> {
-        let path = "/adjacently-tagged".to_string();
-        let req = self.client.post(&path);
-        let resp = req.send_json(&body).map_err(Error::Http)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
-        let mut result = HandleAdjacentlyTaggedResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
+    ) -> Result<HandleAdjacentlyTaggedResponse, Error> {
+        (|| {
+            let path = "/adjacently-tagged".to_string();
+            let req = self.client.post(&path);
+            let resp = req.send_json(&body).map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.into_body().read_to_vec().map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::HandleAdjacentlyTaggedBadRequest),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "handle_adjacently_tagged",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = HandleAdjacentlyTaggedResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(HandleAdjacentlyTaggedError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(HandleAdjacentlyTaggedError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
-        }
-        Ok(result)
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("handle_adjacently_tagged"))
     }
 
     /// Handle externally tagged enum
     pub fn handle_externally_tagged(
         &self,
         body: &crate::models::ExternallyTaggedEnum,
-    ) -> Result<HandleExternallyTaggedResponse, HandleExternallyTaggedError> {
-        let path = "/externally-tagged".to_string();
-        let req = self.client.post(&path);
-        let resp = req.send_json(&body).map_err(Error::Http)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
-        let mut result = HandleExternallyTaggedResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
+    ) -> Result<HandleExternallyTaggedResponse, Error> {
+        (|| {
+            let path = "/externally-tagged".to_string();
+            let req = self.client.post(&path);
+            let resp = req.send_json(&body).map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.into_body().read_to_vec().map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::HandleExternallyTaggedBadRequest),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "handle_externally_tagged",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = HandleExternallyTaggedResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(HandleExternallyTaggedError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(HandleExternallyTaggedError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
-        }
-        Ok(result)
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("handle_externally_tagged"))
     }
 
     /// Handle internally tagged enum
     pub fn handle_internally_tagged(
         &self,
         body: &crate::models::InternallyTaggedEnum,
-    ) -> Result<HandleInternallyTaggedResponse, HandleInternallyTaggedError> {
-        let path = "/internally-tagged".to_string();
-        let req = self.client.post(&path);
-        let resp = req.send_json(&body).map_err(Error::Http)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
-        let mut result = HandleInternallyTaggedResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
+    ) -> Result<HandleInternallyTaggedResponse, Error> {
+        (|| {
+            let path = "/internally-tagged".to_string();
+            let req = self.client.post(&path);
+            let resp = req.send_json(&body).map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.into_body().read_to_vec().map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::HandleInternallyTaggedBadRequest),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "handle_internally_tagged",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = HandleInternallyTaggedResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(HandleInternallyTaggedError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(HandleInternallyTaggedError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
-        }
-        Ok(result)
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("handle_internally_tagged"))
     }
 
     /// Handle mixed enum (unit variants SimpleA, SimpleB and tuple variants VariantA(VariantA), VariantB(VariantB))
     pub fn handle_mixed(
         &self,
         body: &crate::models::MixedEnum,
-    ) -> Result<HandleMixedResponse, HandleMixedError> {
-        let path = "/mixed".to_string();
-        let req = self.client.post(&path);
-        let resp = req.send_json(&body).map_err(Error::Http)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
-        let mut result = HandleMixedResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
+    ) -> Result<HandleMixedResponse, Error> {
+        (|| {
+            let path = "/mixed".to_string();
+            let req = self.client.post(&path);
+            let resp = req.send_json(&body).map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.into_body().read_to_vec().map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::HandleMixedBadRequest),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "handle_mixed",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = HandleMixedResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(HandleMixedError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(HandleMixedError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
-        }
-        Ok(result)
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("handle_mixed"))
     }
 
     /// Handle untagged enum
     pub fn handle_untagged(
         &self,
         body: &crate::models::UntaggedEnum,
-    ) -> Result<HandleUntaggedResponse, HandleUntaggedError> {
-        let path = "/untagged".to_string();
-        let req = self.client.post(&path);
-        let resp = req.send_json(&body).map_err(Error::Http)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
-        let mut result = HandleUntaggedResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
+    ) -> Result<HandleUntaggedResponse, Error> {
+        (|| {
+            let path = "/untagged".to_string();
+            let req = self.client.post(&path);
+            let resp = req.send_json(&body).map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.into_body().read_to_vec().map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::HandleUntaggedBadRequest),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "handle_untagged",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = HandleUntaggedResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(HandleUntaggedError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(HandleUntaggedError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
-        }
-        Ok(result)
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("handle_untagged"))
     }
 }
 
@@ -194,98 +254,12 @@ pub struct HandleAdjacentlyTaggedResponse {
     pub data: Option<crate::models::AdjacentlyTaggedEnum>,
 }
 
-/// Error from `handle_adjacently_tagged`.
-#[derive(Debug)]
-pub enum HandleAdjacentlyTaggedError {
-    BadRequest(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for HandleAdjacentlyTaggedError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<HandleAdjacentlyTaggedError> for ApiCallError {
-    fn from(error: HandleAdjacentlyTaggedError) -> Self {
-        match error {
-            HandleAdjacentlyTaggedError::BadRequest(error) => Self::from_api_error("handle_adjacently_tagged", error),
-            HandleAdjacentlyTaggedError::Unexpected(error) => Self::from_api_error("handle_adjacently_tagged", error),
-            HandleAdjacentlyTaggedError::Transport(error) => Self::from_runtime_error("handle_adjacently_tagged", error),
-        }
-    }
-}
-
-impl std::fmt::Display for HandleAdjacentlyTaggedError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for HandleAdjacentlyTaggedError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `handle_externally_tagged`.
 #[derive(Debug)]
 pub struct HandleExternallyTaggedResponse {
     pub status_code: u16,
     pub headers: ureq::http::HeaderMap,
     pub data: Option<crate::models::ExternallyTaggedEnum>,
-}
-
-/// Error from `handle_externally_tagged`.
-#[derive(Debug)]
-pub enum HandleExternallyTaggedError {
-    BadRequest(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for HandleExternallyTaggedError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<HandleExternallyTaggedError> for ApiCallError {
-    fn from(error: HandleExternallyTaggedError) -> Self {
-        match error {
-            HandleExternallyTaggedError::BadRequest(error) => Self::from_api_error("handle_externally_tagged", error),
-            HandleExternallyTaggedError::Unexpected(error) => Self::from_api_error("handle_externally_tagged", error),
-            HandleExternallyTaggedError::Transport(error) => Self::from_runtime_error("handle_externally_tagged", error),
-        }
-    }
-}
-
-impl std::fmt::Display for HandleExternallyTaggedError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for HandleExternallyTaggedError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }
 
 /// Response from `handle_internally_tagged`.
@@ -296,49 +270,6 @@ pub struct HandleInternallyTaggedResponse {
     pub data: Option<crate::models::InternallyTaggedEnum>,
 }
 
-/// Error from `handle_internally_tagged`.
-#[derive(Debug)]
-pub enum HandleInternallyTaggedError {
-    BadRequest(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for HandleInternallyTaggedError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<HandleInternallyTaggedError> for ApiCallError {
-    fn from(error: HandleInternallyTaggedError) -> Self {
-        match error {
-            HandleInternallyTaggedError::BadRequest(error) => Self::from_api_error("handle_internally_tagged", error),
-            HandleInternallyTaggedError::Unexpected(error) => Self::from_api_error("handle_internally_tagged", error),
-            HandleInternallyTaggedError::Transport(error) => Self::from_runtime_error("handle_internally_tagged", error),
-        }
-    }
-}
-
-impl std::fmt::Display for HandleInternallyTaggedError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for HandleInternallyTaggedError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `handle_mixed`.
 #[derive(Debug)]
 pub struct HandleMixedResponse {
@@ -347,96 +278,10 @@ pub struct HandleMixedResponse {
     pub data: Option<crate::models::MixedEnum>,
 }
 
-/// Error from `handle_mixed`.
-#[derive(Debug)]
-pub enum HandleMixedError {
-    BadRequest(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for HandleMixedError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<HandleMixedError> for ApiCallError {
-    fn from(error: HandleMixedError) -> Self {
-        match error {
-            HandleMixedError::BadRequest(error) => Self::from_api_error("handle_mixed", error),
-            HandleMixedError::Unexpected(error) => Self::from_api_error("handle_mixed", error),
-            HandleMixedError::Transport(error) => Self::from_runtime_error("handle_mixed", error),
-        }
-    }
-}
-
-impl std::fmt::Display for HandleMixedError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for HandleMixedError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `handle_untagged`.
 #[derive(Debug)]
 pub struct HandleUntaggedResponse {
     pub status_code: u16,
     pub headers: ureq::http::HeaderMap,
     pub data: Option<crate::models::UntaggedEnum>,
-}
-
-/// Error from `handle_untagged`.
-#[derive(Debug)]
-pub enum HandleUntaggedError {
-    BadRequest(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for HandleUntaggedError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<HandleUntaggedError> for ApiCallError {
-    fn from(error: HandleUntaggedError) -> Self {
-        match error {
-            HandleUntaggedError::BadRequest(error) => Self::from_api_error("handle_untagged", error),
-            HandleUntaggedError::Unexpected(error) => Self::from_api_error("handle_untagged", error),
-            HandleUntaggedError::Transport(error) => Self::from_runtime_error("handle_untagged", error),
-        }
-    }
-}
-
-impl std::fmt::Display for HandleUntaggedError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for HandleUntaggedError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

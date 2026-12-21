@@ -15,60 +15,9 @@ use tungstenite::Message;
 use tungstenite::handshake::derive_accept_key;
 use tungstenite::protocol::Role;
 
+use crate::error::Error;
 use crate::runtime::client::Client;
 
-/// Why a WebSocket channel could not connect, send, or receive.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum Error {
-    /// Building or sending the HTTP upgrade request failed.
-    Http(crate::runtime::error::Error),
-    /// The server did not complete the WebSocket handshake as requested.
-    Handshake(String),
-    /// The WebSocket connection failed.
-    WebSocket(tungstenite::Error),
-    /// A MessagePack message payload could not be encoded or decoded.
-    MessagePack(crate::messagepack::Error),
-    /// The server sent a text frame on a binary WebSocket channel.
-    UnexpectedText,
-    /// The server sent a binary frame on a text WebSocket channel.
-    UnexpectedBinary,
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::Http(e) => write!(f, "WebSocket upgrade request failed: {e}"),
-            Error::Handshake(e) => write!(f, "WebSocket handshake failed: {e}"),
-            Error::WebSocket(e) => write!(f, "WebSocket error: {e}"),
-            Error::MessagePack(e) => write!(f, "MessagePack message error: {e}"),
-            Error::UnexpectedText => {
-                f.write_str("unexpected text message on a binary WebSocket channel")
-            }
-            Error::UnexpectedBinary => {
-                f.write_str("unexpected binary message on a text WebSocket channel")
-            }
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Error::Http(e) => Some(e),
-            Error::WebSocket(e) => Some(e),
-            Error::MessagePack(e) => Some(e),
-            Error::Handshake(_) | Error::UnexpectedText | Error::UnexpectedBinary => None,
-        }
-    }
-}
-
-
-impl From<crate::messagepack::Error> for Error {
-    fn from(e: crate::messagepack::Error) -> Self {
-        Error::MessagePack(e)
-    }
-}
 
 fn validate_handshake_response(
     status: u16,
@@ -77,9 +26,7 @@ fn validate_handshake_response(
     offered_subprotocols: &[&str],
 ) -> Result<usize, Error> {
     if status != 101 {
-        return Err(Error::Handshake(format!(
-            "expected status 101, got {status}"
-        )));
+        return Err(Error::HandshakeStatus { status });
     }
     let has_token = |name: &str, expected: &str| {
         headers.get_all(name).iter().any(|value| {
@@ -90,61 +37,47 @@ fn validate_handshake_response(
         })
     };
     if !has_token("upgrade", "websocket") {
-        return Err(Error::Handshake("missing Upgrade: websocket header".into()));
+        return Err(Error::HandshakeHeader { name: "Upgrade" });
     }
     if !has_token("connection", "upgrade") {
-        return Err(Error::Handshake("missing Connection: Upgrade header".into()));
+        return Err(Error::HandshakeHeader { name: "Connection" });
     }
     if headers.contains_key("sec-websocket-extensions") {
-        return Err(Error::Handshake("unsolicited Sec-WebSocket-Extensions".into()));
+        return Err(Error::HandshakeHeader {
+            name: "Sec-WebSocket-Extensions",
+        });
     }
     let expected_accept = derive_accept_key(key.as_bytes());
-    let accept_values: Vec<Option<&str>> = headers
-        .get_all("sec-websocket-accept")
+    let accept = headers.get_all("sec-websocket-accept");
+    if !accept
         .iter()
         .map(|value| value.to_str().ok())
-        .collect();
-    if accept_values.as_slice() != [Some(expected_accept.as_str())] {
-        return Err(Error::Handshake("invalid Sec-WebSocket-Accept".into()));
+        .eq([Some(expected_accept.as_str())])
+    {
+        return Err(Error::HandshakeHeader {
+            name: "Sec-WebSocket-Accept",
+        });
     }
-    let selected_values: Vec<Option<&str>> = headers
-        .get_all("sec-websocket-protocol")
-        .iter()
-        .map(|value| value.to_str().ok())
-        .collect();
-    if let [Some(selected)] = selected_values.as_slice()
+    let protocols = headers.get_all("sec-websocket-protocol");
+    let mut values = protocols.iter();
+    if let (Some(header), None) = (values.next(), values.next())
+        && let Ok(selected) = header.to_str()
         && let Some(index) = offered_subprotocols
             .iter()
-            .position(|offered| offered == selected)
+            .position(|&offered| offered == selected)
     {
         return Ok(index);
     }
-    let expected_label = offered_subprotocols
-        .iter()
-        .map(|protocol| format!("{protocol:?}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let selected_label = if selected_values.is_empty() {
-        "none".to_owned()
-    } else {
-        selected_values
+    Err(Error::HandshakeSubprotocol {
+        offered: offered_subprotocols
             .iter()
-            .map(|value| {
-                value.map_or_else(
-                    || "<non-utf8>".to_owned(),
-                    |protocol| format!("{protocol:?}"),
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    Err(Error::Handshake(format!(
-        "expected subprotocol in [{expected_label}], server selected {selected_label}"
-    )))
-}
-
-fn http(error: impl Into<crate::runtime::error::Error>) -> Error {
-    Error::Http(error.into())
+            .map(|&name| name.to_owned())
+            .collect(),
+        selected: protocols
+            .iter()
+            .map(|value| value.to_str().ok().map(str::to_owned))
+            .collect(),
+    })
 }
 
 // Erase the upgraded stream type so the channel works across HTTP client releases.
@@ -260,21 +193,18 @@ impl Socket {
         let key = generate_key();
         let header_value = offered_subprotocols.join(", ");
         let req = client
-            .upgrade_get(path)
-            .map_err(Error::Http)?
+            .upgrade_get(path)?
             .upgrade()
-            .header_str("Sec-WebSocket-Key", &key)
-            .map_err(http)?
-            .header_str("Sec-WebSocket-Protocol", &header_value)
-            .map_err(http)?;
-        let resp = req.send().await.map_err(http)?;
+            .header_str("Sec-WebSocket-Key", &key)?
+            .header_str("Sec-WebSocket-Protocol", &header_value)?;
+        let resp = req.send().await?;
         let selected = validate_handshake_response(
             resp.status().as_u16(),
             resp.headers(),
             &key,
             offered_subprotocols,
         )?;
-        let upgraded = resp.upgrade().await.map_err(http)?;
+        let upgraded = resp.upgrade().await?;
         let stream = WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await;
         Ok((
             Self {

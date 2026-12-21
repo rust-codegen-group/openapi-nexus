@@ -5,6 +5,9 @@
 // Test fixture for DELETE operations with JSON response schemas and type alias request bodies
 
 #![allow(clippy::all)]
+mod error;
+pub use error::TestApiWithDeleteResponseSchemaError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

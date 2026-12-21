@@ -5,6 +5,9 @@
 // Test fixture for union types that reference other union types
 
 #![allow(clippy::all)]
+mod error;
+pub use error::NestedUnionTypeTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

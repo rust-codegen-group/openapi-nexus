@@ -56,6 +56,10 @@ paths:
             application/msgpack:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '409':
+          description: Conflicting record
+          content:
+            text/plain: {schema: {type: string}}
     head:
       operationId: head_record
       parameters:

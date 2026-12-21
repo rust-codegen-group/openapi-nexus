@@ -71,6 +71,9 @@ pub(crate) fn is_bodyless_status(status: &str) -> bool {
 pub(crate) enum Representation<'a> {
     Json,
     MessagePack(Value<'a>),
+    /// Validate the single advertised media type, then use the ordinary HTTP
+    /// decoder (for example text/plain on an otherwise MessagePack operation).
+    Primary,
 }
 
 /// The MessagePack facts for one HTTP operation that declares MessagePack.
@@ -121,8 +124,8 @@ fn is_xml_media_type(media_type: &str) -> bool {
         || has_structured_suffix(base, "+xml")
 }
 
-/// Mirror `emit_api::pick_response_content` so non-negotiated statuses only
-/// advertise the one media type their generated decoder actually handles.
+/// Mirror `emit_api::pick_response_content` so fallback statuses only
+/// advertise and accept the media type their generated decoder handles.
 fn primary_fallback_media_type(content: &indexmap::IndexMap<String, IrTypeExpr>) -> Option<String> {
     let pick = |predicate: fn(&str) -> bool| {
         content
@@ -171,8 +174,7 @@ fn plan_http_request<'a>(
 }
 
 struct PlannedResponse<'a> {
-    negotiated: Option<Vec<(String, Representation<'a>)>>,
-    advertised_media_types: Vec<String>,
+    representations: Vec<(String, Representation<'a>)>,
     has_format_choice: bool,
 }
 
@@ -243,13 +245,8 @@ fn plan_http_response<'a>(
             && representations
                 .iter()
                 .any(|(_, rep)| matches!(rep, Representation::MessagePack(_)));
-        let advertised_media_types = representations
-            .iter()
-            .map(|(base, _)| base.clone())
-            .collect();
         return Ok(PlannedResponse {
-            negotiated: Some(representations),
-            advertised_media_types,
+            representations,
             has_format_choice,
         });
     }
@@ -284,21 +281,16 @@ fn plan_http_response<'a>(
                 representations.push((base, Representation::Json));
             }
         }
-        let advertised_media_types = representations
-            .iter()
-            .map(|(base, _)| base.clone())
-            .collect();
         return Ok(PlannedResponse {
-            negotiated: Some(representations),
-            advertised_media_types,
+            representations,
             has_format_choice: false,
         });
     }
 
     Ok(PlannedResponse {
-        negotiated: None,
-        advertised_media_types: primary_fallback_media_type(&response.content)
+        representations: primary_fallback_media_type(&response.content)
             .into_iter()
+            .map(|media| (media, Representation::Primary))
             .collect(),
         has_format_choice: false,
     })
@@ -379,13 +371,6 @@ pub(crate) fn plan_http_with_policy<'a>(
         let mut success_has_choice = false;
         let mut default_has_choice = false;
         let mut error_has_choice = false;
-        let push_unique = |target: &mut Vec<String>, media_types: Vec<String>| {
-            for base in media_types {
-                if !target.contains(&base) {
-                    target.push(base);
-                }
-            }
-        };
         for response in &op.responses {
             if response.content.is_empty() || is_bodyless_status(&response.status) {
                 continue;
@@ -402,19 +387,22 @@ pub(crate) fn plan_http_with_policy<'a>(
                 continue;
             }
             let status_plan = plan_http_response(plan, response, &op_label, policy.json)?;
-            if is_success_status(&response.status) {
+            let advertised = if is_success_status(&response.status) {
                 success_has_choice |= status_plan.has_format_choice;
-                push_unique(&mut success_media_types, status_plan.advertised_media_types);
+                &mut success_media_types
             } else if response.status.eq_ignore_ascii_case("default") {
                 default_has_choice |= status_plan.has_format_choice;
-                push_unique(&mut default_media_types, status_plan.advertised_media_types);
+                &mut default_media_types
             } else {
                 error_has_choice |= status_plan.has_format_choice;
-                push_unique(&mut error_media_types, status_plan.advertised_media_types);
+                &mut error_media_types
+            };
+            for (media, _) in &status_plan.representations {
+                if !advertised.contains(media) {
+                    advertised.push(media.clone());
+                }
             }
-            if let Some(representations) = status_plan.negotiated {
-                responses.insert(response.status.as_str(), representations);
-            }
+            responses.insert(response.status.as_str(), status_plan.representations);
         }
         let (accept_media_types, has_response_format_choice) = if !success_media_types.is_empty() {
             (success_media_types, success_has_choice)

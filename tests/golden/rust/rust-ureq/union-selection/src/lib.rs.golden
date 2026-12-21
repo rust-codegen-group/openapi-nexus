@@ -4,6 +4,8 @@
 // Union selection contract — 1.0.0
 
 #![allow(clippy::all)]
+mod error;
+pub use error::UnionSelectionContractError;
 
 pub mod apis;
 pub mod models;

@@ -2,6 +2,7 @@
 
 - [Introduction](introduction.md)
 - [Getting Started](getting_started.md)
+- [Migrating Rust SDK Errors](rust_error_migration.md)
 - [Migrating to 0.3.0](migration_0_3_0.md)
 - [Authentication](auth.md)
 - [Multipart and Binary Bodies](multipart_and_binary.md)

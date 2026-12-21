@@ -3,8 +3,8 @@
 //
 // Multi Status API — 1.0.0
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "Widget" tag.
 pub struct WidgetApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -22,36 +22,48 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> WidgetApi<'a, R, C>
     /// GET /widgets
     pub async fn list_widgets(
         &self,
-    ) -> Result<ListWidgetsResponse, ListWidgetsError> {
-        let path = "/widgets".to_string();
-        let req = self.client.get(&path)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = ListWidgetsResponse { status_code, headers: response_headers.clone(), data: None, status_206: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<ListWidgetsResponse, Error> {
+        async {
+            let path = "/widgets".to_string();
+            let req = self.client.get(&path)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            404 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::ListWidgetsNotFound),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "listWidgets",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            206 => {
-                result.status_206 = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
-            }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = ListWidgetsResponse { status_code, headers: response_headers, data: None, status_206: None };
             match status_code {
-                404 => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(ListWidgetsError::NotFound(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(ListWidgetsError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                206 => {
+                    result.status_206 = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("listWidgets"))
     }
 }
 
@@ -62,47 +74,4 @@ pub struct ListWidgetsResponse {
     pub headers: aioduct::HeaderMap,
     pub data: Option<Vec<crate::models::Widget>>,
     pub status_206: Option<crate::models::WidgetListPartial>,
-}
-
-/// Error from `list_widgets`.
-#[derive(Debug)]
-pub enum ListWidgetsError {
-    NotFound(ApiError<crate::models::ErrorResponse>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for ListWidgetsError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<ListWidgetsError> for ApiCallError {
-    fn from(error: ListWidgetsError) -> Self {
-        match error {
-            ListWidgetsError::NotFound(error) => Self::from_api_error("listWidgets", error),
-            ListWidgetsError::Unexpected(error) => Self::from_api_error("listWidgets", error),
-            ListWidgetsError::Transport(error) => Self::from_runtime_error("listWidgets", error),
-        }
-    }
-}
-
-impl std::fmt::Display for ListWidgetsError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotFound(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for ListWidgetsError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

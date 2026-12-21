@@ -1,6 +1,8 @@
 //! Emits typed WebSocket channels and their connection runtime shared across
 //! all Rust backends (`rust-aioduct`, `rust-reqwest`, `rust-ureq`).
 
+pub(in crate::generators::rust) mod error;
+
 use heck::{ToPascalCase, ToSnakeCase};
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::error::SigilStitchError;
@@ -32,24 +34,10 @@ const AIODUCT_CONNECT_RS: &str = include_str!("../aioduct/runtime/websocket.rs.t
 const REQWEST_CONNECT_RS: &str = include_str!("../reqwest/runtime/websocket.rs.txt");
 const UREQ_SOCKET_RUNTIME_RS: &str = include_str!("../ureq/runtime/websocket.rs.txt");
 
-/// Target Rust backend shaping async/sync signatures, `Client` generics, and
-/// WebSocket connection runtime.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::generators::rust) enum WebsocketBackend {
-    Aioduct,
-    Reqwest,
-    Ureq,
-}
+use super::RustBackend;
 
-impl WebsocketBackend {
+impl RustBackend {
     fn is_async(self) -> bool {
-        match self {
-            Self::Aioduct | Self::Reqwest => true,
-            Self::Ureq => false,
-        }
-    }
-
-    fn has_http_error(self) -> bool {
         match self {
             Self::Aioduct | Self::Reqwest => true,
             Self::Ureq => false,
@@ -59,25 +47,17 @@ impl WebsocketBackend {
 
 /// `src/websocket.rs` with one typed client per channel, plus `src/websocket_runtime.rs`.
 pub(in crate::generators::rust) fn files(
-    backend: WebsocketBackend,
+    backend: RustBackend,
     ir: &IrSpec,
     config: &RustGeneratorConfig,
     channels: &[Channel<'_>],
     header: &str,
 ) -> Result<Vec<FileInfo>, GeneratorError> {
-    let any_json = channels
-        .iter()
-        .any(|channel| channel.uses_format(WireFormat::Json));
-    let any_messagepack = channels
-        .iter()
-        .any(|channel| channel.uses_format(WireFormat::MessagePack));
     let any_multi = channels.iter().any(Channel::is_multi_format);
 
     let render_channels = || -> Result<String, SigilStitchError> {
-        let mut file = FileSpec::builder("websocket.rs");
-        file = file.add_code(sigil_quote!(Rust {
-            pub use crate::websocket_runtime::Error;
-        })?);
+        let mut file = FileSpec::builder("websocket.rs")
+            .add_import(ImportSpec::named("crate::error", "Error"));
         if any_multi {
             file = file.add_type(wire_format_enum()?);
         }
@@ -89,10 +69,9 @@ pub(in crate::generators::rust) fn files(
     let channels_body = render_channels().map_err(|source| {
         GeneratorError::emission(ArtifactKind::Runtime, "WebSocket channels", source)
     })?;
-    let runtime_body =
-        render_websocket_runtime(backend, any_json, any_messagepack).map_err(|source| {
-            GeneratorError::emission(ArtifactKind::Runtime, "WebSocket runtime", source)
-        })?;
+    let runtime_body = render_websocket_runtime(backend).map_err(|source| {
+        GeneratorError::emission(ArtifactKind::Runtime, "WebSocket runtime", source)
+    })?;
     Ok(vec![
         FileInfo::project(
             "src/websocket.rs".into(),
@@ -130,75 +109,16 @@ fn wire_format_enum() -> Result<TypeSpec, SigilStitchError> {
         .build()
 }
 
-fn render_websocket_runtime(
-    backend: WebsocketBackend,
-    has_json: bool,
-    has_messagepack: bool,
-) -> Result<String, SigilStitchError> {
-    let has_http = backend.has_http_error();
-    let mut error_builder = TypeSpec::builder("Error", TypeKind::Enum)
-        .visibility(Visibility::Public)
-        .doc("Why a WebSocket channel could not connect, send, or receive.")
-        .annotate(AnnotationSpec::new("derive").arg("Debug"))
-        .annotate(AnnotationSpec::new("non_exhaustive"));
-    if has_http {
-        error_builder = error_builder.add_variant(
-            EnumVariantSpec::builder("Http")
-                .doc("Building or sending the HTTP upgrade request failed.")
-                .positional_payload(TypeName::qualified("crate::runtime::error", "Error"))
-                .build()?,
-        );
-    }
-    error_builder = error_builder
-        .add_variant(
-            EnumVariantSpec::builder("Handshake")
-                .doc("The server did not complete the WebSocket handshake as requested.")
-                .positional_payload(TypeName::primitive("String"))
-                .build()?,
-        )
-        .add_variant(
-            EnumVariantSpec::builder("WebSocket")
-                .doc("The WebSocket connection failed.")
-                .positional_payload(TypeName::qualified("tungstenite", "Error"))
-                .build()?,
-        );
-    if has_json {
-        error_builder = error_builder.add_variant(
-            EnumVariantSpec::builder("Json")
-                .doc("A JSON message payload could not be encoded or decoded.")
-                .positional_payload(TypeName::qualified("serde_json", "Error"))
-                .build()?,
-        );
-    }
-    if has_messagepack {
-        error_builder = error_builder.add_variant(
-            EnumVariantSpec::builder("MessagePack")
-                .doc("A MessagePack message payload could not be encoded or decoded.")
-                .positional_payload(TypeName::qualified("crate::messagepack", "Error"))
-                .build()?,
-        );
-    }
-    let error_enum = error_builder
-        .add_variant(
-            EnumVariantSpec::builder("UnexpectedText")
-                .doc("The server sent a text frame on a binary WebSocket channel.")
-                .build()?,
-        )
-        .add_variant(
-            EnumVariantSpec::builder("UnexpectedBinary")
-                .doc("The server sent a binary frame on a text WebSocket channel.")
-                .build()?,
-        )
-        .build()?;
-
+fn render_websocket_runtime(backend: RustBackend) -> Result<String, SigilStitchError> {
     let header_module = match backend {
-        WebsocketBackend::Aioduct => "aioduct",
-        WebsocketBackend::Reqwest => "reqwest::header",
-        WebsocketBackend::Ureq => "tungstenite::http",
+        RustBackend::Aioduct => "aioduct",
+        RustBackend::Reqwest => "reqwest::header",
+        RustBackend::Ureq => "tungstenite::http",
     };
     let mut file = FileSpec::builder("websocket_runtime.rs")
         .header(sigil_quote!(Rust { #![allow(dead_code)] })?)
         .add_import(ImportSpec::named("std", "fmt"))
+        .add_import(ImportSpec::named("crate::error", "Error"))
         .add_import(ImportSpec::named("crate::runtime::client", "Client"))
         .add_import(ImportSpec::named(header_module, "HeaderMap"));
     if backend.is_async() {
@@ -240,84 +160,27 @@ fn render_websocket_runtime(
     let mut rendered = file
         .add_import(ImportSpec::named("tungstenite", "Message"))
         .add_import(ImportSpec::named("tungstenite::protocol", "Role"))
-        .add_import(ImportSpec::named("tungstenite::handshake", "derive_accept_key"))
-        .add_type(error_enum)
-        .add_code(sigil_quote!(Rust {
-            impl fmt::Display for Error {
-                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    match self {
-                        $if(has_http) {
-                            Error::Http(e) => write!(f, "WebSocket upgrade request failed: {e}"),
-                        }
-                        Error::Handshake(e) => write!(f, "WebSocket handshake failed: {e}"),
-                        Error::WebSocket(e) => write!(f, "WebSocket error: {e}"),
-                        $if(has_json) {
-                            Error::Json(e) => write!(f, "JSON message error: {e}"),
-                        }
-                        $if(has_messagepack) {
-                            Error::MessagePack(e) => write!(f, "MessagePack message error: {e}"),
-                        }
-                        Error::UnexpectedText => {
-                            f.write_str("unexpected text message on a binary WebSocket channel")
-                        }
-                        Error::UnexpectedBinary => {
-                            f.write_str("unexpected binary message on a text WebSocket channel")
-                        }
-                    }
-                }
-            }
-
-            impl std::error::Error for Error {
-                fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-                    match self {
-                        $if(has_http) {
-                            Error::Http(e) => Some(e),
-                        }
-                        Error::WebSocket(e) => Some(e),
-                        $if(has_json) {
-                            Error::Json(e) => Some(e),
-                        }
-                        $if(has_messagepack) {
-                            Error::MessagePack(e) => Some(e),
-                        }
-                        Error::Handshake(_) | Error::UnexpectedText | Error::UnexpectedBinary => None,
-                    }
-                }
-            }
-
-            $if(has_json) {
-                impl From<serde_json::Error> for Error {
-                    fn from(e: serde_json::Error) -> Self {
-                        Error::Json(e)
-                    }
-                }
-            }
-
-            $if(has_messagepack) {
-                impl From<crate::messagepack::Error> for Error {
-                    fn from(e: crate::messagepack::Error) -> Self {
-                        Error::MessagePack(e)
-                    }
-                }
-            }
-        })?)
+        .add_import(ImportSpec::named(
+            "tungstenite::handshake",
+            "derive_accept_key",
+        ))
         .build()?
         .render(100)?;
     rendered.push('\n');
     rendered.push_str(HANDSHAKE_RS);
     rendered.push('\n');
     match backend {
-        WebsocketBackend::Aioduct => {
+        RustBackend::Aioduct => {
             rendered.push_str(ASYNC_SOCKET_RUNTIME_RS);
             rendered.push('\n');
             rendered.push_str(AIODUCT_CONNECT_RS);
         }
-        WebsocketBackend::Reqwest => {
+        RustBackend::Reqwest => {
             rendered.push_str(ASYNC_SOCKET_RUNTIME_RS);
             rendered.push('\n');
             rendered.push_str(REQWEST_CONNECT_RS);
         }
-        WebsocketBackend::Ureq => {
+        RustBackend::Ureq => {
             rendered.push_str(UREQ_SOCKET_RUNTIME_RS);
         }
     }
@@ -332,7 +195,7 @@ fn format_variant(format: WireFormat) -> &'static str {
 }
 
 fn channel_client(
-    backend: WebsocketBackend,
+    backend: RustBackend,
     ir: &IrSpec,
     config: &RustGeneratorConfig,
     channel: &Channel<'_>,
@@ -383,13 +246,13 @@ fn channel_client(
     builder.add_method(close_method(backend)?).build()
 }
 
-fn client_param(backend: WebsocketBackend) -> ParameterSpec {
+fn client_param(backend: RustBackend) -> ParameterSpec {
     let ty = match backend {
-        WebsocketBackend::Aioduct => TypeName::reference(type_application(
+        RustBackend::Aioduct => TypeName::reference(type_application(
             TypeName::importable("crate::runtime::client", "Client"),
             vec![TypeName::primitive("R"), TypeName::primitive("C")],
         )),
-        WebsocketBackend::Reqwest | WebsocketBackend::Ureq => {
+        RustBackend::Reqwest | RustBackend::Ureq => {
             TypeName::reference(TypeName::importable("crate::runtime::client", "Client"))
         }
     };
@@ -397,13 +260,13 @@ fn client_param(backend: WebsocketBackend) -> ParameterSpec {
 }
 
 fn apply_connect_generics(
-    backend: WebsocketBackend,
+    backend: RustBackend,
     mut builder: sigil_stitch::spec::fun_spec::FunSpecBuilder,
 ) -> Result<sigil_stitch::spec::fun_spec::FunSpecBuilder, SigilStitchError> {
     if backend.is_async() {
         builder = builder.is_async();
     }
-    if backend == WebsocketBackend::Aioduct {
+    if backend == RustBackend::Aioduct {
         builder = builder
             .add_generic_param(GenericParamSpec::single("R")?)
             .add_generic_param(GenericParamSpec::single("C")?)
@@ -420,7 +283,7 @@ fn apply_connect_generics(
 }
 
 fn connect_method(
-    backend: WebsocketBackend,
+    backend: RustBackend,
     channel: &Channel<'_>,
 ) -> Result<FunSpec, SigilStitchError> {
     let is_async = backend.is_async();
@@ -479,7 +342,7 @@ fn connect_method(
 }
 
 fn connect_with_format_method(
-    backend: WebsocketBackend,
+    backend: RustBackend,
     channel: &Channel<'_>,
 ) -> Result<FunSpec, SigilStitchError> {
     let is_async = backend.is_async();
@@ -582,7 +445,7 @@ fn send_expr(
             })
         }
         WireFormat::Json => sigil_quote!(Rust {
-            let payload = serde_json::to_string(message)?;
+            let payload = serde_json::to_string(message).map_err(Error::Serialize)?;
             $if(is_async) {
                 self.socket.send_text(payload).await
             } $else {
@@ -612,9 +475,7 @@ fn receive_expr(
                         Err(error) => return Some(Err(error)),
                     };
                 }
-                let decoded = crate::messagepack_runtime::decode(&payload, crate::messagepack::$N(decode))
-                    .map_err(Error::from);
-                Some(decoded)
+                Some(crate::messagepack_runtime::decode(&payload, crate::messagepack::$N(decode)))
             })
         }
         WireFormat::Json => sigil_quote!(Rust {
@@ -629,13 +490,13 @@ fn receive_expr(
                     Err(error) => return Some(Err(error)),
                 };
             }
-            Some(serde_json::from_str(&payload).map_err(Error::from))
+            Some(serde_json::from_str(&payload).map_err(Error::Deserialize))
         }),
     }
 }
 
 fn send_method(
-    backend: WebsocketBackend,
+    backend: RustBackend,
     ir: &IrSpec,
     config: &RustGeneratorConfig,
     channel: &Channel<'_>,
@@ -680,7 +541,7 @@ fn send_method(
 }
 
 fn receive_method(
-    backend: WebsocketBackend,
+    backend: RustBackend,
     ir: &IrSpec,
     config: &RustGeneratorConfig,
     channel: &Channel<'_>,
@@ -726,7 +587,7 @@ fn receive_method(
         .build()
 }
 
-fn close_method(backend: WebsocketBackend) -> Result<FunSpec, SigilStitchError> {
+fn close_method(backend: RustBackend) -> Result<FunSpec, SigilStitchError> {
     let is_async = backend.is_async();
     let mut builder = FunSpec::builder("close").visibility(Visibility::Public);
     if is_async {
@@ -791,6 +652,42 @@ mod tests {
     }
 
     #[test]
+    fn channel_and_socket_share_sdk_failures_across_wire_formats() {
+        let mut channel = sample_channel();
+        channel.formats.push(ChannelFormat {
+            format: WireFormat::Json,
+            subprotocol: "nexus.json.v1",
+        });
+        let ir = empty_ir();
+        let config = RustGeneratorConfig::default();
+        for backend in [
+            RustBackend::Aioduct,
+            RustBackend::Reqwest,
+            RustBackend::Ureq,
+        ] {
+            let output = files(backend, &ir, &config, std::slice::from_ref(&channel), "")
+                .expect("WebSocket files render");
+            for file in &output {
+                assert!(
+                    file.content.contains("use crate::error::Error;"),
+                    "{file:?}"
+                );
+                assert!(!file.content.contains("pub enum Error"), "{file:?}");
+                assert!(!file.content.contains("pub use"), "{file:?}");
+            }
+            let client = &output
+                .iter()
+                .find(|file| file.filename == "src/websocket.rs")
+                .expect("channel client")
+                .content;
+            assert!(client.contains("Error::Serialize"), "{client}");
+            assert!(client.contains("Error::Deserialize"), "{client}");
+            assert!(!client.contains("Error::MessagePack"), "{client}");
+            assert!(!client.contains("map_err(Error::from)"), "{client}");
+        }
+    }
+
+    #[test]
     fn renders_typed_websocket_channel_client_for_all_rust_backends() {
         let channel = sample_channel();
         let ir = empty_ir();
@@ -798,7 +695,7 @@ mod tests {
 
         let aioduct = FileSpec::builder("websocket.rs")
             .add_type(
-                channel_client(WebsocketBackend::Aioduct, &ir, &config, &channel)
+                channel_client(RustBackend::Aioduct, &ir, &config, &channel)
                     .expect("aioduct channel client builds"),
             )
             .build()
@@ -818,7 +715,7 @@ mod tests {
 
         let reqwest = FileSpec::builder("websocket.rs")
             .add_type(
-                channel_client(WebsocketBackend::Reqwest, &ir, &config, &channel)
+                channel_client(RustBackend::Reqwest, &ir, &config, &channel)
                     .expect("reqwest channel client builds"),
             )
             .build()
@@ -836,7 +733,7 @@ mod tests {
 
         let ureq = FileSpec::builder("websocket.rs")
             .add_type(
-                channel_client(WebsocketBackend::Ureq, &ir, &config, &channel)
+                channel_client(RustBackend::Ureq, &ir, &config, &channel)
                     .expect("ureq channel client builds"),
             )
             .build()

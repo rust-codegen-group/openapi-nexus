@@ -5,6 +5,9 @@
 // Covers multipart request bodies that are not object-shaped.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::MultipartUnsupportedSchemaError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

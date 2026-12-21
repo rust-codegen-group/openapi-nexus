@@ -22,6 +22,22 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Envelope'}
+    delete:
+      operationId: removeItem
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: {type: string}
+                audit-tags: {type: array, items: {type: string}}
+            encoding:
+              audit-tags: {contentType: application/x-tags}
+      responses:
+        '204': {description: Removed}
 components:
   schemas:
     Envelope:

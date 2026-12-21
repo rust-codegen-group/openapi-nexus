@@ -15,9 +15,9 @@ OpenAPI Nexus transforms OpenAPI specifications into type-safe client libraries.
 |----------|-----------|-------------|--------|
 | TypeScript | `typescript-fetch` | fetch | Beta |
 | Go | `go-http` | net/http | Beta |
+| Rust | `rust-aioduct` | aioduct | Beta |
 | Rust | `rust-reqwest` | reqwest | Beta |
 | Rust | `rust-ureq` | ureq | Beta |
-| Rust | `rust-aioduct` | aioduct | Beta |
 | Python | `python-httpx` | httpx | Beta |
 | Python | `python-requests` | requests | Beta |
 | Java | `java-okhttp` | OkHttp | Beta |
@@ -50,8 +50,8 @@ openapi-nexus generate -i spec.yaml -o output --generators typescript-fetch
 # Go client
 openapi-nexus generate -i spec.yaml -o output --generators go-http
 
-# Rust client (reqwest)
-openapi-nexus generate -i spec.yaml -o output --generators rust-reqwest
+# Rust client (aioduct)
+openapi-nexus generate -i spec.yaml -o output --generators rust-aioduct
 
 # Python client (httpx)
 openapi-nexus generate -i spec.yaml -o output --generators python-httpx
@@ -61,8 +61,13 @@ openapi-nexus generate -i spec.yaml -o output --generators java-okhttp
 
 # Generate another target into its own directory
 openapi-nexus generate -i spec.yaml -o output/go --generators go-http
-openapi-nexus generate -i spec.yaml -o output/rust --generators rust-reqwest
+openapi-nexus generate -i spec.yaml -o output/rust --generators rust-aioduct
 ```
+
+Regenerating a Rust SDK from `main`? All operations now use one error named
+after the generated crate, such as `inventory_api::InventoryApiError`.
+See the [Rust error migration guide](docs/src/rust_error_migration.md) for
+typed HTTP error bodies and application error conversions.
 
 ## Configuration
 
@@ -78,28 +83,29 @@ export OPENAPI_NEXUS_GENERATORS="typescript-fetch"
 Generator-specific options go in the config file:
 
 ```toml
-[generators.go-http]
+[go-http]
 module_path = "github.com/myorg/myproject/sdk"
 
-[generators.rust-reqwest]
+[rust-aioduct]
+crate_name = "inventory-api"
 workspace_mode = true
 workspace_deps = "workspace_version"
 
-[generators.rust-reqwest.extra_derives.structs]
+[rust-aioduct.extra_derives.structs]
 derives = ["PartialEq"]
 
-[generators.rust-reqwest.extra_derives.enums]
+[rust-aioduct.extra_derives.enums]
 derives = ["Hash"]
 
-[generators.rust-reqwest.utoipa]
+[rust-aioduct.utoipa]
 enabled = true
 dependency = '{ version = "6" }'
 
-[generators.rust-aioduct.aioduct]
+[rust-aioduct.aioduct]
 compression = ["gzip", "zstd"]
 features = ["tracing"]
 
-[generators.typescript-fetch]
+[typescript-fetch]
 emit_enum_constants = true
 emit_type_guards = true
 property_naming = "camelCase"
