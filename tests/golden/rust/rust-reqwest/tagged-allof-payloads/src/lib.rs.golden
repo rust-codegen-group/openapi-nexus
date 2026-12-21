@@ -4,6 +4,9 @@
 // Tagged allOf payload preservation — 1.0.0
 
 #![allow(clippy::all)]
+mod error;
+pub use error::TaggedAllOfPayloadPreservationError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

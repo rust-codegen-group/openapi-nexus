@@ -6,6 +6,9 @@
 // This is similar to the ContainerImage pattern in the infiron API.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::DiscriminatedUnionWithReferencesTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

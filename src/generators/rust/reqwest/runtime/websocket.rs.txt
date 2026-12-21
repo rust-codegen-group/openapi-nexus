@@ -9,21 +9,20 @@ impl Socket {
         let key = generate_key();
         let header_value = offered_subprotocols.join(", ");
         let req = client
-            .upgrade_get(path)
-            .map_err(Error::Http)?
+            .upgrade_get(path)?
             .header("Connection", "Upgrade")
             .header("Upgrade", "websocket")
             .header("Sec-WebSocket-Version", "13")
             .header("Sec-WebSocket-Key", &key)
             .header("Sec-WebSocket-Protocol", &header_value);
-        let resp = req.send().await.map_err(http)?;
+        let resp = req.send().await?;
         let selected = validate_handshake_response(
             resp.status().as_u16(),
             resp.headers(),
             &key,
             offered_subprotocols,
         )?;
-        let upgraded = resp.upgrade().await.map_err(http)?;
+        let upgraded = resp.upgrade().await?;
         let stream = WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await;
         Ok((
             Self {

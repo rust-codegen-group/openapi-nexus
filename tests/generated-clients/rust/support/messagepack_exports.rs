@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::error::Error as StdError;
 
+use message_pack_exports_fixture::MessagePackExportsFixtureError as Error;
 use message_pack_exports_fixture::messagepack::{
-    Error, decode_choice, decode_count, decode_envelope, decode_extensible, decode_packet,
-    decode_scalars, encode_choice, encode_count, encode_envelope, encode_extensible, encode_packet,
-    encode_scalars,
+    decode_choice, decode_count, decode_envelope, decode_extensible, decode_packet, decode_scalars,
+    encode_choice, encode_count, encode_envelope, encode_extensible, encode_packet, encode_scalars,
 };
 use message_pack_exports_fixture::models::{
     Choice, Envelope, Extensible, Level, Mode, Packet, Scalars,
@@ -218,7 +218,18 @@ fn scalars_reject_values_outside_their_schema() {
     ));
     assert!(matches!(error("ratio", b"\xa1x"), Error::ExpectedNumber));
     assert!(matches!(error("flag", b"\x01"), Error::ExpectedBoolean));
-    assert!(matches!(error("label", b"\xa1\xff"), Error::InvalidUtf8));
+    let invalid_string = error("label", b"\xa2a\xff");
+    let invalid_key = error("weights", b"\x81\xa2a\xff\x02");
+    assert!(matches!(invalid_string, Error::InvalidUtf8(_)));
+    assert!(matches!(invalid_key, Error::InvalidKeyUtf8(_)));
+    for error in [invalid_string, invalid_key] {
+        let cause = error
+            .source()
+            .unwrap()
+            .downcast_ref::<std::str::Utf8Error>()
+            .unwrap();
+        assert_eq!(cause.valid_up_to(), 1);
+    }
     assert!(matches!(error("label", b"\xc4\x00"), Error::ExpectedString));
     assert!(
         matches!(error("mode", b"\xa5gamma"), Error::UnknownVariant(value) if value == "gamma")
@@ -859,6 +870,18 @@ fn deterministic_fuzz_round_trip_truncation_and_bit_flips() {
         let _ = decode_extensible(&garbage);
         let _ = decode_choice(&garbage);
     }
+}
+
+#[test]
+fn standalone_sdk_preserves_buffered_number_parse_errors() {
+    let integer = Error::from("-1".parse::<u128>().unwrap_err());
+    assert!(matches!(integer, Error::InvalidInteger(_)));
+    assert!(integer.source().unwrap().is::<std::num::ParseIntError>());
+
+    let float = Error::from("invalid".parse::<f32>().unwrap_err());
+    assert!(matches!(float, Error::InvalidFloat(_)));
+    assert!(float.source().unwrap().is::<std::num::ParseFloatError>());
+    assert!(Error::NumberOutOfRange.source().is_none());
 }
 
 #[test]

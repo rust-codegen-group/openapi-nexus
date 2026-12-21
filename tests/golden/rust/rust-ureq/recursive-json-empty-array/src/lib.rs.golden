@@ -5,6 +5,9 @@
 // Test case for empty array handling
 
 #![allow(clippy::all)]
+mod error;
+pub use error::EmptyArrayTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

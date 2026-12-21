@@ -4,8 +4,8 @@
 // Petstore API — 1.0.0
 // This is a sample Pet Store Server based on the OpenAPI 3.1 specification
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "store" tag.
 pub struct StoreApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -23,135 +23,174 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> StoreApi<'a, R, C> 
     /// Returns pet inventories by status
     pub async fn get_inventory(
         &self,
-    ) -> Result<GetInventoryResponse, GetInventoryError> {
-        let path = "/store/inventory".to_string();
-        let req = self.client.get(&path)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = GetInventoryResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<GetInventoryResponse, Error> {
+        async {
+            let path = "/store/inventory".to_string();
+            let req = self.client.get(&path)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "get_inventory",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = GetInventoryResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetInventoryError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("get_inventory"))
     }
 
     /// Place an order for a pet
     pub async fn place_order(
         &self,
         body: &crate::models::Order,
-    ) -> Result<PlaceOrderResponse, PlaceOrderError> {
-        let path = "/store/order".to_string();
-        let mut req = self.client.post(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = PlaceOrderResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<PlaceOrderResponse, Error> {
+        async {
+            let path = "/store/order".to_string();
+            let mut req = self.client.post(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::PlaceOrderBadRequest),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "place_order",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = PlaceOrderResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(PlaceOrderError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(PlaceOrderError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("place_order"))
     }
 
     /// Find purchase order by ID
     pub async fn get_order_by_id(
         &self,
         order_id: i64,
-    ) -> Result<GetOrderByIdResponse, GetOrderByIdError> {
-        let mut path = "/store/order/{orderId}".to_string();
-        path = path.replace("{orderId}", &order_id.to_string());
-        let req = self.client.get(&path)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = GetOrderByIdResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<GetOrderByIdResponse, Error> {
+        async {
+            let mut path = "/store/order/{orderId}".to_string();
+            path = path.replace("{orderId}", &order_id.to_string());
+            let req = self.client.get(&path)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::GetOrderByIdBadRequest),
+                            404 => Ok::<(), Error>(()).map(crate::error::ErrorBody::GetOrderByIdNotFound),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "get_order_by_id",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = GetOrderByIdResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(GetOrderByIdError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
-                404 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(GetOrderByIdError::NotFound(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetOrderByIdError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("get_order_by_id"))
     }
 
     /// Delete purchase order by ID
     pub async fn delete_order(
         &self,
         order_id: i64,
-    ) -> Result<DeleteOrderResponse, DeleteOrderError> {
-        let mut path = "/store/order/{orderId}".to_string();
-        path = path.replace("{orderId}", &order_id.to_string());
-        let req = self.client.delete(&path)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = DeleteOrderResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
+    ) -> Result<DeleteOrderResponse, Error> {
+        async {
+            let mut path = "/store/order/{orderId}".to_string();
+            path = path.replace("{orderId}", &order_id.to_string());
+            let req = self.client.delete(&path)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    400 => {
-                        let body = Ok::<(), Error>(());
-                        return Err(DeleteOrderError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::DeleteOrderBadRequest),
+                            404 => Ok::<(), Error>(()).map(crate::error::ErrorBody::DeleteOrderNotFound),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes.to_vec()), body)
                     }
-                    404 => {
-                        let body = Ok::<(), Error>(());
-                        return Err(DeleteOrderError::NotFound(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                    }
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(DeleteOrderError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                    }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "delete_order",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = DeleteOrderResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("delete_order"))
     }
 }
 
@@ -163,95 +202,12 @@ pub struct GetInventoryResponse {
     pub data: Option<std::collections::HashMap<String, i32>>,
 }
 
-/// Error from `get_inventory`.
-#[derive(Debug)]
-pub enum GetInventoryError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetInventoryError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetInventoryError> for ApiCallError {
-    fn from(error: GetInventoryError) -> Self {
-        match error {
-            GetInventoryError::Unexpected(error) => Self::from_api_error("get_inventory", error),
-            GetInventoryError::Transport(error) => Self::from_runtime_error("get_inventory", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetInventoryError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetInventoryError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `place_order`.
 #[derive(Debug)]
 pub struct PlaceOrderResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
     pub data: Option<crate::models::Order>,
-}
-
-/// Error from `place_order`.
-#[derive(Debug)]
-pub enum PlaceOrderError {
-    BadRequest(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for PlaceOrderError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<PlaceOrderError> for ApiCallError {
-    fn from(error: PlaceOrderError) -> Self {
-        match error {
-            PlaceOrderError::BadRequest(error) => Self::from_api_error("place_order", error),
-            PlaceOrderError::Unexpected(error) => Self::from_api_error("place_order", error),
-            PlaceOrderError::Transport(error) => Self::from_runtime_error("place_order", error),
-        }
-    }
-}
-
-impl std::fmt::Display for PlaceOrderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for PlaceOrderError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }
 
 /// Response from `get_order_by_id`.
@@ -262,101 +218,9 @@ pub struct GetOrderByIdResponse {
     pub data: Option<crate::models::Order>,
 }
 
-/// Error from `get_order_by_id`.
-#[derive(Debug)]
-pub enum GetOrderByIdError {
-    BadRequest(ApiError<()>),
-    NotFound(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetOrderByIdError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetOrderByIdError> for ApiCallError {
-    fn from(error: GetOrderByIdError) -> Self {
-        match error {
-            GetOrderByIdError::BadRequest(error) => Self::from_api_error("get_order_by_id", error),
-            GetOrderByIdError::NotFound(error) => Self::from_api_error("get_order_by_id", error),
-            GetOrderByIdError::Unexpected(error) => Self::from_api_error("get_order_by_id", error),
-            GetOrderByIdError::Transport(error) => Self::from_runtime_error("get_order_by_id", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetOrderByIdError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::NotFound(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetOrderByIdError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `delete_order`.
 #[derive(Debug)]
 pub struct DeleteOrderResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
-}
-
-/// Error from `delete_order`.
-#[derive(Debug)]
-pub enum DeleteOrderError {
-    BadRequest(ApiError<()>),
-    NotFound(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for DeleteOrderError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<DeleteOrderError> for ApiCallError {
-    fn from(error: DeleteOrderError) -> Self {
-        match error {
-            DeleteOrderError::BadRequest(error) => Self::from_api_error("delete_order", error),
-            DeleteOrderError::NotFound(error) => Self::from_api_error("delete_order", error),
-            DeleteOrderError::Unexpected(error) => Self::from_api_error("delete_order", error),
-            DeleteOrderError::Transport(error) => Self::from_runtime_error("delete_order", error),
-        }
-    }
-}
-
-impl std::fmt::Display for DeleteOrderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::NotFound(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for DeleteOrderError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

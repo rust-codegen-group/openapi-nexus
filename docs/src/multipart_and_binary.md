@@ -185,3 +185,9 @@ Multipart request bodies must be object-shaped. Each object property becomes one
 - `encoding.<part>.contentType` controls the per-part `Content-Type` when present.
 
 Schemas that do not describe an object-shaped multipart body are rejected by generators with an explicit unsupported multipart error.
+
+In Rust, the operation returns the SDK error with `UnsupportedMultipartBody`
+as its cause. For an unsupported part encoding, the cause is
+`UnsupportedMultipartPart { name, media_type }`. `name` is the original wire
+name, not the Rust field name. An optional part triggers this error only when
+supplied. Omitting it still sends the supported parts, including on `DELETE`.

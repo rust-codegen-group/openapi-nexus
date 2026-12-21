@@ -5,6 +5,9 @@
 // Covers normalized media-type selection for requests and responses.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::MediaTypeSelectionError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

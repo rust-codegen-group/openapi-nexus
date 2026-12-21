@@ -4,8 +4,8 @@
 // Duplicate Parameter Names Test API — 1.0.0
 // Test API with duplicate parameter names across different locations
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "users" tag.
 pub struct UsersApi<'a> {
@@ -26,44 +26,53 @@ impl<'a> UsersApi<'a> {
         id: i64,
         id_2: Option<i64>,
         id_3: &Option<String>,
-    ) -> Result<GetUserByIdDuplicateResponse, GetUserByIdDuplicateError> {
-        let mut path = "/users/{id}".to_string();
-        path = path.replace("{id}", &id.to_string());
-        let mut req = self.client.get(&path);
-        if let Some(v) = &id_2 {
-            req = req.query("id", &v.to_string());
-        }
-        if let Some(v) = &id_3 {
-            req = req.header("id", &v.to_string());
-        }
-        let resp = req.call().map_err(Error::Http)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
-        let mut result = GetUserByIdDuplicateResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
+    ) -> Result<GetUserByIdDuplicateResponse, Error> {
+        (|| {
+            let mut path = "/users/{id}".to_string();
+            path = path.replace("{id}", &id.to_string());
+            let mut req = self.client.get(&path);
+            if let Some(v) = &id_2 {
+                req = req.query("id", &v.to_string());
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            if let Some(v) = &id_3 {
+                req = req.header("id", &v.to_string());
+            }
+            let resp = req.call().map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.into_body().read_to_vec().map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => Ok::<(), Error>(()).map(crate::error::ErrorBody::GetUserByIdDuplicateBadRequest),
+                            404 => Ok::<(), Error>(()).map(crate::error::ErrorBody::GetUserByIdDuplicateNotFound),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "get_user_by_id_duplicate",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let body_bytes = bytes?;
+            let mut result = GetUserByIdDuplicateResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                400 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(GetUserByIdDuplicateError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(body_bytes.as_slice()).map_err(Error::Deserialize)?);
                 }
-                404 => {
-                    let body = Ok::<(), Error>(());
-                    return Err(GetUserByIdDuplicateError::NotFound(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetUserByIdDuplicateError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
-        }
-        Ok(result)
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("get_user_by_id_duplicate"))
     }
 }
 
@@ -73,50 +82,4 @@ pub struct GetUserByIdDuplicateResponse {
     pub status_code: u16,
     pub headers: ureq::http::HeaderMap,
     pub data: Option<crate::models::GetUserByIdDuplicateResponse200>,
-}
-
-/// Error from `get_user_by_id_duplicate`.
-#[derive(Debug)]
-pub enum GetUserByIdDuplicateError {
-    BadRequest(ApiError<()>),
-    NotFound(ApiError<()>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetUserByIdDuplicateError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetUserByIdDuplicateError> for ApiCallError {
-    fn from(error: GetUserByIdDuplicateError) -> Self {
-        match error {
-            GetUserByIdDuplicateError::BadRequest(error) => Self::from_api_error("get_user_by_id_duplicate", error),
-            GetUserByIdDuplicateError::NotFound(error) => Self::from_api_error("get_user_by_id_duplicate", error),
-            GetUserByIdDuplicateError::Unexpected(error) => Self::from_api_error("get_user_by_id_duplicate", error),
-            GetUserByIdDuplicateError::Transport(error) => Self::from_runtime_error("get_user_by_id_duplicate", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetUserByIdDuplicateError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::NotFound(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetUserByIdDuplicateError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

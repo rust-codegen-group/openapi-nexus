@@ -5,6 +5,9 @@
 // Test API with multiple operations having similar request body schema names
 
 #![allow(clippy::all)]
+mod error;
+pub use error::MultipleSimilarRequestSchemasApiError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

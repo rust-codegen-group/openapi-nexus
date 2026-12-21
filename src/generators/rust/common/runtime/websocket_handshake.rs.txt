@@ -5,9 +5,7 @@ fn validate_handshake_response(
     offered_subprotocols: &[&str],
 ) -> Result<usize, Error> {
     if status != 101 {
-        return Err(Error::Handshake(format!(
-            "expected status 101, got {status}"
-        )));
+        return Err(Error::HandshakeStatus { status });
     }
     let has_token = |name: &str, expected: &str| {
         headers.get_all(name).iter().any(|value| {
@@ -18,55 +16,45 @@ fn validate_handshake_response(
         })
     };
     if !has_token("upgrade", "websocket") {
-        return Err(Error::Handshake("missing Upgrade: websocket header".into()));
+        return Err(Error::HandshakeHeader { name: "Upgrade" });
     }
     if !has_token("connection", "upgrade") {
-        return Err(Error::Handshake("missing Connection: Upgrade header".into()));
+        return Err(Error::HandshakeHeader { name: "Connection" });
     }
     if headers.contains_key("sec-websocket-extensions") {
-        return Err(Error::Handshake("unsolicited Sec-WebSocket-Extensions".into()));
+        return Err(Error::HandshakeHeader {
+            name: "Sec-WebSocket-Extensions",
+        });
     }
     let expected_accept = derive_accept_key(key.as_bytes());
-    let accept_values: Vec<Option<&str>> = headers
-        .get_all("sec-websocket-accept")
+    let accept = headers.get_all("sec-websocket-accept");
+    if !accept
         .iter()
         .map(|value| value.to_str().ok())
-        .collect();
-    if accept_values.as_slice() != [Some(expected_accept.as_str())] {
-        return Err(Error::Handshake("invalid Sec-WebSocket-Accept".into()));
+        .eq([Some(expected_accept.as_str())])
+    {
+        return Err(Error::HandshakeHeader {
+            name: "Sec-WebSocket-Accept",
+        });
     }
-    let selected_values: Vec<Option<&str>> = headers
-        .get_all("sec-websocket-protocol")
-        .iter()
-        .map(|value| value.to_str().ok())
-        .collect();
-    if let [Some(selected)] = selected_values.as_slice()
+    let protocols = headers.get_all("sec-websocket-protocol");
+    let mut values = protocols.iter();
+    if let (Some(header), None) = (values.next(), values.next())
+        && let Ok(selected) = header.to_str()
         && let Some(index) = offered_subprotocols
             .iter()
-            .position(|offered| offered == selected)
+            .position(|&offered| offered == selected)
     {
         return Ok(index);
     }
-    let expected_label = offered_subprotocols
-        .iter()
-        .map(|protocol| format!("{protocol:?}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let selected_label = if selected_values.is_empty() {
-        "none".to_owned()
-    } else {
-        selected_values
+    Err(Error::HandshakeSubprotocol {
+        offered: offered_subprotocols
             .iter()
-            .map(|value| {
-                value.map_or_else(
-                    || "<non-utf8>".to_owned(),
-                    |protocol| format!("{protocol:?}"),
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    Err(Error::Handshake(format!(
-        "expected subprotocol in [{expected_label}], server selected {selected_label}"
-    )))
+            .map(|&name| name.to_owned())
+            .collect(),
+        selected: protocols
+            .iter()
+            .map(|value| value.to_str().ok().map(str::to_owned))
+            .collect(),
+    })
 }

@@ -6,6 +6,9 @@
 // This tests that discriminator properties have literal types instead of union types.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::DiscriminatedUnionInternallyTaggedTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

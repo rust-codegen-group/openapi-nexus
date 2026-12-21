@@ -4,8 +4,8 @@
 // Multipart Edge Cases — 1.0.0
 // Covers optional multipart bodies, optional parts, and text-only multipart fields.
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "multipart" tag.
 pub struct MultipartApi<'a> {
@@ -24,106 +24,123 @@ impl<'a> MultipartApi<'a> {
     pub fn send_optional_parts(
         &self,
         body: Option<&crate::models::SendOptionalPartsMultipartRequestBody>,
-    ) -> Result<SendOptionalPartsResponse, SendOptionalPartsError> {
-        let path = "/multipart/optional".to_string();
-        let mut req = self.client.post(&path);
-        let resp;
-        if let Some(body) = body {
-            let boundary = format!("openapi-nexus-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|duration| duration.as_nanos()).unwrap_or(0));
-            let mut multipart_body: Vec<u8> = Vec::new();
-            if let Some(value) = &body.attributes {
-                multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-                multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("attributes"), "application/json").as_bytes());
-                multipart_body.extend_from_slice(serde_json::to_string(value).map_err(Error::Deserialize)?.as_bytes());
-                multipart_body.extend_from_slice(b"\r\n");
-            }
-            if let Some(value) = &body.enabled {
-                multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-                multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("enabled"), "text/plain").as_bytes());
-                multipart_body.extend_from_slice(value.to_string().as_bytes());
-                multipart_body.extend_from_slice(b"\r\n");
-            }
-            if let Some(value) = &body.file {
-                multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-                multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("file"), crate::runtime::multipart_header_value(&value.filename_or_default("file").to_string()), "application/octet-stream").as_bytes());
-                multipart_body.extend_from_slice(&value.data.clone());
-                multipart_body.extend_from_slice(b"\r\n");
-            }
-            if let Some(value) = &body.retry_count {
-                multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-                multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("retry_count"), "text/plain").as_bytes());
-                multipart_body.extend_from_slice(value.to_string().as_bytes());
-                multipart_body.extend_from_slice(b"\r\n");
-            }
-            if let Some(value) = &body.title {
-                multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-                multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("title"), "text/plain").as_bytes());
-                multipart_body.extend_from_slice(value.to_string().as_bytes());
-                multipart_body.extend_from_slice(b"\r\n");
-            }
-            multipart_body.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
-            req = req.header("Content-Type", &format!("multipart/form-data; boundary={}", boundary));
-            resp = req.send(multipart_body).map_err(Error::Http)?;
-        }
-        else {
-            resp = req.send_empty().map_err(Error::Http)?;
-        }
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = SendOptionalPartsResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
-            if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(SendOptionalPartsError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                    }
+    ) -> Result<SendOptionalPartsResponse, Error> {
+        (|| {
+            let path = "/multipart/optional".to_string();
+            let mut req = self.client.post(&path);
+            let resp;
+            if let Some(body) = body {
+                let boundary = format!("openapi-nexus-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|duration| duration.as_nanos()).unwrap_or(0));
+                let mut multipart_body: Vec<u8> = Vec::new();
+                if let Some(value) = &body.attributes {
+                    multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+                    multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("attributes"), "application/json").as_bytes());
+                    multipart_body.extend_from_slice(serde_json::to_string(value).map_err(Error::Serialize)?.as_bytes());
+                    multipart_body.extend_from_slice(b"\r\n");
                 }
+                if let Some(value) = &body.enabled {
+                    multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+                    multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("enabled"), "text/plain").as_bytes());
+                    multipart_body.extend_from_slice(value.to_string().as_bytes());
+                    multipart_body.extend_from_slice(b"\r\n");
+                }
+                if let Some(value) = &body.file {
+                    multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+                    multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("file"), crate::runtime::multipart_header_value(&value.filename_or_default("file").to_string()), "application/octet-stream").as_bytes());
+                    multipart_body.extend_from_slice(&value.data.clone());
+                    multipart_body.extend_from_slice(b"\r\n");
+                }
+                if let Some(value) = &body.retry_count {
+                    multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+                    multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("retry_count"), "text/plain").as_bytes());
+                    multipart_body.extend_from_slice(value.to_string().as_bytes());
+                    multipart_body.extend_from_slice(b"\r\n");
+                }
+                if let Some(value) = &body.title {
+                    multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+                    multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("title"), "text/plain").as_bytes());
+                    multipart_body.extend_from_slice(value.to_string().as_bytes());
+                    multipart_body.extend_from_slice(b"\r\n");
+                }
+                multipart_body.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
+                req = req.header("Content-Type", &format!("multipart/form-data; boundary={}", boundary));
+                resp = req.send(multipart_body).map_err(Error::Transport)?;
+            } else {
+                resp = req.send_empty().map_err(Error::Transport)?;
             }
-        }
-        Ok(result)
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match resp.into_body().read_to_vec().map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "send_optional_parts",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let result = SendOptionalPartsResponse { status_code, headers: response_headers };
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("send_optional_parts"))
     }
 
     /// POST /multipart/text-only
     pub fn send_text_fields(
         &self,
         body: &crate::models::SendTextFieldsMultipartRequestBody,
-    ) -> Result<SendTextFieldsResponse, SendTextFieldsError> {
-        let path = "/multipart/text-only".to_string();
-        let mut req = self.client.post(&path);
-        let boundary = format!("openapi-nexus-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|duration| duration.as_nanos()).unwrap_or(0));
-        let mut multipart_body: Vec<u8> = Vec::new();
-        multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-        multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("enabled"), "text/plain").as_bytes());
-        multipart_body.extend_from_slice(body.enabled.to_string().as_bytes());
-        multipart_body.extend_from_slice(b"\r\n");
-        multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-        multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("note"), "text/plain").as_bytes());
-        multipart_body.extend_from_slice(body.note.to_string().as_bytes());
-        multipart_body.extend_from_slice(b"\r\n");
-        multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-        multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("retry_count"), "text/plain").as_bytes());
-        multipart_body.extend_from_slice(body.retry_count.to_string().as_bytes());
-        multipart_body.extend_from_slice(b"\r\n");
-        multipart_body.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
-        req = req.header("Content-Type", &format!("multipart/form-data; boundary={}", boundary));
-        let resp = req.send(multipart_body).map_err(Error::Http)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = SendTextFieldsResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
+    ) -> Result<SendTextFieldsResponse, Error> {
+        (|| {
+            let path = "/multipart/text-only".to_string();
+            let mut req = self.client.post(&path);
+            let boundary = format!("openapi-nexus-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|duration| duration.as_nanos()).unwrap_or(0));
+            let mut multipart_body: Vec<u8> = Vec::new();
+            multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+            multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("enabled"), "text/plain").as_bytes());
+            multipart_body.extend_from_slice(body.enabled.to_string().as_bytes());
+            multipart_body.extend_from_slice(b"\r\n");
+            multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+            multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("note"), "text/plain").as_bytes());
+            multipart_body.extend_from_slice(body.note.to_string().as_bytes());
+            multipart_body.extend_from_slice(b"\r\n");
+            multipart_body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+            multipart_body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{}\"\r\nContent-Type: {}\r\n\r\n", crate::runtime::multipart_header_value("retry_count"), "text/plain").as_bytes());
+            multipart_body.extend_from_slice(body.retry_count.to_string().as_bytes());
+            multipart_body.extend_from_slice(b"\r\n");
+            multipart_body.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
+            req = req.header("Content-Type", &format!("multipart/form-data; boundary={}", boundary));
+            let resp = req.send(multipart_body).map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(SendTextFieldsError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.into_body().read_to_vec().map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "send_text_fields",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-        }
-        Ok(result)
+            let result = SendTextFieldsResponse { status_code, headers: response_headers };
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("send_text_fields"))
     }
 }
 
@@ -134,89 +151,9 @@ pub struct SendOptionalPartsResponse {
     pub headers: ureq::http::HeaderMap,
 }
 
-/// Error from `send_optional_parts`.
-#[derive(Debug)]
-pub enum SendOptionalPartsError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for SendOptionalPartsError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<SendOptionalPartsError> for ApiCallError {
-    fn from(error: SendOptionalPartsError) -> Self {
-        match error {
-            SendOptionalPartsError::Unexpected(error) => Self::from_api_error("send_optional_parts", error),
-            SendOptionalPartsError::Transport(error) => Self::from_runtime_error("send_optional_parts", error),
-        }
-    }
-}
-
-impl std::fmt::Display for SendOptionalPartsError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for SendOptionalPartsError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `send_text_fields`.
 #[derive(Debug)]
 pub struct SendTextFieldsResponse {
     pub status_code: u16,
     pub headers: ureq::http::HeaderMap,
-}
-
-/// Error from `send_text_fields`.
-#[derive(Debug)]
-pub enum SendTextFieldsError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for SendTextFieldsError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<SendTextFieldsError> for ApiCallError {
-    fn from(error: SendTextFieldsError) -> Self {
-        match error {
-            SendTextFieldsError::Unexpected(error) => Self::from_api_error("send_text_fields", error),
-            SendTextFieldsError::Transport(error) => Self::from_runtime_error("send_text_fields", error),
-        }
-    }
-}
-
-impl std::fmt::Display for SendTextFieldsError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for SendTextFieldsError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

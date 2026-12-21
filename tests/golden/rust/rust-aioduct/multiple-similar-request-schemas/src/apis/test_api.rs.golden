@@ -4,8 +4,8 @@
 // Multiple Similar Request Schemas API — 1.0.0
 // Test API with multiple operations having similar request body schema names
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "test-api" tag.
 pub struct TestApiApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -24,60 +24,86 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> TestApiApi<'a, R, C
     pub async fn create_type_a(
         &self,
         body: &crate::models::CreateRequestTypeA,
-    ) -> Result<CreateTypeAResponse, CreateTypeAError> {
-        let path = "/api/v1/type-a/resources".to_string();
-        let mut req = self.client.post(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = CreateTypeAResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<CreateTypeAResponse, Error> {
+        async {
+            let path = "/api/v1/type-a/resources".to_string();
+            let mut req = self.client.post(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "create_type_a",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = CreateTypeAResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(CreateTypeAError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("create_type_a"))
     }
 
     /// Create TypeB resource
     pub async fn create_type_b(
         &self,
         body: &crate::models::CreateRequestTypeB,
-    ) -> Result<CreateTypeBResponse, CreateTypeBError> {
-        let path = "/api/v1/type-b/resources".to_string();
-        let mut req = self.client.post(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = CreateTypeBResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<CreateTypeBResponse, Error> {
+        async {
+            let path = "/api/v1/type-b/resources".to_string();
+            let mut req = self.client.post(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "create_type_b",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = CreateTypeBResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(CreateTypeBError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("create_type_b"))
     }
 }
 
@@ -89,90 +115,10 @@ pub struct CreateTypeAResponse {
     pub data: Option<crate::models::ResourceTypeA>,
 }
 
-/// Error from `create_type_a`.
-#[derive(Debug)]
-pub enum CreateTypeAError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for CreateTypeAError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<CreateTypeAError> for ApiCallError {
-    fn from(error: CreateTypeAError) -> Self {
-        match error {
-            CreateTypeAError::Unexpected(error) => Self::from_api_error("create_type_a", error),
-            CreateTypeAError::Transport(error) => Self::from_runtime_error("create_type_a", error),
-        }
-    }
-}
-
-impl std::fmt::Display for CreateTypeAError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for CreateTypeAError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `create_type_b`.
 #[derive(Debug)]
 pub struct CreateTypeBResponse {
     pub status_code: u16,
     pub headers: aioduct::HeaderMap,
     pub data: Option<crate::models::ResourceTypeB>,
-}
-
-/// Error from `create_type_b`.
-#[derive(Debug)]
-pub enum CreateTypeBError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for CreateTypeBError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<CreateTypeBError> for ApiCallError {
-    fn from(error: CreateTypeBError) -> Self {
-        match error {
-            CreateTypeBError::Unexpected(error) => Self::from_api_error("create_type_b", error),
-            CreateTypeBError::Transport(error) => Self::from_runtime_error("create_type_b", error),
-        }
-    }
-}
-
-impl std::fmt::Display for CreateTypeBError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for CreateTypeBError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

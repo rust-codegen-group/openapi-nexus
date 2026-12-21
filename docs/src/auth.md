@@ -553,12 +553,36 @@ func (myAuth) AuthenticateRequest(req *http.Request) error {
 
 **Rust**
 
+For an SDK named `inventory-api`, custom authenticators return the same
+`InventoryApiError` as the client operations. With `rust-aioduct`:
+
 ```rust
+use inventory_api::{InventoryApiError, runtime::auth::Authenticator};
+
+#[derive(Debug, Clone)]
+struct MyAuth;
+
+impl<R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> Authenticator<R, C> for MyAuth {
+    fn authenticate<'a>(
+        &self,
+        request: aioduct::RequestBuilderSend<'a, R, C>,
+    ) -> Result<aioduct::RequestBuilderSend<'a, R, C>, InventoryApiError> {
+        Ok(request.header_str("X-Custom", "value")?)
+    }
+}
+```
+
+With `rust-reqwest`:
+
+```rust
+use inventory_api::{InventoryApiError, runtime::auth::Authenticator};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+
 #[derive(Debug, Clone)]
 struct MyAuth;
 
 impl Authenticator for MyAuth {
-    fn authenticate(&self, headers: &mut HeaderMap) -> Result<(), Error> {
+    fn authenticate(&self, headers: &mut HeaderMap) -> Result<(), InventoryApiError> {
         headers.insert(
             HeaderName::from_static("x-custom"),
             HeaderValue::from_static("value"),

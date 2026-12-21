@@ -1,393 +1,386 @@
-//! Shared structured runtime emission for Rust generators.
+//! Emit one public, concrete error per SDK, including transport-free codecs.
 
-use super::project_files::CrateLayout;
-use super::transport::TransportPlan;
-use crate::generators::request_inputs::RequestInputPlan;
-use crate::generators::type_application;
-use crate::ir::types::IrSpec;
+use heck::ToPascalCase;
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::error::SigilStitchError;
-use sigil_stitch::prelude::sigil_quote;
-use sigil_stitch::spec::annotation_spec::AnnotationSpec;
-use sigil_stitch::spec::enum_variant_spec::EnumVariantSpec;
-use sigil_stitch::spec::field_spec::FieldSpec;
+use sigil_stitch::lang::rust::Rust;
+use sigil_stitch::prelude::{CodeLang, TypeName, sigil_quote};
 use sigil_stitch::spec::file_spec::FileSpec;
-use sigil_stitch::spec::fun_spec::FunSpec;
-use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
-use sigil_stitch::spec::parameter_spec::ParameterSpec;
-use sigil_stitch::spec::type_spec::TypeSpec;
-use sigil_stitch::spec::where_spec::GenericParamSpec;
-use sigil_stitch::type_name::TypeName;
+use sigil_stitch::spec::modifiers::{DeclarationContext, Visibility};
 
-/// The HTTP runtime needs MessagePack support only when an operation uses it,
-/// not when the crate merely exports codecs or has a binary WebSocket channel.
+use super::emit_api::{HttpApi, HttpFormatMode};
+use super::messagepack;
+use super::project_files::{CrateLayout, with_header};
+use super::transport::TransportPlan;
+use super::{RustBackend, websocket};
+use crate::codegen::traits::file_writer::FileInfo;
+use crate::generators::request_inputs::RequestInputPlan;
+use crate::generators::{ArtifactKind, GeneratorError};
+
+// The quote macro treats Rust doc comments in fragments as attributes.
+pub(super) fn doc(text: &str) -> Result<CodeBlock, SigilStitchError> {
+    CodeBlock::of(&Rust::new().render_doc_comment(&[text]), ())
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(in crate::generators::rust) struct RuntimeOptions {
     pub(in crate::generators::rust) http: bool,
-    pub(in crate::generators::rust) api_call_error: bool,
     pub(in crate::generators::rust) upload_file: bool,
-    pub(in crate::generators::rust) messagepack: bool,
     pub(in crate::generators::rust) websocket: bool,
 }
 
 impl RuntimeOptions {
-    pub(in crate::generators::rust) fn baseline(api_call_error: bool, upload_file: bool) -> Self {
-        Self {
-            http: true,
-            api_call_error,
-            upload_file,
-            messagepack: false,
-            websocket: false,
-        }
-    }
-
     pub(in crate::generators::rust) fn for_crate(
         layout: CrateLayout,
-        plan: &TransportPlan<'_>,
-        ir: &IrSpec,
         inputs: &RequestInputPlan,
     ) -> Self {
         Self {
             http: layout.http,
-            api_call_error: layout.http && !ir.operations.is_empty(),
             upload_file: layout.http && inputs.has_uploads(),
-            messagepack: plan.has_http_messagepack(),
             websocket: layout.websocket,
         }
     }
 }
 
-pub(crate) fn render_api_call_error(
-    response_headers_type: TypeName,
-) -> Result<String, SigilStitchError> {
-    FileSpec::builder("error.rs")
-        .add_type(api_call_http_error(response_headers_type.clone())?)
-        .add_type(api_call_error_kind()?)
-        .add_type(api_call_error_inner()?)
-        .add_type(api_call_error(response_headers_type)?)
-        .add_code(api_call_error_display()?)
-        .add_code(api_call_error_source()?)
-        .build()?
-        .render(100)
+/// Use the final Cargo package name (including `crate_name` overrides), not
+/// a tag or backend name. Models live in their own namespace.
+fn error_name(crate_name: &str) -> String {
+    let mut name = crate_name.to_pascal_case();
+    if !name.starts_with(char::is_alphabetic) {
+        name.insert_str(0, "Sdk");
+    }
+    name.push_str("Error");
+    name
 }
 
-fn api_call_http_error(response_headers_type: TypeName) -> Result<TypeSpec, SigilStitchError> {
-    let api_error_of_t = type_application(
-        TypeName::primitive("ApiError"),
-        vec![TypeName::primitive("T")],
-    );
-    let from_api_error = FunSpec::builder("from_api_error")
-        .add_generic_param(GenericParamSpec::single("T")?)
-        .add_param(ParameterSpec::of("error", api_error_of_t))
-        .returns(vec![TypeName::primitive("Self")])
-        .body(sigil_quote!(RustLang {
-            Self {
-                status_code: error.status_code,
-                headers: error.headers,
-                raw_body: error.raw_body,
-                body_error: error.body.err(),
-            }
-        })?)
-        .build()?;
-
-    TypeSpec::builder("ApiCallHttpError", TypeKind::Struct)
-        .annotate(AnnotationSpec::new("derive").args(["Debug"]))
-        .add_field(FieldSpec::builder("status_code", TypeName::primitive("u16")).build()?)
-        .add_field(FieldSpec::builder("headers", response_headers_type).build()?)
-        .add_field(
-            FieldSpec::builder(
-                "raw_body",
-                type_application(TypeName::primitive("Vec"), vec![TypeName::primitive("u8")]),
-            )
-            .build()?,
-        )
-        .add_field(
-            FieldSpec::builder(
-                "body_error",
-                TypeName::optional(TypeName::primitive("Error")),
-            )
-            .build()?,
-        )
-        .add_method(from_api_error)
-        .build()
+pub(in crate::generators::rust) struct SdkError<'a> {
+    pub(super) name: String,
+    pub(super) api: Option<&'a HttpApi<'a>>,
+    backend: RustBackend,
+    layout: CrateLayout,
+    http_json: bool,
+    http_messagepack: bool,
 }
 
-fn api_call_error_kind() -> Result<TypeSpec, SigilStitchError> {
-    let http = EnumVariantSpec::builder("Http")
-        .positional_payload(TypeName::primitive("ApiCallHttpError"))
-        .build()?;
-    let runtime = EnumVariantSpec::builder("Runtime")
-        .positional_payload(TypeName::primitive("Error"))
-        .build()?;
-
-    TypeSpec::builder("ApiCallErrorKind", TypeKind::Enum)
-        .annotate(AnnotationSpec::new("derive").args(["Debug"]))
-        .add_variant(http)
-        .add_variant(runtime)
-        .build()
-}
-
-fn api_call_error_inner() -> Result<TypeSpec, SigilStitchError> {
-    let api_error_of_t = type_application(
-        TypeName::primitive("ApiError"),
-        vec![TypeName::primitive("T")],
-    );
-    let from_api_error = FunSpec::builder("from_api_error")
-        .add_generic_param(GenericParamSpec::single("T")?)
-        .add_param(ParameterSpec::of("operation_id", operation_id_type()))
-        .add_param(ParameterSpec::of("error", api_error_of_t))
-        .returns(vec![TypeName::primitive("Self")])
-        .body(
-            sigil_quote!(RustLang {
-                Self {
-                    operation_id,
-                    kind: ApiCallErrorKind::Http(ApiCallHttpError::from_api_error(error)),
-                }
-            })
-            .map_err(|error| SigilStitchError::Render {
-                context: "ApiCallErrorInner::from_api_error body".into(),
-                message: error.to_string(),
-            })?,
-        )
-        .build()?;
-    let from_runtime_error = FunSpec::builder("from_runtime_error")
-        .add_param(ParameterSpec::of("operation_id", operation_id_type()))
-        .add_param(ParameterSpec::of("error", TypeName::primitive("Error")))
-        .returns(vec![TypeName::primitive("Self")])
-        .body(
-            sigil_quote!(RustLang {
-                Self {
-                    operation_id,
-                    kind: ApiCallErrorKind::Runtime(error),
-                }
-            })
-            .map_err(|error| SigilStitchError::Render {
-                context: "ApiCallErrorInner::from_runtime_error body".into(),
-                message: error.to_string(),
-            })?,
-        )
-        .build()?;
-
-    TypeSpec::builder("ApiCallErrorInner", TypeKind::Struct)
-        .annotate(AnnotationSpec::new("derive").args(["Debug"]))
-        .add_field(FieldSpec::builder("operation_id", operation_id_type()).build()?)
-        .add_field(FieldSpec::builder("kind", TypeName::primitive("ApiCallErrorKind")).build()?)
-        .add_method(from_api_error)
-        .add_method(from_runtime_error)
-        .build()
-}
-
-fn api_call_error(response_headers_type: TypeName) -> Result<TypeSpec, SigilStitchError> {
-    let static_str = operation_id_type();
-    let api_error_of_t = type_application(
-        TypeName::primitive("ApiError"),
-        vec![TypeName::primitive("T")],
-    );
-    let optional_status = TypeName::optional(TypeName::primitive("u16"));
-    let optional_headers = api_call_headers_type(response_headers_type.clone());
-    let optional_body = api_call_raw_body_type();
-
-    let from_api_error = FunSpec::builder("from_api_error")
-        .visibility(Visibility::PublicCrate)
-        .add_generic_param(GenericParamSpec::single("T")?)
-        .add_param(ParameterSpec::of("operation_id", static_str.clone()))
-        .add_param(ParameterSpec::of("error", api_error_of_t))
-        .returns(vec![TypeName::primitive("Self")])
-        .body(
-            sigil_quote!(RustLang {
-                Self {
-                    inner: Box::new(ApiCallErrorInner::from_api_error(operation_id, error)),
-                }
-            })
-            .map_err(|error| SigilStitchError::Render {
-                context: "ApiCallError::from_api_error body".into(),
-                message: error.to_string(),
-            })?,
-        )
-        .build()?;
-    let from_runtime_error = FunSpec::builder("from_runtime_error")
-        .visibility(Visibility::PublicCrate)
-        .add_param(ParameterSpec::of("operation_id", static_str.clone()))
-        .add_param(ParameterSpec::of("error", TypeName::primitive("Error")))
-        .returns(vec![TypeName::primitive("Self")])
-        .body(
-            sigil_quote!(RustLang {
-                Self {
-                    inner: Box::new(ApiCallErrorInner::from_runtime_error(operation_id, error)),
-                }
-            })
-            .map_err(|error| SigilStitchError::Render {
-                context: "ApiCallError::from_runtime_error body".into(),
-                message: error.to_string(),
-            })?,
-        )
-        .build()?;
-    let operation_id = FunSpec::builder("operation_id")
-        .visibility(Visibility::Public)
-        .doc(
-            "Operation identifier, generated from the HTTP method and path when OpenAPI omits one.",
-        )
-        .add_param(ParameterSpec::of("&self", TypeName::primitive("")))
-        .returns(vec![static_str])
-        .body(sigil_quote!(RustLang { self.inner.operation_id })?)
-        .build()?;
-    let status_code = FunSpec::builder("status_code")
-        .visibility(Visibility::Public)
-        .doc("HTTP response status, if the operation reached the server and received an error response.")
-        .add_param(ParameterSpec::of("&self", TypeName::primitive("")))
-        .returns(vec![optional_status])
-        .body(
-            sigil_quote!(RustLang {
-                match &self.inner.kind {
-                    ApiCallErrorKind::Http(error) => Some(error.status_code),
-                    ApiCallErrorKind::Runtime(_) => None,
-                }
-            })?,
-        )
-        .build()?;
-    let headers = FunSpec::builder("headers")
-        .visibility(Visibility::Public)
-        .doc("Native HTTP response headers, if an error response was received.")
-        .add_param(ParameterSpec::of("&self", TypeName::primitive("")))
-        .returns(vec![optional_headers])
-        .body(sigil_quote!(RustLang {
-            match &self.inner.kind {
-                ApiCallErrorKind::Http(error) => Some(&error.headers),
-                ApiCallErrorKind::Runtime(_) => None,
-            }
-        })?)
-        .build()?;
-    let raw_body = FunSpec::builder("raw_body")
-        .visibility(Visibility::Public)
-        .doc("Raw HTTP response body, if an error response was received.")
-        .add_param(ParameterSpec::of("&self", TypeName::primitive("")))
-        .returns(vec![optional_body])
-        .body(sigil_quote!(RustLang {
-            match &self.inner.kind {
-                ApiCallErrorKind::Http(error) => Some(&error.raw_body),
-                ApiCallErrorKind::Runtime(_) => None,
-            }
-        })?)
-        .build()?;
-
-    TypeSpec::builder("ApiCallError", TypeKind::Struct)
-        .visibility(Visibility::Public)
-        .doc("Type-erased error from any generated API operation.")
-        .annotate(AnnotationSpec::new("derive").args(["Debug"]))
-        .add_field(FieldSpec::builder("inner", api_call_error_inner_type()).build()?)
-        .add_method(from_api_error)
-        .add_method(from_runtime_error)
-        .add_method(operation_id)
-        .add_method(status_code)
-        .add_method(headers)
-        .add_method(raw_body)
-        .build()
-}
-
-fn operation_id_type() -> TypeName {
-    TypeName::reference_with_lifetime(TypeName::primitive("str"), "'static")
-}
-
-fn api_call_error_inner_type() -> TypeName {
-    type_application(
-        TypeName::primitive("Box"),
-        vec![TypeName::primitive("ApiCallErrorInner")],
-    )
-}
-
-fn api_call_headers_type(response_headers_type: TypeName) -> TypeName {
-    TypeName::optional(TypeName::reference(response_headers_type))
-}
-
-fn api_call_raw_body_type() -> TypeName {
-    TypeName::optional(TypeName::slice(TypeName::primitive("u8")))
-}
-
-fn api_call_error_display() -> Result<CodeBlock, SigilStitchError> {
-    sigil_quote!(RustLang {
-        impl std::fmt::Display for ApiCallError {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                match &self.inner.kind {
-                    ApiCallErrorKind::Http(error) => {
-                        write!(f, "operation {} failed with HTTP status {}", self.inner.operation_id, error.status_code)
-                    }
-                    ApiCallErrorKind::Runtime(error) => {
-                        write!(f, "operation {} failed: {error}", self.inner.operation_id)
-                    }
-                }
-            }
+impl<'a> SdkError<'a> {
+    pub(in crate::generators::rust) fn new(
+        crate_name: &str,
+        backend: RustBackend,
+        layout: CrateLayout,
+        api: Option<&'a HttpApi<'a>>,
+        plan: &TransportPlan<'_>,
+    ) -> Self {
+        Self {
+            name: error_name(crate_name),
+            api: api.filter(|api| api.has_operations()),
+            backend,
+            layout,
+            http_json: layout.http && plan.http_format_mode() != HttpFormatMode::MessagePackOnly,
+            http_messagepack: plan.has_http_messagepack(),
         }
-    })
-}
+    }
 
-fn api_call_error_source() -> Result<CodeBlock, SigilStitchError> {
-    sigil_quote!(RustLang {
-        impl std::error::Error for ApiCallError {
-            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-                if let ApiCallErrorKind::Http(error) = &self.inner.kind {
-                    if let Some(error) = &error.body_error {
-                        return Some(error);
+    pub(in crate::generators::rust) fn file(
+        &self,
+        header: &str,
+    ) -> Result<FileInfo, GeneratorError> {
+        let content = self.render().map_err(|source| {
+            GeneratorError::emission(ArtifactKind::Runtime, &self.name, source)
+        })?;
+        Ok(FileInfo::project(
+            "src/error.rs".into(),
+            with_header(header, &content),
+        ))
+    }
+
+    fn render(&self) -> Result<String, SigilStitchError> {
+        let backend = self.backend;
+        let http = self.layout.http;
+        let operations = self.api.is_some();
+        let mp = self.layout.messagepack;
+        let ws = self.layout.websocket;
+        let json = self.http_json || self.layout.websocket_json;
+        let numbers = self.layout.pure_number_replay;
+        let has_failures = http || ws || mp || numbers;
+        let transport = http || (ws && backend != RustBackend::Ureq);
+        let reqwest = transport && backend == RustBackend::Reqwest;
+        let aioduct = transport && backend == RustBackend::Aioduct;
+        let transport_type = TypeName::qualified(
+            match backend {
+                RustBackend::Aioduct => "aioduct",
+                RustBackend::Reqwest => "reqwest",
+                RustBackend::Ureq => "ureq",
+            },
+            "Error",
+        );
+        let name = self.name.as_str();
+        let rust = Rust::new();
+        let internal = rust
+            .render_visibility(Visibility::PublicCrate, DeclarationContext::Member)
+            .trim_end();
+        let variants = sigil_quote!(Rust {
+            $C(doc("Failures from this SDK's enabled operations and wire formats.")?)
+            #[derive(Debug)]
+            #[non_exhaustive]
+            pub enum $N(name) {
+                $if(operations) {
+                    $C(doc("An unsuccessful HTTP response with its raw bytes and decoded payload.")?)
+                    Http(Box<HttpFailure>),
+                    $C(doc("A request or codec failure with the originating operation identifier.")?)
+                    Operation { operation_id: &'static str, source: Box<Self> },
+                }
+                $if(transport) {
+                    Transport($T(transport_type.clone())),
+                }
+                $if(aioduct) { Send(Box<aioduct::SendError>), }
+                $if(reqwest) {
+                    InvalidHeaderName(reqwest::header::InvalidHeaderName),
+                    InvalidHeaderValue(reqwest::header::InvalidHeaderValue),
+                }
+                $if(json) {
+                    Serialize(serde_json::Error),
+                    Deserialize(serde_json::Error),
+                }
+                $if(self.http_json) {
+                    Xml(serde_xml_rs::Error),
+                    UnsupportedMultipartBody,
+                    UnsupportedMultipartPart { name: &'static str, media_type: &'static str },
+                    UnsupportedRequestMediaType(&'static str),
+                }
+                $if(self.http_messagepack) {
+                    UnexpectedContentType(Option<String>),
+                }
+                $if(numbers) {
+                    InvalidInteger(std::num::ParseIntError),
+                    InvalidFloat(std::num::ParseFloatError),
+                    NumberOutOfRange,
+                }
+                $if(mp) { $C(messagepack::error::variants()?) }
+                $if(ws) { $C(websocket::error::variants(backend)?) }
+            }
+            $if(has_failures) { $L(internal) use self::$N(name) as Error; }
+        })?;
+        // Models alone have no fallible SDK methods. Keep the named type but
+        // don't invent an error case or import an unused runtime alias.
+        if !has_failures {
+            let traits = sigil_quote!(Rust {
+                impl std::fmt::Display for $N(name) {
+                    fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        match *self {}
                     }
                 }
-                if let ApiCallErrorKind::Runtime(error) = &self.inner.kind {
-                    return Some(error);
-                }
-                None
-            }
+                impl std::error::Error for $N(name) {}
+            })?;
+            return FileSpec::builder("error.rs")
+                .add_code(variants)
+                .add_code(traits)
+                .build()?
+                .render(100);
         }
-    })
+        let traits = sigil_quote!(Rust {
+            impl std::fmt::Display for $N(name) {
+                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    match self {
+                        $if(operations) {
+                            Self::Http(response) => write!(f, "operation {} failed with HTTP status {}", response.operation_id, response.status_code),
+                            Self::Operation { operation_id, source } => write!(f, "operation {operation_id} failed: {source}"),
+                        }
+                        $if(transport) { Self::Transport(e) => write!(f, "transport error: {e}"), }
+                        $if(aioduct) { Self::Send(e) => write!(f, "request failed: {e}"), }
+                        $if(reqwest) {
+                            Self::InvalidHeaderName(e) => write!(f, "invalid header name: {e}"),
+                            Self::InvalidHeaderValue(e) => write!(f, "invalid header value: {e}"),
+                        }
+                        $if(json) {
+                            Self::Serialize(e) => write!(f, "JSON serialization error: {e}"),
+                            Self::Deserialize(e) => write!(f, "JSON deserialization error: {e}"),
+                        }
+                        $if(self.http_json) {
+                            Self::Xml(e) => write!(f, "XML error: {e}"),
+                            Self::UnsupportedMultipartBody => f.write_str("multipart/form-data request bodies must be object schemas"),
+                            Self::UnsupportedMultipartPart { name, media_type } => write!(f, "unsupported content type {media_type} for multipart field {name:?}"),
+                            Self::UnsupportedRequestMediaType(media) => write!(f, "unsupported request body media type: {media}"),
+                        }
+                        $if(self.http_messagepack) {
+                            Self::UnexpectedContentType(Some(media)) => write!(f, "unexpected Content-Type: {media}"),
+                            Self::UnexpectedContentType(None) => f.write_str("missing Content-Type"),
+                        }
+                        $if(numbers) {
+                            Self::InvalidInteger(e) => write!(f, "invalid integer: {e}"),
+                            Self::InvalidFloat(e) => write!(f, "invalid float: {e}"),
+                            Self::NumberOutOfRange => f.write_str("number out of range"),
+                        }
+                        $if(mp) { $C(messagepack::error::display_arms()?) }
+                        $if(ws) { $C(websocket::error::display_arms(backend)?) }
+                    }
+                }
+            }
+            impl std::error::Error for $N(name) {
+                fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                    match self {
+                        $if(operations) {
+                            Self::Http(response) => match response.body() {
+                                Ok(_) => None,
+                                Err(error) => Some(error),
+                            },
+                            Self::Operation { source, .. } => Some(source.as_ref()),
+                        }
+                        $if(transport) { Self::Transport(e) => Some(e), }
+                        $if(aioduct) { Self::Send(e) => Some(e.as_ref()), }
+                        $if(reqwest) {
+                            Self::InvalidHeaderName(e) => Some(e),
+                            Self::InvalidHeaderValue(e) => Some(e),
+                        }
+                        $if(json) { Self::Serialize(e) | Self::Deserialize(e) => Some(e), }
+                        $if(self.http_json) {
+                            Self::Xml(e) => Some(e),
+                            Self::UnsupportedMultipartBody | Self::UnsupportedMultipartPart { .. } | Self::UnsupportedRequestMediaType(_) => None,
+                        }
+                        $if(self.http_messagepack) { Self::UnexpectedContentType(_) => None, }
+                        $if(numbers) {
+                            Self::InvalidInteger(e) => Some(e),
+                            Self::InvalidFloat(e) => Some(e),
+                            Self::NumberOutOfRange => None,
+                        }
+                        $if(mp) { $C(messagepack::error::source_arms()?) }
+                        $if(ws) { $C(websocket::error::source_arms(backend)?) }
+                    }
+                }
+            }
+        })?;
+        let conversions = sigil_quote!(Rust {
+            $if(transport) {
+                impl From<$T(transport_type.clone())> for Error {
+                    fn from(e: $T(transport_type.clone())) -> Self { Self::Transport(e) }
+                }
+            }
+            $if(aioduct) {
+                impl From<aioduct::SendError> for Error {
+                    fn from(e: aioduct::SendError) -> Self { Self::Send(Box::new(e)) }
+                }
+            }
+            $if(json) {
+                impl From<serde_json::Error> for Error {
+                    fn from(e: serde_json::Error) -> Self { Self::Deserialize(e) }
+                }
+            }
+            $if(self.http_json) {
+                impl From<serde_xml_rs::Error> for Error {
+                    fn from(e: serde_xml_rs::Error) -> Self { Self::Xml(e) }
+                }
+            }
+            $if(numbers) {
+                impl From<std::num::ParseIntError> for Error {
+                    fn from(e: std::num::ParseIntError) -> Self { Self::InvalidInteger(e) }
+                }
+                impl From<std::num::ParseFloatError> for Error {
+                    fn from(e: std::num::ParseFloatError) -> Self { Self::InvalidFloat(e) }
+                }
+            }
+            $if(mp) { $C(messagepack::error::conversions()?) }
+        })?;
+        let mut file = FileSpec::builder("error.rs")
+            .add_code(variants)
+            .add_code(traits)
+            .add_code(conversions);
+        if let Some(api) = self.api {
+            file = file
+                .add_code(api.error_body()?)
+                .add_code(self.http_response()?);
+        }
+        file.build()?.render(100)
+    }
+
+    fn http_response(&self) -> Result<CodeBlock, SigilStitchError> {
+        let headers = TypeName::qualified(
+            match self.backend {
+                RustBackend::Aioduct => "aioduct",
+                RustBackend::Reqwest => "reqwest::header",
+                RustBackend::Ureq => "ureq::http",
+            },
+            "HeaderMap",
+        );
+        let ureq = self.backend == RustBackend::Ureq;
+        let aioduct = self.backend == RustBackend::Aioduct;
+        let rust = Rust::new();
+        let internal = rust
+            .render_visibility(Visibility::PublicCrate, DeclarationContext::Member)
+            .trim_end();
+        sigil_quote!(Rust {
+            $C(doc("Metadata and typed payload of an unsuccessful HTTP response.")?)
+            #[derive(Debug)]
+            pub struct HttpFailure {
+                $L(internal) operation_id: &'static str,
+                $L(internal) status_code: u16,
+                $L(internal) headers: $T(headers.clone()),
+                $L(internal) raw_body: Option<Vec<u8>>,
+                $L(internal) body: Result<ErrorBody, Error>,
+            }
+            impl HttpFailure {
+                pub fn operation_id(&self) -> &'static str { self.operation_id }
+                pub fn status_code(&self) -> u16 { self.status_code }
+                pub fn headers(&self) -> &$T(headers.clone()) { &self.headers }
+                $C(doc("None if the body could not be read; an empty response is Some(&[]).")?)
+                pub fn raw_body(&self) -> Option<&[u8]> { self.raw_body.as_deref() }
+                $C(doc("A malformed body does not discard the HTTP metadata or original bytes.")?)
+                pub fn body(&self) -> Result<&ErrorBody, &Error> { self.body.as_ref() }
+                pub fn into_body(self) -> Result<ErrorBody, Error> { self.body }
+            }
+            impl Error {
+                $L(internal) fn with_operation(self, operation_id: &'static str) -> Self {
+                    match self {
+                        Self::Http(_) | Self::Operation { .. } => self,
+                        source => Self::Operation { operation_id, source: Box::new(source) },
+                    }
+                }
+                pub fn operation_id(&self) -> Option<&'static str> {
+                    match self {
+                        Self::Http(response) => Some(response.operation_id()),
+                        Self::Operation { operation_id, .. } => Some(*operation_id),
+                        _ => None,
+                    }
+                }
+                pub fn response(&self) -> Option<&HttpFailure> {
+                    match self { Self::Http(response) => Some(response), _ => None }
+                }
+                pub fn status_code(&self) -> Option<u16> { self.response().map(HttpFailure::status_code) }
+                pub fn headers(&self) -> Option<&$T(headers.clone())> { self.response().map(HttpFailure::headers) }
+                pub fn raw_body(&self) -> Option<&[u8]> { self.response()?.raw_body() }
+                pub fn body(&self) -> Option<Result<&ErrorBody, &Self>> { self.response().map(HttpFailure::body) }
+                pub fn is_transport(&self) -> bool {
+                    match self {
+                        Self::Operation { source, .. } => source.is_transport(),
+                        Self::Http(response) => response.body().is_err_and(Self::is_transport),
+                        $if(aioduct) { Self::Send(_) => true, }
+                        Self::Transport(_) => true,
+                        _ => false,
+                    }
+                }
+                pub fn is_timeout(&self) -> bool {
+                    match self {
+                        Self::Operation { source, .. } => source.is_timeout(),
+                        Self::Http(response) => response.body().is_err_and(Self::is_timeout),
+                        $if(aioduct) { Self::Send(e) => e.is_timeout(), }
+                        $if(ureq) { Self::Transport(ureq::Error::Timeout(_)) => true, }
+                        $else { Self::Transport(e) => e.is_timeout(), }
+                        _ => false,
+                    }
+                }
+            }
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use sigil_stitch::assert_rendered;
-    use sigil_stitch::lang::rust::Rust;
-
-    use super::*;
+    use super::error_name;
 
     #[test]
-    fn api_call_error_borrowed_types_render_exactly() {
-        let operation_id = operation_id_type();
-        let accessors = TypeName::tuple(vec![
-            api_call_headers_type(TypeName::qualified("reqwest::header", "HeaderMap")),
-            api_call_raw_body_type(),
-        ]);
-        let block = sigil_quote!(RustLang {
-            fn inspect(operation_id: $T(operation_id)) -> $T(accessors) {
-                todo!()
-            }
-        })
-        .expect("ApiCallError borrowed type probe builds");
-
-        assert_rendered!(
-            Rust::new(),
-            width = 100,
-            block,
-            r#"fn inspect(operation_id: &'static str) -> (Option<&reqwest::header::HeaderMap>, Option<&[u8]>) {
-    todo!()
-}
-"#,
-        );
-    }
-
-    #[test]
-    fn api_call_error_owned_type_renders_exactly() {
-        let inner = api_call_error_inner_type();
-        let block = sigil_quote!(RustLang {
-            struct ApiCallError {
-                inner: $T(inner),
-            }
-        })
-        .expect("ApiCallError owned type probe builds");
-
-        assert_rendered!(
-            Rust::new(),
-            width = 100,
-            block,
-            r#"struct ApiCallError {
-    inner: Box<ApiCallErrorInner>,
-}
-"#,
-        );
+    fn sdk_error_uses_the_final_package_name() {
+        assert_eq!(error_name("petstore-api"), "PetstoreApiError");
+        assert_eq!(error_name("payment_gateway"), "PaymentGatewayError");
+        assert_eq!(error_name("order-service-v2"), "OrderServiceV2Error");
+        assert_eq!(error_name("42-pets"), "Sdk42PetsError");
+        assert_eq!(error_name("---"), "SdkError");
     }
 }

@@ -5,6 +5,9 @@
 // API demonstrating OpenAPI additionalProperties with multiple levels of structs (RootLevel -> MiddleLevel -> LeafValue), each with HashMap fields.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::AdditionalPropertiesApiError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

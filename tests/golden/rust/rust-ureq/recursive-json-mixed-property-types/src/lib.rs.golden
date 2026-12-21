@@ -5,6 +5,9 @@
 // Test case for object with mix of simple types, arrays, references, and inline objects
 
 #![allow(clippy::all)]
+mod error;
+pub use error::MixedPropertyTypesTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

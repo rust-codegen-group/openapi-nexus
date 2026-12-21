@@ -5,8 +5,8 @@
 // A test fixture for multi-line doc comments
 // and primitive type alias suppression.
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "default" tag.
 pub struct DefaultApi<'a> {
@@ -32,61 +32,87 @@ impl<'a> DefaultApi<'a> {
         &self,
         node_id: &str,
         body: &crate::models::AcceptNodeRequest,
-    ) -> Result<AcceptNodeResponse, AcceptNodeError> {
-        let mut path = "/nodes/{nodeId}/accept".to_string();
-        path = path.replace("{nodeId}", &node_id.to_string());
-        let mut req = self.client.request(reqwest::Method::POST, &path).await?;
-        req = req.json(&body);
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::Network)?;
-        let mut result = AcceptNodeResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<AcceptNodeResponse, Error> {
+        async {
+            let mut path = "/nodes/{nodeId}/accept".to_string();
+            path = path.replace("{nodeId}", &node_id.to_string());
+            let mut req = self.client.request(reqwest::Method::POST, &path).await?;
+            req = req.json(&body);
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "acceptNode",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = AcceptNodeResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(AcceptNodeError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("acceptNode"))
     }
 
     /// Get the name of a node (returns a primitive string alias).
     pub async fn get_node_name(
         &self,
         node_id: &str,
-    ) -> Result<GetNodeNameResponse, GetNodeNameError> {
-        let mut path = "/nodes/{nodeId}/name".to_string();
-        path = path.replace("{nodeId}", &node_id.to_string());
-        let req = self.client.request(reqwest::Method::GET, &path).await?;
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::Network)?;
-        let mut result = GetNodeNameResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<GetNodeNameResponse, Error> {
+        async {
+            let mut path = "/nodes/{nodeId}/name".to_string();
+            path = path.replace("{nodeId}", &node_id.to_string());
+            let req = self.client.request(reqwest::Method::GET, &path).await?;
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "getNodeName",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = GetNodeNameResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetNodeNameError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("getNodeName"))
     }
 }
 
@@ -98,90 +124,10 @@ pub struct AcceptNodeResponse {
     pub data: Option<crate::models::NodeStatus>,
 }
 
-/// Error from `accept_node`.
-#[derive(Debug)]
-pub enum AcceptNodeError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for AcceptNodeError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<AcceptNodeError> for ApiCallError {
-    fn from(error: AcceptNodeError) -> Self {
-        match error {
-            AcceptNodeError::Unexpected(error) => Self::from_api_error("acceptNode", error),
-            AcceptNodeError::Transport(error) => Self::from_runtime_error("acceptNode", error),
-        }
-    }
-}
-
-impl std::fmt::Display for AcceptNodeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for AcceptNodeError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `get_node_name`.
 #[derive(Debug)]
 pub struct GetNodeNameResponse {
     pub status_code: u16,
     pub headers: reqwest::header::HeaderMap,
     pub data: Option<String>,
-}
-
-/// Error from `get_node_name`.
-#[derive(Debug)]
-pub enum GetNodeNameError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetNodeNameError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetNodeNameError> for ApiCallError {
-    fn from(error: GetNodeNameError) -> Self {
-        match error {
-            GetNodeNameError::Unexpected(error) => Self::from_api_error("getNodeName", error),
-            GetNodeNameError::Transport(error) => Self::from_runtime_error("getNodeName", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetNodeNameError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetNodeNameError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

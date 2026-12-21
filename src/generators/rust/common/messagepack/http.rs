@@ -15,7 +15,7 @@ use crate::generators::rust::common::emit_api::{BodyBinding, ParamBinding};
 /// How a Rust HTTP client sets a request header on `req`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::generators::rust) enum HttpHeaderStyle {
-    /// `req = req.header_str(name, value).map_err(Error::from)?;` (`rust-aioduct`)
+    /// `req = req.header_str(name, value)?;` (`rust-aioduct`)
     FallibleHeaderStr,
     /// `req = req.header(name, value);` (`rust-reqwest`, `rust-ureq`)
     InfallibleHeader,
@@ -28,7 +28,7 @@ fn set_header_literal(
 ) -> Result<CodeBlock, SigilStitchError> {
     match style {
         HttpHeaderStyle::FallibleHeaderStr => sigil_quote!(Rust {
-            req = req.header_str($S(name), $S(value)).map_err(Error::from)?;
+            req = req.header_str($S(name), $S(value))?;
         }),
         HttpHeaderStyle::InfallibleHeader => sigil_quote!(Rust {
             req = req.header($S(name), $S(value));
@@ -43,7 +43,7 @@ fn set_header_var(
 ) -> Result<CodeBlock, SigilStitchError> {
     match style {
         HttpHeaderStyle::FallibleHeaderStr => sigil_quote!(Rust {
-            req = req.header_str($S(name), $N(var)).map_err(Error::from)?;
+            req = req.header_str($S(name), $N(var))?;
         }),
         HttpHeaderStyle::InfallibleHeader => sigil_quote!(Rust {
             req = req.header($S(name), $N(var));
@@ -76,7 +76,7 @@ pub(in crate::generators::rust) fn http_request_payload(
     let encoder_fn = adapt_fn(value, WireDirection::Encode, WireScope::Qualified)?;
     let set_content_type = set_header_literal(header_style, "Content-Type", media_type)?;
     sigil_quote!(Rust {
-        let request_payload = crate::messagepack_runtime::encode($N(body_var), $C(encoder_fn)).map_err(Error::MessagePack)?;
+        let request_payload = crate::messagepack_runtime::encode($N(body_var), $C(encoder_fn))?;
         $C(set_content_type)
     })
 }
@@ -161,6 +161,7 @@ pub(in crate::generators::rust) fn http_content_type() -> Result<CodeBlock, Sigi
 /// `Content-Type`, among the representations declared for one status.
 pub(in crate::generators::rust) fn http_response_body(
     representations: &[(String, Representation<'_>)],
+    primary: CodeBlock,
 ) -> Result<CodeBlock, SigilStitchError> {
     // A missing Content-Type keeps the earlier JSON behavior when JSON is
     // declared, or uses the only declared representation.
@@ -174,13 +175,14 @@ pub(in crate::generators::rust) fn http_response_body(
         .map(|(index, (media_type, representation))| {
             let untyped = untyped == Some(index);
             let decode = match representation {
+                Representation::Primary => primary.clone(),
                 Representation::Json => sigil_quote!(Rust {
                     serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)
                 })?,
                 Representation::MessagePack(value) => {
                     let decoder_fn = adapt_fn(value, WireDirection::Decode, WireScope::Qualified)?;
                     sigil_quote!(Rust {
-                        crate::messagepack_runtime::decode(&body_bytes, $C(decoder_fn)).map_err(Error::MessagePack)
+                        crate::messagepack_runtime::decode(&body_bytes, $C(decoder_fn))
                     })?
                 }
             };
@@ -210,13 +212,16 @@ mod tests {
 
     #[test]
     fn http_response_body_uses_direct_function_path_without_wrapper_closure() {
-        let block = http_response_body(&[
-            ("application/json".into(), Representation::Json),
-            (
-                "application/msgpack".into(),
-                Representation::MessagePack(Value::Named("Record")),
-            ),
-        ])
+        let block = http_response_body(
+            &[
+                ("application/json".into(), Representation::Json),
+                (
+                    "application/msgpack".into(),
+                    Representation::MessagePack(Value::Named("Record")),
+                ),
+            ],
+            sigil_quote!(Rust { primary() }).unwrap(),
+        )
         .expect("http response body builds");
         assert_rendered!(
             Rust::new(),
@@ -224,7 +229,7 @@ mod tests {
             block,
             r#"match content_type.as_deref() {
     Some("application/json") | None => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize),
-    Some("application/msgpack") => crate::messagepack_runtime::decode(&body_bytes, crate::messagepack::decode_record_from).map_err(Error::MessagePack),
+    Some("application/msgpack") => crate::messagepack_runtime::decode(&body_bytes, crate::messagepack::decode_record_from),
     other => Err(Error::UnexpectedContentType(other.map(str::to_owned))),
 }
 "#
@@ -244,8 +249,8 @@ mod tests {
             Rust::new(),
             width = 120,
             aioduct_block,
-            r#"let request_payload = crate::messagepack_runtime::encode(body, crate::messagepack::encode_record_into).map_err(Error::MessagePack)?;
-req = req.header_str("Content-Type", "application/msgpack").map_err(Error::from)?;
+            r#"let request_payload = crate::messagepack_runtime::encode(body, crate::messagepack::encode_record_into)?;
+req = req.header_str("Content-Type", "application/msgpack")?;
 req = req.body(request_payload);
 "#
         );
@@ -261,7 +266,7 @@ req = req.body(request_payload);
             Rust::new(),
             width = 120,
             reqwest_block,
-            r#"let request_payload = crate::messagepack_runtime::encode(body, crate::messagepack::encode_record_into).map_err(Error::MessagePack)?;
+            r#"let request_payload = crate::messagepack_runtime::encode(body, crate::messagepack::encode_record_into)?;
 req = req.header("Content-Type", "application/msgpack");
 req = req.body(request_payload);
 "#
@@ -278,7 +283,7 @@ req = req.body(request_payload);
             Rust::new(),
             width = 120,
             ureq_block,
-            r#"let request_payload = crate::messagepack_runtime::encode(body, crate::messagepack::encode_record_into).map_err(Error::MessagePack)?;
+            r#"let request_payload = crate::messagepack_runtime::encode(body, crate::messagepack::encode_record_into)?;
 req = req.header("Content-Type", "application/msgpack");
 "#
         );
@@ -367,7 +372,7 @@ req = req.header("Content-Type", "application/msgpack");
     crate::messagepack::ResponseFormat::MessagePack => "application/msgpack, application/json",
     crate::messagepack::ResponseFormat::Json => "application/json, application/msgpack",
 };
-req = req.header_str("Accept", __nexus_accept).map_err(Error::from)?;
+req = req.header_str("Accept", __nexus_accept)?;
 "#
         );
 

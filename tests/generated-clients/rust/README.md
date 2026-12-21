@@ -17,26 +17,27 @@ From the repository root:
 
 ```bash
 just golden-rust::test          # all three backends
-just golden-rust::test-reqwest  # one backend
+just golden-rust::test-aioduct  # one backend
 ```
 
 The recipe uses the public CLI to generate fixture crates into the backend's
-ignored `generated/` directory, then runs `cargo test --locked` once for that
-consumer project. It inherits the active toolchain, `RUSTFLAGS`, Cargo settings,
+ignored `generated/` directory, then runs `cargo test --locked` for that
+consumer project. The aioduct project also checks JSON feature combinations.
+Each run inherits the active toolchain, `RUSTFLAGS`, Cargo settings,
 and test concurrency settings. Generated client files are never edited.
 
 The recipes share `target/rust-clients/` with Rust golden builds across all
 three backends, unless `CARGO_TARGET_DIR` is set. The generator itself still
 uses the root workspace's normal target directory. Each consumer keeps its own
 manifest and lockfile. To rerun tests after preparation without regenerating
-clients, use `just golden-rust::test-prepared reqwest`.
+clients, use `just golden-rust::test-prepared aioduct`.
 
 After generation, the project can be used directly from Cargo or an IDE:
 
 ```bash
-just golden-rust::prepare reqwest
+just golden-rust::prepare aioduct
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/rust-clients}" \
-  cargo test --locked --manifest-path tests/generated-clients/rust/reqwest/Cargo.toml --test nested_nullable
+  cargo test --locked --manifest-path tests/generated-clients/rust/aioduct/Cargo.toml --test nested_nullable
 ```
 
 Add or change generation cases in the [Rust fixture plan](fixtures.txt). The
@@ -55,7 +56,7 @@ clients to make a test pass.
 
 | Fixture | Checks |
 | --- | --- |
-| `typed-error-responses` | HTTP errors, metadata, uniform errors, success dispatch, body handling, and layout; existing backend-specific cases are retained |
+| `typed-error-responses` | SDK error propagation, operation IDs, HTTP metadata, distinct typed response bodies for shared schemas, error sources, success dispatch and layout |
 | `nested-nullable` | Seven shared HTTP decoding cases per backend, including strict controls and invalid-body preservation |
 | `rust-model-fields` | Required nullable keys, keyword and colliding field names in structs and inline variants, and multipart field access |
 | `rust-error-payload-shapes` | Compiles as a dev-dependency of every consumer project, retaining the previous composite-payload compile checks |
@@ -66,8 +67,10 @@ clients to make a test pass.
 | `http-websocket` | Same schema shared across `[messagepack] exports`, `[http]`, and `[websocket]` strict `Sec-WebSocket-Protocol` channels (MessagePack, JSON-only default, and dual-format negotiated channels) across `rust-aioduct`, `rust-reqwest`, and `rust-ureq` |
 | `utoipa-messagepack` | Authentic `utoipa 6` OpenAPI export paired with an independent `rmp-serde` oracle across exports, HTTP, and WebSocket transports across `rust-aioduct`, `rust-reqwest`, and `rust-ureq` |
 
-The reqwest project also retains compile-time propagation checks for uniform
-errors, thiserror, and Snafu; ureq retains its synchronous propagation check.
+The clients propagate `TypedErrorResponsesApiError` across operations with `?`.
+The reqwest project also checks integration with thiserror and Snafu. The
+`http-websocket` tests use one `HttpWebsocketFixtureError` return type for
+standalone MessagePack, WebSocket and HTTP calls in the same function.
 
 The root `just test-all` and `just coverage-lcov` cover the generator workspace,
 not these projects. CI runs a separate Rust Client Tests matrix, and `just ci`

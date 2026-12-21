@@ -5,6 +5,9 @@
 // Test case for array of inline objects that contain a reference property
 
 #![allow(clippy::all)]
+mod error;
+pub use error::ArrayWithReferencePropertyTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

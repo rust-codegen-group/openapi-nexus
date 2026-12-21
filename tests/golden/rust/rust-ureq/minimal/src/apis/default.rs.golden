@@ -3,8 +3,8 @@
 //
 // Minimal API — 1.0.0
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "default" tag.
 pub struct DefaultApi<'a> {
@@ -22,25 +22,34 @@ impl<'a> DefaultApi<'a> {
     /// GET /test
     pub fn get_test(
         &self,
-    ) -> Result<GetTestResponse, GetTestError> {
-        let path = "/test".to_string();
-        let req = self.client.get(&path);
-        let resp = req.call().map_err(Error::Http)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = GetTestResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
+    ) -> Result<GetTestResponse, Error> {
+        (|| {
+            let path = "/test".to_string();
+            let req = self.client.get(&path);
+            let resp = req.call().map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(GetTestError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.into_body().read_to_vec().map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes), body)
                     }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "getTest",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-        }
-        Ok(result)
+            let result = GetTestResponse { status_code, headers: response_headers };
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("getTest"))
     }
 }
 
@@ -49,44 +58,4 @@ impl<'a> DefaultApi<'a> {
 pub struct GetTestResponse {
     pub status_code: u16,
     pub headers: ureq::http::HeaderMap,
-}
-
-/// Error from `get_test`.
-#[derive(Debug)]
-pub enum GetTestError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetTestError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetTestError> for ApiCallError {
-    fn from(error: GetTestError) -> Self {
-        match error {
-            GetTestError::Unexpected(error) => Self::from_api_error("getTest", error),
-            GetTestError::Transport(error) => Self::from_runtime_error("getTest", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetTestError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetTestError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

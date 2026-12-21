@@ -1,9 +1,13 @@
-use rust_union_first_match::apis::{GetChoiceError, GetChoiceResponse, SelectionApi};
+use rust_union_first_match::RustUnionFirstMatchError;
+use rust_union_first_match::apis::{GetChoiceResponse, SelectionApi};
 use rust_union_first_match::runtime::client::Client;
 
 mod cases;
 
-async fn request(status: &str, body: &'static str) -> Result<GetChoiceResponse, GetChoiceError> {
+async fn request(
+    status: &str,
+    body: &'static str,
+) -> Result<GetChoiceResponse, RustUnionFirstMatchError> {
     let url = test_server::spawn_one_response_server(status, body);
     let client = Client::new(&url);
     SelectionApi::new(&client).get_choice()

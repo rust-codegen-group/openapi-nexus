@@ -3,7 +3,8 @@
 //
 // Utoipa MessagePack Interop Fixture — 1.0.0
 
-pub use crate::messagepack_runtime::Error;
+use crate::error::Error;
+
 pub use crate::messagepack_runtime::ResponseFormat;
 
 #[allow(dead_code)]

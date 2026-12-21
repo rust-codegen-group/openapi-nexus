@@ -5,6 +5,9 @@
 // Test case for optional inline objects
 
 #![allow(clippy::all)]
+mod error;
+pub use error::OptionalInlineObjectTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

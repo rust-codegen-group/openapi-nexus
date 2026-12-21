@@ -5,6 +5,9 @@
 // Test case for nested object reference with recursive FromJSON calls
 
 #![allow(clippy::all)]
+mod error;
+pub use error::NestedObjectReferenceTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

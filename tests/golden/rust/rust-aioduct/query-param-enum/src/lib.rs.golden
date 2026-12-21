@@ -5,6 +5,9 @@
 // Test case for query parameters that reference enum schemas
 
 #![allow(clippy::all)]
+mod error;
+pub use error::QueryParameterEnumTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

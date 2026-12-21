@@ -2,14 +2,20 @@
 
 use super::request;
 
-use nested_nullable_api::apis::GetValuesError;
-use nested_nullable_api::runtime::error::{ApiCallError, ApiError, Error};
+use nested_nullable_api::{ErrorBody, NestedNullableApiError};
 
-fn check_metadata<T>(error: &ApiError<T>, status: u16, body: &str) {
-    assert_eq!(error.status_code(), status);
-    assert_eq!(error.raw_body(), body.as_bytes());
+fn check_metadata(error: &NestedNullableApiError, status: u16, body: &str) {
+    assert_eq!(error.operation_id(), Some("getValues"));
+    assert_eq!(error.status_code(), Some(status));
+    assert_eq!(error.raw_body(), Some(body.as_bytes()));
     assert_eq!(
-        error.headers().get("x-trace-id").unwrap().to_str().unwrap(),
+        error
+            .headers()
+            .unwrap()
+            .get("x-trace-id")
+            .unwrap()
+            .to_str()
+            .unwrap(),
         "typed-error-test"
     );
 }
@@ -20,11 +26,10 @@ async fn map_values_decode_both_arrays_and_null() {
     let error = request("400 Bad Request", body)
         .await
         .expect_err("400 is an operation error");
-    let GetValuesError::BadRequest(error) = error else {
+    check_metadata(&error, 400, body);
+    let Some(Ok(ErrorBody::GetValuesBadRequest(decoded))) = error.body() else {
         panic!("wrong HTTP error variant")
     };
-    check_metadata(&error, 400, body);
-    let decoded = error.body().expect("nullable map value decodes");
     assert_eq!(decoded["present"], Some(vec!["detail".to_string()]));
     assert_eq!(decoded["absent"], None);
 }
@@ -35,11 +40,10 @@ async fn array_items_decode_both_maps_and_null() {
     let error = request("401 Unauthorized", body)
         .await
         .expect_err("401 is an operation error");
-    let GetValuesError::Unauthorized(error) = error else {
+    check_metadata(&error, 401, body);
+    let Some(Ok(ErrorBody::GetValuesUnauthorized(decoded))) = error.body() else {
         panic!("wrong HTTP error variant")
     };
-    check_metadata(&error, 401, body);
-    let decoded = error.body().expect("nullable map item decodes");
     assert_eq!(decoded[0], None);
     assert_eq!(decoded[1].as_ref().unwrap()["detail"], "message");
 }
@@ -50,21 +54,17 @@ async fn nullable_container_is_not_confused_with_nullable_items() {
         let error = request("402 Payment Required", body)
             .await
             .expect_err("402 is an operation error");
-        let GetValuesError::Status402(error) = error else {
+        check_metadata(&error, 402, body);
+        let Some(Ok(ErrorBody::GetValuesStatus402(decoded))) = error.body() else {
             panic!("wrong HTTP error variant")
         };
-        check_metadata(&error, 402, body);
         let expected = if body == "null" {
             None
         } else {
             Some(vec!["detail".to_string()])
         };
-        assert_eq!(error.body().expect("nullable array decodes"), &expected);
+        assert_eq!(decoded, &expected);
     }
-}
-
-fn check_decode_failure<T>(error: &ApiError<T>) {
-    assert!(matches!(error.body(), Err(Error::Deserialize(_))));
 }
 
 #[tokio::test]
@@ -81,29 +81,11 @@ async fn invalid_payloads_keep_the_http_error_headers_and_raw_bytes() {
         let error = request(status, body)
             .await
             .expect_err("invalid body is still an HTTP error");
-        match &error {
-            GetValuesError::BadRequest(error) => check_decode_failure(error),
-            GetValuesError::Unauthorized(error) => check_decode_failure(error),
-            GetValuesError::Status402(error) => check_decode_failure(error),
-            GetValuesError::Forbidden(error) => check_decode_failure(error),
-            GetValuesError::NotFound(error) => check_decode_failure(error),
-            GetValuesError::Status410(error) => check_decode_failure(error),
-            other => panic!("unexpected error: {other:?}"),
-        }
-        let uniform: ApiCallError = error.into();
-        assert_eq!(uniform.operation_id(), "getValues");
-        assert_eq!(uniform.status_code(), Some(code));
-        assert_eq!(uniform.raw_body(), Some(body.as_bytes()));
-        assert_eq!(
-            uniform
-                .headers()
-                .unwrap()
-                .get("x-trace-id")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "typed-error-test"
-        );
+        assert!(matches!(
+            error.body(),
+            Some(Err(NestedNullableApiError::Deserialize(_)))
+        ));
+        check_metadata(&error, code, body);
     }
 }
 
@@ -112,24 +94,18 @@ async fn model_aliases_decode_alone_and_inside_arrays() {
     let error = request("404 Not Found", r#"{"message":"missing"}"#)
         .await
         .expect_err("404 is an operation error");
-    let GetValuesError::NotFound(error) = error else {
+    let Some(Ok(ErrorBody::GetValuesNotFound(model))) = error.body() else {
         panic!("wrong HTTP error variant")
     };
-    assert_eq!(
-        error.body().expect("model alias decodes").message,
-        "missing"
-    );
+    assert_eq!(model.message, "missing");
 
     let error = request("410 Gone", r#"[{"message":"expired"}]"#)
         .await
         .expect_err("410 is an operation error");
-    let GetValuesError::Status410(error) = error else {
+    let Some(Ok(ErrorBody::GetValuesStatus410(models))) = error.body() else {
         panic!("wrong HTTP error variant")
     };
-    assert_eq!(
-        error.body().expect("array of model aliases decodes")[0].message,
-        "expired"
-    );
+    assert_eq!(models[0].message, "expired");
 }
 
 #[tokio::test]
@@ -138,13 +114,10 @@ async fn non_nullable_values_still_decode_without_optional_wrappers() {
     let error = request("403 Forbidden", body)
         .await
         .expect_err("403 is an operation error");
-    let GetValuesError::Forbidden(error) = error else {
+    let Some(Ok(ErrorBody::GetValuesForbidden(values))) = error.body() else {
         panic!("wrong HTTP error variant")
     };
-    assert_eq!(
-        error.body().expect("strict payload decodes")["detail"],
-        vec!["message"]
-    );
+    assert_eq!(values["detail"], vec!["message"]);
 }
 
 #[tokio::test]

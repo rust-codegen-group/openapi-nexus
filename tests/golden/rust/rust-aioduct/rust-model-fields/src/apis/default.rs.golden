@@ -3,8 +3,8 @@
 //
 // Rust Model Fields — 1.0.0
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "default" tag.
 pub struct DefaultApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -23,39 +23,94 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> DefaultApi<'a, R, C
     pub async fn submit_item(
         &self,
         body: &crate::models::SubmitItemMultipartRequestBody,
-    ) -> Result<SubmitItemResponse, SubmitItemError> {
-        let path = "/items".to_string();
-        let mut req = self.client.post(&path)?;
-        let mut multipart = aioduct::multipart::Multipart::new();
-        multipart = multipart.file("box", body.r#box.filename_or_default("box").to_string(), "application/octet-stream", body.r#box.data.clone());
-        multipart = multipart.part(aioduct::multipart::Part::text("self", body.self_.to_string()).mime_str("text/plain"));
-        if let Some(value) = &body.self_2 {
-            multipart = multipart.file("self_", value.filename_or_default("self_").to_string(), "application/octet-stream", value.data.clone());
-        }
-        if let Some(value) = &body.r#try {
-            multipart = multipart.part(aioduct::multipart::Part::text("try", value.to_string()).mime_str("text/plain"));
-        }
-        req = req.multipart(multipart);
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = SubmitItemResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<SubmitItemResponse, Error> {
+        async {
+            let path = "/items".to_string();
+            let mut req = self.client.post(&path)?;
+            let mut multipart = aioduct::multipart::Multipart::new();
+            multipart = multipart.file("box", body.r#box.filename_or_default("box").to_string(), "application/octet-stream", body.r#box.data.clone());
+            multipart = multipart.part(aioduct::multipart::Part::text("self", body.self_.to_string()).mime_str("text/plain"));
+            if let Some(value) = &body.self_2 {
+                multipart = multipart.file("self_", value.filename_or_default("self_").to_string(), "application/octet-stream", value.data.clone());
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            if let Some(value) = &body.r#try {
+                multipart = multipart.part(aioduct::multipart::Part::text("try", value.to_string()).mime_str("text/plain"));
+            }
+            req = req.multipart(multipart);
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "submitItem",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let body_bytes = bytes?;
+            let mut result = SubmitItemResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(SubmitItemError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("submitItem"))
+    }
+
+    /// DELETE /items
+    pub async fn remove_item(
+        &self,
+        body: &crate::models::RemoveItemMultipartRequestBody,
+    ) -> Result<RemoveItemResponse, Error> {
+        async {
+            let path = "/items".to_string();
+            let mut req = self.client.delete(&path)?;
+            let mut multipart = aioduct::multipart::Multipart::new();
+            if body.audit_tags.is_some() {
+                return Err(Error::UnsupportedMultipartPart {
+                    name: "audit-tags", media_type: "application/x-tags"
+                });
+            }
+            multipart = multipart.part(aioduct::multipart::Part::text("reason", body.reason.to_string()).mime_str("text/plain"));
+            req = req.multipart(multipart);
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "removeItem",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let result = RemoveItemResponse { status_code, headers: response_headers };
+            Ok(result)
+        }
+        .await.map_err(| error: Error | error.with_operation("removeItem"))
     }
 }
 
@@ -67,42 +122,9 @@ pub struct SubmitItemResponse {
     pub data: Option<crate::models::Envelope>,
 }
 
-/// Error from `submit_item`.
+/// Response from `remove_item`.
 #[derive(Debug)]
-pub enum SubmitItemError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for SubmitItemError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<SubmitItemError> for ApiCallError {
-    fn from(error: SubmitItemError) -> Self {
-        match error {
-            SubmitItemError::Unexpected(error) => Self::from_api_error("submitItem", error),
-            SubmitItemError::Transport(error) => Self::from_runtime_error("submitItem", error),
-        }
-    }
-}
-
-impl std::fmt::Display for SubmitItemError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for SubmitItemError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
+pub struct RemoveItemResponse {
+    pub status_code: u16,
+    pub headers: aioduct::HeaderMap,
 }

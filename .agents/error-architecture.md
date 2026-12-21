@@ -19,11 +19,10 @@ Choose the representation from the role of the failure:
 | Domain selection or invariant control flow | Pure value-typed enum/struct (e.g., union wire selection or tag conflict checks) | `*Outcome`, `*Disposition`, `*Rejection` | No |
 | External trait requiring `std::error::Error` (e.g., Serde `TryFrom` adapter) | Minimal file-private adapter marker, converted to structured `OpenApiNexusError` before leaving that file | File-private adapter type | Yes (file-local only) |
 
-Generated target-language client code under `src/generators/*/runtime/` and
-emitted client error types (`ApiCallError`, per-transport `Error`, per-operation
-`<OpName>Error` in Rust, plus TypeScript/Go/Python/Java/Kotlin client errors)
-follow each target language's own idioms and stay separate from the
-`openapi-nexus` crate error hierarchy. `build.rs`, `build_support/`, and
+Generated clients follow the target language's conventions, separately from
+the `openapi-nexus` crate hierarchy. For Rust runtime templates, operations and
+codecs, follow the [generated SDK error rules](../contributing/rust-coding-standards.md#generated-rust-sdk-errors).
+`build.rs`, `build_support/`, and
 `publish = false` `fixture-generators/*` packages likewise keep their own
 narrow tooling boundaries.
 
@@ -92,7 +91,7 @@ structured value types rather than extending these legacy items:
   `io::Error::new` / `io::Error::other` carriers in
   `src/test_utils/golden_{update,compare}.rs`.
 - **Foreign `SigilStitchError` leaks, flattening, and aliases (retiring):**
-  `pub fn emit_response_struct` and `emit_error_enum` returning raw
+  `pub fn emit_response_struct` returning raw
   `SigilStitchError` (`src/generators/rust/common/emit_api.rs`), private alias
   `type StitchResult<T>` (`src/generators/go/http/sigil_emit_api.rs`), and
   manual construction of `SigilStitchError::Render { context, message }` to

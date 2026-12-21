@@ -3,7 +3,7 @@
 //
 // MessagePack Exports Fixture — 1.0.0
 
-pub use crate::messagepack_runtime::Error;
+use crate::error::Error;
 
 /// Encode `Choice` into MessagePack bytes.
 pub fn encode_choice(value: &crate::models::Choice) -> Result<Vec<u8>, Error> {

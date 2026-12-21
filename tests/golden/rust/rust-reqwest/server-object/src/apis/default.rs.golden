@@ -4,8 +4,8 @@
 // Test API with Server Objects — 1.0.0
 // This is a test API specification that includes various server configurations
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "default" tag.
 pub struct DefaultApi<'a> {
@@ -25,29 +25,42 @@ impl<'a> DefaultApi<'a> {
     /// Retrieve a list of all users
     pub async fn get_all_users(
         &self,
-    ) -> Result<GetAllUsersResponse, GetAllUsersError> {
-        let path = "/users".to_string();
-        let req = self.client.request(reqwest::Method::GET, &path).await?;
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::Network)?;
-        let mut result = GetAllUsersResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<GetAllUsersResponse, Error> {
+        async {
+            let path = "/users".to_string();
+            let req = self.client.request(reqwest::Method::GET, &path).await?;
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "getAllUsers",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = GetAllUsersResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetAllUsersError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("getAllUsers"))
     }
 
     /// Get user by ID
@@ -56,34 +69,46 @@ impl<'a> DefaultApi<'a> {
     pub async fn get_user_by_id(
         &self,
         id: i64,
-    ) -> Result<GetUserByIdResponse, GetUserByIdError> {
-        let mut path = "/users/{id}".to_string();
-        path = path.replace("{id}", &id.to_string());
-        let req = self.client.request(reqwest::Method::GET, &path).await?;
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::Network)?;
-        let mut result = GetUserByIdResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<GetUserByIdResponse, Error> {
+        async {
+            let mut path = "/users/{id}".to_string();
+            path = path.replace("{id}", &id.to_string());
+            let req = self.client.request(reqwest::Method::GET, &path).await?;
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            404 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::GetUserByIdNotFound),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "getUserById",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = GetUserByIdResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                404 => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(GetUserByIdError::NotFound(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetUserByIdError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("getUserById"))
     }
 }
 
@@ -95,93 +120,10 @@ pub struct GetAllUsersResponse {
     pub data: Option<Vec<crate::models::GetAllUsersResponse200Item>>,
 }
 
-/// Error from `get_all_users`.
-#[derive(Debug)]
-pub enum GetAllUsersError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetAllUsersError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetAllUsersError> for ApiCallError {
-    fn from(error: GetAllUsersError) -> Self {
-        match error {
-            GetAllUsersError::Unexpected(error) => Self::from_api_error("getAllUsers", error),
-            GetAllUsersError::Transport(error) => Self::from_runtime_error("getAllUsers", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetAllUsersError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetAllUsersError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `get_user_by_id`.
 #[derive(Debug)]
 pub struct GetUserByIdResponse {
     pub status_code: u16,
     pub headers: reqwest::header::HeaderMap,
     pub data: Option<crate::models::GetUserByIdResponse200>,
-}
-
-/// Error from `get_user_by_id`.
-#[derive(Debug)]
-pub enum GetUserByIdError {
-    NotFound(ApiError<crate::models::GetUserByIdResponse404>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetUserByIdError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetUserByIdError> for ApiCallError {
-    fn from(error: GetUserByIdError) -> Self {
-        match error {
-            GetUserByIdError::NotFound(error) => Self::from_api_error("getUserById", error),
-            GetUserByIdError::Unexpected(error) => Self::from_api_error("getUserById", error),
-            GetUserByIdError::Transport(error) => Self::from_runtime_error("getUserById", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetUserByIdError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotFound(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetUserByIdError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

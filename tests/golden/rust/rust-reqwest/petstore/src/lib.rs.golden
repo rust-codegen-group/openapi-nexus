@@ -5,6 +5,9 @@
 // This is a sample Pet Store Server based on the OpenAPI 3.1 specification
 
 #![allow(clippy::all)]
+mod error;
+pub use error::PetstoreApiError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

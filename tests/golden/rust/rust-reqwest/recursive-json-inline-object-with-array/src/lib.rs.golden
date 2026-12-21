@@ -5,6 +5,9 @@
 // Test case for inline object containing an array of inline objects
 
 #![allow(clippy::all)]
+mod error;
+pub use error::InlineObjectWithArrayTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

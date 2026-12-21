@@ -1606,22 +1606,8 @@ impl<'de, E: serde::de::Error> serde::de::VariantAccess<'de> for BufRefVariantAc
     }
 }
 
-#[derive(Debug)]
-struct BufSerError(String);
-
-impl std::fmt::Display for BufSerError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for BufSerError {}
-
-impl serde::ser::Error for BufSerError {
-    fn custom<T: std::fmt::Display>(msg: T) -> Self {
-        Self(msg.to_string())
-    }
-}
+// This private adapter implements Serde's serializer contract, not an SDK call.
+use serde::de::value::Error as BufSerError;
 
 #[derive(Clone, Copy)]
 struct BufValueSerializer {
@@ -1944,7 +1930,7 @@ impl serde::ser::SerializeMap for BufMapSerializer {
         value: &T,
     ) -> Result<(), BufSerError> {
         let Some(k) = self.key.take() else {
-            return Err(BufSerError("map value serialized before key".to_owned()));
+            return Err(serde::ser::Error::custom("map value serialized before key"));
         };
         let v = value.serialize(BufValueSerializer {
             human_readable: self.human_readable,

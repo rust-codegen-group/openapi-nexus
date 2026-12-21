@@ -4,18 +4,18 @@
 // Discriminated Union with Inline Discriminator Only Test — 1.0.0
 // Test fixture for discriminated union where variants are inline objects
 // with ONLY a discriminator property (no additional fields).
-// 
+//
 // This specifically tests the fix for the bug where inline objects with
 // only a discriminator property (like { kind: "UNSPECIFIED" }) were
 // generating generic "Kind.ts" files that conflicted across different
 // discriminated unions.
-// 
+//
 // After the fix, these should generate properly prefixed names like
 // "EventKindUnspecified" instead of generic "Kind".
 
 use std::sync::Arc;
 
-use crate::runtime::error::Error;
+use crate::error::Error;
 
 /// Trait for authenticating requests.
 pub trait Authenticator<R: aioduct::RuntimePoll, C: aioduct::ConnectorSend>:

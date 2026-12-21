@@ -10,15 +10,16 @@ use crate::codegen::{GeneratorType, Language};
 use crate::config::TransportConfig;
 use crate::generators::GeneratorError;
 use crate::generators::rust::common::{
+    RustBackend,
     config::RustGeneratorConfig,
     emit_api, messagepack,
     project_files::{
         self, CrateLayout, append_common_manifest_tail, cargo_package_header, crate_lib_file,
         push_dep,
     },
-    runtime::RuntimeOptions,
+    runtime::{RuntimeOptions, SdkError},
     transport::TransportPlan,
-    websocket::{self, WebsocketBackend},
+    websocket,
 };
 use crate::ir::types::{IrInfo, IrSpec};
 
@@ -58,20 +59,20 @@ impl RustUreqCodeGenerator {
         let (mut files, request_inputs, layout) =
             plan.emit_models_and_layout(ir, &self.transport, &self.config, &header)?;
 
-        if layout.http {
+        let api = layout
+            .http
+            .then(|| emit_api::HttpApi::new(ir, &request_inputs, Some(&plan)));
+        if let Some(api) = &api {
             let backend_config = ureq_backend_config();
             let response_extra = self
                 .config
                 .extra_derives
                 .as_ref()
                 .and_then(|e| e.response_structs.as_ref());
-            files.extend(emit_api::generate_api_files_fallible(
-                ir,
+            files.extend(api.files(
                 &header,
                 &backend_config,
                 response_extra,
-                &request_inputs,
-                Some(&plan),
                 &emit_method_body_with,
             )?);
         }
@@ -79,16 +80,17 @@ impl RustUreqCodeGenerator {
         if layout.needs_runtime() {
             files.extend(runtime_files_with(
                 &header,
-                RuntimeOptions::for_crate(layout, &plan, ir, &request_inputs),
+                RuntimeOptions::for_crate(layout, &request_inputs),
             )?);
         }
 
         if layout.messagepack {
             files.extend(messagepack::emit_files(&plan, ir, &self.config, &header)?);
         }
+        let backend = RustBackend::Ureq;
         if layout.websocket {
             files.extend(websocket::files(
-                WebsocketBackend::Ureq,
+                backend,
                 ir,
                 &self.config,
                 plan.channels(),
@@ -97,7 +99,9 @@ impl RustUreqCodeGenerator {
         }
 
         files.push(cargo_toml_file(&crate_name, &ir.info, &self.config, layout));
-        files.push(crate_lib_file(&header, layout)?);
+        let errors = SdkError::new(&crate_name, backend, layout, api.as_ref(), &plan);
+        files.push(errors.file(&header)?);
+        files.push(crate_lib_file(&header, layout, &errors)?);
         files.push(project_files::readme_file(&ir.info));
 
         Ok(files)

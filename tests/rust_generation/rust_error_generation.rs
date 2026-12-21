@@ -18,9 +18,9 @@ fn generators() -> [Box<dyn CodeGenerator>; 3] {
 
 fn generators_with_config(config: toml::value::Table) -> [Box<dyn CodeGenerator>; 3] {
     [
+        Box::new(RustAioductCodeGenerator::new(config.clone())),
         Box::new(RustReqwestCodeGenerator::new(config.clone())),
-        Box::new(RustUreqCodeGenerator::new(config.clone())),
-        Box::new(RustAioductCodeGenerator::new(config)),
+        Box::new(RustUreqCodeGenerator::new(config)),
     ]
 }
 
@@ -44,22 +44,22 @@ fn payload_ir() -> IrSpec {
 #[test]
 fn composite_error_payloads_preserve_their_generated_types() {
     let ir = payload_ir();
-    let expected_enum = r#"pub enum GetPayloadsError {
-    Status410(ApiError<Vec<crate::models::ErrorDetail>>),
-    Status411(ApiError<Option<Vec<crate::models::ErrorDetail>>>),
-    Status412(ApiError<std::collections::HashMap<String, Vec<crate::models::ErrorDetail>>>),
-    Status413(ApiError<String>),
-    Status414(ApiError<i32>),
-    Status415(ApiError<crate::models::ErrorAlias>),
-    Status416(ApiError<std::collections::HashMap<String, crate::models::VeryLongErrorPayloadModelNameThatFillsTheRenderWidth>>),
-    Status417(ApiError<()>),
-    Status418(ApiError<String>),
-    Status419(ApiError<Vec<u8>>),
-    Status420(ApiError<serde_json::Value>),
-    Status421(ApiError<String>),
-    Validation(ApiError<Vec<u8>>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
+    let expected_enum = r#"pub enum ErrorBody {
+    GetPayloadsStatus410(Vec<crate::models::ErrorDetail>),
+    GetPayloadsStatus411(Option<Vec<crate::models::ErrorDetail>>),
+    GetPayloadsStatus412(std::collections::HashMap<String, Vec<crate::models::ErrorDetail>>),
+    GetPayloadsStatus413(String),
+    GetPayloadsStatus414(i32),
+    GetPayloadsStatus415(crate::models::ErrorAlias),
+    GetPayloadsStatus416(std::collections::HashMap<String, crate::models::VeryLongErrorPayloadModelNameThatFillsTheRenderWidth>),
+    GetPayloadsStatus417(()),
+    GetPayloadsStatus418(String),
+    GetPayloadsStatus419(Vec<u8>),
+    GetPayloadsStatus420(serde_json::Value),
+    GetPayloadsStatus421(String),
+    GetPayloadsValidation(Vec<u8>),
+    /// No declared payload applies. The original bytes remain on the HTTP response.
+    Unexpected,
 }"#;
 
     for generator in generators() {
@@ -69,12 +69,100 @@ fn composite_error_payloads_preserve_their_generated_types() {
             .iter()
             .find(|file| file.filename == "payloads.rs")
             .expect("payloads API is generated");
-        let start = api
+        assert!(!api.content.contains("GetPayloadsError"), "{backend}");
+        assert!(
+            api.content.contains("Result<GetPayloadsResponse, Error>"),
+            "{backend}"
+        );
+        let module = files
+            .iter()
+            .find(|file| file.filename == "src/error.rs")
+            .expect("shared error module is generated");
+        let start = module
             .content
-            .find("pub enum GetPayloadsError {")
-            .expect("error enum exists");
-        let end = api.content[start..].find("\n}").expect("enum closes") + start + 2;
-        assert_eq!(&api.content[start..end], expected_enum, "{backend}");
+            .find("pub enum ErrorBody {")
+            .expect("error body enum exists");
+        let end = module.content[start..].find("\n}").expect("enum closes") + start + 2;
+        assert_eq!(&module.content[start..end], expected_enum, "{backend}");
+    }
+}
+
+#[test]
+fn shared_error_payloads_and_headers_agree_across_tags() {
+    let spec = r#"openapi: 3.1.0
+info: {title: Store, version: '1'}
+paths:
+  /items:
+    get:
+      operationId: getItem
+      tags: [catalog, items]
+      responses:
+        '404':
+          description: Missing item
+          headers:
+            X-Quota: {schema: {type: integer}}
+  /offers:
+    get:
+      operationId: get_item
+      tags: [catalog]
+      responses:
+        '404':
+          description: Missing offer
+          headers:
+            x-quota: {schema: {type: string}}
+"#;
+    let ir =
+        openapi_nexus::ir::lower::lower(openapi_nexus::parser::parse_content_yaml(spec).unwrap())
+            .unwrap();
+    for generator in generators() {
+        let backend = generator.generator_type();
+        let files = generator.generate(&ir).unwrap();
+        let source = |name: &str| {
+            files
+                .iter()
+                .find(|file| file.filename == name)
+                .unwrap()
+                .content
+                .as_str()
+        };
+        let error = source("src/error.rs");
+        assert_eq!(error.matches("GetItemNotFound(())").count(), 1, "{backend}");
+        assert_eq!(
+            error.matches("GetItemNotFound2(())").count(),
+            1,
+            "{backend}"
+        );
+        // Conflicting header schemas retain the wire string, not one site's type.
+        assert_eq!(
+            error.matches("pub fn x_quota_header").count(),
+            1,
+            "{backend}"
+        );
+        assert!(
+            error.contains("pub fn x_quota_header(&self) -> Option<&str>"),
+            "{backend}"
+        );
+        let catalog = source("catalog.rs");
+        let items = source("items.rs");
+        for api in [catalog, items] {
+            assert!(
+                api.contains(".map(crate::error::ErrorBody::GetItemNotFound)"),
+                "{backend}"
+            );
+            assert!(
+                api.contains("error.with_operation(\"getItem\")"),
+                "{backend}"
+            );
+        }
+        assert!(
+            catalog.contains(".map(crate::error::ErrorBody::GetItemNotFound2)"),
+            "{backend}"
+        );
+        assert!(
+            catalog.contains("error.with_operation(\"get_item\")"),
+            "{backend}"
+        );
+        assert!(!items.contains("GetItemNotFound2"), "{backend}");
     }
 }
 
@@ -131,18 +219,18 @@ fn nested_ir_error_payloads_preserve_nullability_and_aliases() {
             let files = generator
                 .generate(&ir)
                 .expect("nested IR payload generates");
-            let api = files
+            let module = files
                 .iter()
-                .find(|file| file.filename == "payloads.rs")
-                .expect("payloads API exists");
-            let variant = api
+                .find(|file| file.filename == "src/error.rs")
+                .expect("shared error module exists");
+            let variant = module
                 .content
                 .lines()
-                .find(|line| line.trim_start().starts_with("Status410("))
+                .find(|line| line.trim_start().starts_with("GetPayloadsStatus410("))
                 .expect("410 variant exists");
             assert_eq!(
                 variant,
-                format!("    Status410(ApiError<{expected_type}>),"),
+                format!("    GetPayloadsStatus410({expected_type}),"),
                 "{backend}"
             );
         }
@@ -179,10 +267,10 @@ fn invalid_error_payload_returns_a_contextual_emission_error() {
                 source,
             } => {
                 assert!(
-                    matches!(artifact, ArtifactKind::Api),
+                    matches!(artifact, ArtifactKind::Runtime),
                     "{backend}: {artifact}"
                 );
-                assert_eq!(name, "default API", "{backend}");
+                assert_eq!(name, "MinimalApiError", "{backend}");
                 match *source {
                     SigilStitchError::InvalidTypeName { context, reason } => {
                         assert!(!context.is_empty(), "{backend}: missing render context");

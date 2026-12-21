@@ -3,9 +3,8 @@
 //
 // Utoipa MessagePack Interop Fixture — 1.0.0
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-
-pub use crate::websocket_runtime::Error;
 
 /// WebSocket channel `events` at `/ws/events` (messagepack (`nexus.events.msgpack.v1`)).
 #[derive(Debug)]
@@ -41,8 +40,7 @@ impl EventsChannel {
             Ok(payload) => payload,
             Err(error) => return Some(Err(error)),
         };
-        let decoded = crate::messagepack_runtime::decode(&payload, crate::messagepack::decode_server_event_from).map_err(Error::from);
-        Some(decoded)
+        Some(crate::messagepack_runtime::decode(&payload, crate::messagepack::decode_server_event_from))
     }
 
     /// Start the closing handshake.

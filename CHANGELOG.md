@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- Regenerated Rust SDKs return one non-generic error named after the crate.
+  For `inventory-api`, import `inventory_api::InventoryApiError` instead of
+  `runtime::error::Error`, `ApiCallError`, `ApiError<T>` or an operation's
+  error enum. Match `ErrorBody` for typed HTTP responses without losing the
+  status, headers or raw bytes. See the [migration guide](docs/src/rust_error_migration.md).
+- Custom Rust generators can no longer emit an error enum per operation with
+  `emit_error_enum`. The common `lib_rs_file` and backend `runtime_files`
+  helpers are also removed. Generate the crate root and runtime together so
+  they agree on the SDK error type and enabled protocols.
+
+### Fixed
+
+- Rust clients without `serde_json` reject non-finite buffered numbers at
+  the destination type's precision and preserve numeric parse errors.
+
 ## [0.3.3]
 
 ### Breaking Changes

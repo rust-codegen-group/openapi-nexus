@@ -6,9 +6,9 @@ use sigil_stitch::prelude::sigil_quote;
 
 use crate::generators::messagepack::HttpOperation;
 use crate::generators::rust::common::emit_api::{
-    BodyBinding, BodyEncoding, HttpDispatch, HttpFormatMode, MultipartPart, MultipartValue, OpPlan,
-    ResponseBodyBytes, RustBackendConfig, emit_multipart_parts, emit_request_path,
-    render_to_string,
+    BodyBinding, BodyEncoding, MultipartPart, MultipartValue, OpPlan, RequestBodyDisposition,
+    ResponseBodyBytes, RustBackendConfig, emit_request_guard, emit_request_path, render_to_string,
+    try_emit_multipart_parts,
 };
 use crate::generators::rust::common::messagepack::{self, HttpHeaderStyle};
 use crate::ir::types::IrTypeExpr;
@@ -26,15 +26,14 @@ pub fn ureq_backend_config() -> RustBackendConfig {
 
 /// Emit the ureq-specific method body for an operation.
 pub fn emit_method_body(plan: &OpPlan<'_>) -> CodeBlock {
-    emit_method_body_with(plan, None, HttpDispatch::JSON).expect("ureq method body builds")
+    emit_method_body_with(plan, None, None).expect("ureq method body builds")
 }
 
 pub(super) fn emit_method_body_with(
     plan: &OpPlan<'_>,
     body_override: Option<&BodyBinding>,
-    dispatch: HttpDispatch<'_>,
+    messagepack: Option<&HttpOperation<'_>>,
 ) -> Result<CodeBlock, SigilStitchError> {
-    let messagepack = dispatch.messagepack;
     let OpPlan {
         op,
         path_params,
@@ -43,27 +42,17 @@ pub(super) fn emit_method_body_with(
         ..
     } = plan;
     let body = body_override.or(plan.body.as_ref());
+    let mut b = CodeBlock::builder();
+    let RequestBodyDisposition::Send(body) = emit_request_guard(&mut b, plan, body, messagepack)?
+    else {
+        return b.build();
+    };
 
     let method = op.method.to_lowercase();
     let is_body_method = matches!(method.as_str(), "post" | "put" | "patch");
     // A JSON request can negotiate a MessagePack response. The builder's
     // body state must follow the request binding, not the response codec.
-    let force_body = !is_body_method && body.is_some() && dispatch.mode != HttpFormatMode::JsonOnly;
-
-    let mut b = CodeBlock::builder();
-
-    if let Some(body) = body
-        && matches!(&body.encoding, BodyEncoding::Multipart)
-        && !body.multipart_supported
-    {
-        if body.required {
-            b.add_code(unsupported_multipart_body(&body.var_name));
-            return b.build();
-        }
-        b.begin_control_flow(&format!("if {}.is_some()", body.var_name), ());
-        b.add_code(unsupported_multipart_body(&body.var_name));
-        b.end_control_flow();
-    }
+    let force_body = !is_body_method && body.is_some();
 
     // Ureq applies query parameters to the request builder rather than the path.
     b.add_code(emit_request_path(&op.path, path_params, false));
@@ -83,9 +72,7 @@ pub(super) fn emit_method_body_with(
                 | BodyEncoding::TextPlain
                 | BodyEncoding::OctetStream
                 | BodyEncoding::Multipart
-        ) || matches!(
-            (&body.encoding, messagepack.and_then(|http| http.request.as_ref())),
-            (BodyEncoding::Other(media_type), Some((declared, _))) if declared == media_type
+                | BodyEncoding::Other(_)
         )
     });
     let needs_mut_req = !query_params.is_empty()
@@ -160,25 +147,20 @@ pub(super) fn emit_method_body_with(
     // Send
     if is_body_method || force_body {
         if let Some(body) = body {
-            let can_emit_body =
-                !matches!(&body.encoding, BodyEncoding::Multipart) || body.multipart_supported;
-            if can_emit_body {
-                if body.required {
-                    emit_body_send(&mut b, body, messagepack)?;
-                } else {
-                    b.add_code(resp_decl());
-                    b.begin_control_flow(
-                        &format!("if let Some({}) = {}", body.var_name, body.var_name),
-                        (),
-                    );
-                    emit_body_send(&mut b, body, messagepack)?;
-                    b.end_control_flow();
-                    b.begin_control_flow("else", ());
-                    b.add_code(assign_send_empty());
-                    b.end_control_flow();
-                }
+            if body.required {
+                emit_body_send(&mut b, body, messagepack)?;
             } else {
-                b.add_code(let_send_empty());
+                let mut encoded = CodeBlock::builder();
+                emit_body_send(&mut encoded, body, messagepack)?;
+                let name = body.var_name.as_str();
+                b.add_code(resp_decl());
+                b.add_code(sigil_quote!(Rust {
+                    if let Some($N(name)) = $N(name) {
+                        $C(encoded.build()?)
+                    } else {
+                        $C(assign_send_empty())
+                    }
+                })?);
             }
         } else {
             b.add_code(let_send_empty());
@@ -186,7 +168,9 @@ pub(super) fn emit_method_body_with(
     } else {
         b.add_code(let_call());
     }
-    ResponseBodyBytes::Slice.emit_dispatch(&mut b, plan, dispatch, body_bytes_init())?;
+    let read_body =
+        sigil_quote!(RustLang { resp.into_body().read_to_vec().map_err(Error::Transport) })?;
+    ResponseBodyBytes::Slice.emit_dispatch(&mut b, plan, messagepack, read_body)?;
 
     b.build()
 }
@@ -221,63 +205,39 @@ fn emit_body_send(
             sigil_quote!(Rust { req.send($N(name).clone()) })?
         }
         BodyEncoding::Multipart => {
-            emit_multipart_body(b, name, &body.multipart_parts);
+            emit_multipart_body(b, name, &body.multipart_parts)?;
             sigil_quote!(Rust { req.send(multipart_body) })?
         }
         BodyEncoding::Other(media_type) => {
-            match messagepack.and_then(|http| http.request.as_ref()) {
-                Some((declared, value)) if declared == media_type => {
-                    b.add_code(messagepack::http_request_payload(
-                        value,
-                        name,
-                        media_type,
-                        HttpHeaderStyle::InfallibleHeader,
-                    )?);
-                    sigil_quote!(Rust { req.send(request_payload) })?
-                }
-                _ => {
-                    b.add_code(unsupported_media_type_body(media_type));
-                    return Ok(());
-                }
-            }
+            b.add_code(messagepack::http_request_payload(
+                body.messagepack_value(messagepack),
+                name,
+                media_type,
+                HttpHeaderStyle::InfallibleHeader,
+            )?);
+            sigil_quote!(Rust { req.send(request_payload) })?
         }
     };
     b.add_code(sigil_quote!(Rust {
         $if(body.required) {
-            let resp = $C(send).map_err(Error::Http)?;
+            let resp = $C(send).map_err(Error::Transport)?;
         } $else {
-            resp = $C(send).map_err(Error::Http)?;
+            resp = $C(send).map_err(Error::Transport)?;
         }
     })?);
     Ok(())
-}
-
-fn unsupported_multipart_body(body_var: &str) -> CodeBlock {
-    sigil_quote!(RustLang {
-        let _ = self.client;
-        let _ = $L(body_var);
-        return Err(Error::Unsupported($S("multipart/form-data request bodies must be object schemas")).into());
-    })
-    .expect("unsupported multipart body builds")
-}
-
-fn unsupported_media_type_body(media_type: &str) -> CodeBlock {
-    let message = format!("unsupported request body media type: {media_type}");
-    sigil_quote!(RustLang {
-        return Err(Error::Unsupported($S(&message)).into());
-    })
-    .expect("unsupported media type body builds")
 }
 
 fn emit_multipart_body(
     b: &mut sigil_stitch::code_block::CodeBlockBuilder,
     body_var: &str,
     parts: &[MultipartPart],
-) {
+) -> Result<(), SigilStitchError> {
     b.add_code(multipart_boundary_init());
     b.add_code(multipart_body_init());
-    emit_multipart_parts(b, body_var, parts, ureq_multipart_part);
+    try_emit_multipart_parts(b, body_var, parts, ureq_multipart_part)?;
     b.add_code(multipart_epilogue());
+    Ok(())
 }
 
 fn emit_form_body(b: &mut sigil_stitch::code_block::CodeBlockBuilder, body_var: &str) {
@@ -301,30 +261,23 @@ fn resp_decl() -> CodeBlock {
 
 fn assign_send_empty() -> CodeBlock {
     sigil_quote!(RustLang {
-        resp = req.send_empty().map_err(Error::Http)?;
+        resp = req.send_empty().map_err(Error::Transport)?;
     })
     .expect("assign send_empty builds")
 }
 
 fn let_send_empty() -> CodeBlock {
     sigil_quote!(RustLang {
-        let resp = req.send_empty().map_err(Error::Http)?;
+        let resp = req.send_empty().map_err(Error::Transport)?;
     })
     .expect("let send_empty builds")
 }
 
 fn let_call() -> CodeBlock {
     sigil_quote!(RustLang {
-        let resp = req.call().map_err(Error::Http)?;
+        let resp = req.call().map_err(Error::Transport)?;
     })
     .expect("let call builds")
-}
-
-fn body_bytes_init() -> CodeBlock {
-    sigil_quote!(RustLang {
-        let body_bytes = resp.into_body().read_to_vec().map_err(Error::Http)?;
-    })
-    .expect("body bytes init builds")
 }
 
 fn form_value_to_string() -> CodeBlock {
@@ -367,7 +320,7 @@ fn multipart_epilogue() -> CodeBlock {
 
 fn form_pairs_init(body_var: &str) -> CodeBlock {
     sigil_quote!(RustLang {
-        let form_value = serde_json::to_value($L(body_var)).map_err(Error::Deserialize)?;
+        let form_value = serde_json::to_value($L(body_var)).map_err(Error::Serialize)?;
         let mut form_pairs: Vec<(String, String)> = Vec::new();
     })
     .expect("form pairs init builds")

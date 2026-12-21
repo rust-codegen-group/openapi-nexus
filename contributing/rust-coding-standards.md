@@ -177,6 +177,24 @@ rules above without adding competing error enums, new foreign error fields,
 Review public signature consolidations explicitly and migrate unrelated
 packages separately.
 
+### Generated Rust SDK errors
+
+The generator's own SNAFU hierarchy does not ship in generated SDKs. For each
+Rust SDK, expose one non-generic, `#[non_exhaustive]` error enum at the crate
+root. Use the final crate name in PascalCase plus `Error` (`orders-api` →
+`OrdersApiError`). Use that same type across enabled transports and codecs;
+do not export an `Error` alias or separate per-operation error types.
+
+- Implement `Debug`, `Display` and `std::error::Error` without adding an
+  error-derive dependency. Preserve underlying causes through `source()`.
+  Keep failures structured, including in private helpers: neither `&str` nor
+  `String` is an error type. Format messages only for diagnostics.
+- Keep response payloads such as `ErrorBody` and `HttpFailure` as data, not
+  additional implementations of `std::error::Error`. Preserve typed bodies
+  and allow callers to inspect status, headers and raw bytes if decoding fails.
+- Honor external trait signatures. For example, Serde implementations return
+  `D::Error` or `S::Error`; SDK-owned operations return the named SDK error.
+
 ## Deterministic output and configuration
 
 - Preserve declaration order when it affects selection or suffix allocation.

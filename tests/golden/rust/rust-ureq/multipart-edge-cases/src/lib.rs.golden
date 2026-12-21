@@ -5,6 +5,9 @@
 // Covers optional multipart bodies, optional parts, and text-only multipart fields.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::MultipartEdgeCasesError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

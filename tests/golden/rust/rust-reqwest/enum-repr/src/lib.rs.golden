@@ -5,6 +5,9 @@
 // This API demonstrates all 4 kinds of enum representation types: Externally Tagged, Internally Tagged, Adjacently Tagged, and Untagged
 
 #![allow(clippy::all)]
+mod error;
+pub use error::EnumRepresentationApiError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

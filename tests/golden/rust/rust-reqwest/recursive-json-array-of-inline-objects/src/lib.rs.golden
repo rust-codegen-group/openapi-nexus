@@ -5,6 +5,9 @@
 // Test case for array of inline objects with snake_case to camelCase conversion.
 
 #![allow(clippy::all)]
+mod error;
+pub use error::ArrayOfInlineObjectsTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

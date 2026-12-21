@@ -5,6 +5,9 @@
 // Test case for optional nested object reference
 
 #![allow(clippy::all)]
+mod error;
+pub use error::OptionalNestedObjectReferenceTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

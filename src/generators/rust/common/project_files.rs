@@ -21,6 +21,7 @@ pub(in crate::generators::rust) struct CrateLayout {
     pub(in crate::generators::rust) websocket_json: bool,
     pub(in crate::generators::rust) messagepack: bool,
     pub(in crate::generators::rust) serde_runtime: bool,
+    pub(in crate::generators::rust) pure_number_replay: bool,
     pub(in crate::generators::rust) needs_serde_repr: bool,
     pub(in crate::generators::rust) needs_serde_json_in_models: bool,
 }
@@ -28,10 +29,6 @@ pub(in crate::generators::rust) struct CrateLayout {
 impl CrateLayout {
     pub(in crate::generators::rust) fn needs_runtime(self) -> bool {
         self.http || self.websocket
-    }
-
-    pub(in crate::generators::rust) fn is_baseline_http_only(self) -> bool {
-        self.http && !self.websocket && !self.messagepack
     }
 }
 
@@ -43,36 +40,25 @@ pub fn render_file_header(info: &IrInfo) -> String {
     out.push_str("//\n");
     out.push_str(&format!("// {} — {}\n", info.title, info.version));
     if let Some(desc) = &info.description {
-        for line in desc.lines() {
-            out.push_str(&format!("// {line}\n"));
+        for line in desc.lines().map(str::trim_end) {
+            out.push_str("//");
+            if !line.is_empty() {
+                out.push(' ');
+                out.push_str(line);
+            }
+            out.push('\n');
         }
     }
     out.push('\n');
     out
 }
 
-/// Generate `lib.rs` with standard module re-exports.
-pub fn lib_rs_file(header: &str, serde_runtime: bool) -> FileInfo {
-    let serde_mod = if serde_runtime {
-        "mod serde_runtime;\n"
-    } else {
-        ""
-    };
-    let content = format!(
-        "{header}#![allow(clippy::all)]\n\npub mod apis;\npub mod models;\npub mod runtime;\n{serde_mod}"
-    );
-    FileInfo::project("src/lib.rs".to_string(), content)
-}
-
-/// Generate `src/lib.rs` matching `layout`, preserving the baseline HTTP-only
-/// format byte-for-byte when no non-default transports or wire formats are active.
+/// Expose one SDK-specific error even for standalone codec exports.
 pub(in crate::generators::rust) fn crate_lib_file(
     header: &str,
     layout: CrateLayout,
+    errors: &super::runtime::SdkError<'_>,
 ) -> Result<FileInfo, GeneratorError> {
-    if layout.is_baseline_http_only() {
-        return Ok(lib_rs_file(header, layout.serde_runtime));
-    }
     let has_apis = layout.http;
     let has_runtime = layout.needs_runtime();
     let has_serde_runtime = layout.serde_runtime;
@@ -82,7 +68,11 @@ pub(in crate::generators::rust) fn crate_lib_file(
         FileSpec::builder("lib.rs")
             .add_code(sigil_quote!(Rust {
                 #![allow(clippy::all)]
-                #![allow(unused_imports)]
+                mod error;
+                pub use error::$N(errors.name.as_str());
+                $if(errors.api.is_some()) {
+                    pub use error::{ErrorBody, HttpFailure};
+                }
 
                 $if(has_apis) {
                     pub mod apis;

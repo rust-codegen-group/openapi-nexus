@@ -18,65 +18,9 @@ use tungstenite::http::{HeaderMap, HeaderName, HeaderValue};
 use tungstenite::protocol::Role;
 use tungstenite::stream::MaybeTlsStream;
 
+use crate::error::Error;
 use crate::runtime::client::Client;
 
-/// Why a WebSocket channel could not connect, send, or receive.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum Error {
-    /// The server did not complete the WebSocket handshake as requested.
-    Handshake(String),
-    /// The WebSocket connection failed.
-    WebSocket(tungstenite::Error),
-    /// A JSON message payload could not be encoded or decoded.
-    Json(serde_json::Error),
-    /// A MessagePack message payload could not be encoded or decoded.
-    MessagePack(crate::messagepack::Error),
-    /// The server sent a text frame on a binary WebSocket channel.
-    UnexpectedText,
-    /// The server sent a binary frame on a text WebSocket channel.
-    UnexpectedBinary,
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::Handshake(e) => write!(f, "WebSocket handshake failed: {e}"),
-            Error::WebSocket(e) => write!(f, "WebSocket error: {e}"),
-            Error::Json(e) => write!(f, "JSON message error: {e}"),
-            Error::MessagePack(e) => write!(f, "MessagePack message error: {e}"),
-            Error::UnexpectedText => {
-                f.write_str("unexpected text message on a binary WebSocket channel")
-            }
-            Error::UnexpectedBinary => {
-                f.write_str("unexpected binary message on a text WebSocket channel")
-            }
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Error::WebSocket(e) => Some(e),
-            Error::Json(e) => Some(e),
-            Error::MessagePack(e) => Some(e),
-            Error::Handshake(_) | Error::UnexpectedText | Error::UnexpectedBinary => None,
-        }
-    }
-}
-
-impl From<serde_json::Error> for Error {
-    fn from(e: serde_json::Error) -> Self {
-        Error::Json(e)
-    }
-}
-
-impl From<crate::messagepack::Error> for Error {
-    fn from(e: crate::messagepack::Error) -> Self {
-        Error::MessagePack(e)
-    }
-}
 
 fn validate_handshake_response(
     status: u16,
@@ -85,9 +29,7 @@ fn validate_handshake_response(
     offered_subprotocols: &[&str],
 ) -> Result<usize, Error> {
     if status != 101 {
-        return Err(Error::Handshake(format!(
-            "expected status 101, got {status}"
-        )));
+        return Err(Error::HandshakeStatus { status });
     }
     let has_token = |name: &str, expected: &str| {
         headers.get_all(name).iter().any(|value| {
@@ -98,57 +40,47 @@ fn validate_handshake_response(
         })
     };
     if !has_token("upgrade", "websocket") {
-        return Err(Error::Handshake("missing Upgrade: websocket header".into()));
+        return Err(Error::HandshakeHeader { name: "Upgrade" });
     }
     if !has_token("connection", "upgrade") {
-        return Err(Error::Handshake("missing Connection: Upgrade header".into()));
+        return Err(Error::HandshakeHeader { name: "Connection" });
     }
     if headers.contains_key("sec-websocket-extensions") {
-        return Err(Error::Handshake("unsolicited Sec-WebSocket-Extensions".into()));
+        return Err(Error::HandshakeHeader {
+            name: "Sec-WebSocket-Extensions",
+        });
     }
     let expected_accept = derive_accept_key(key.as_bytes());
-    let accept_values: Vec<Option<&str>> = headers
-        .get_all("sec-websocket-accept")
+    let accept = headers.get_all("sec-websocket-accept");
+    if !accept
         .iter()
         .map(|value| value.to_str().ok())
-        .collect();
-    if accept_values.as_slice() != [Some(expected_accept.as_str())] {
-        return Err(Error::Handshake("invalid Sec-WebSocket-Accept".into()));
+        .eq([Some(expected_accept.as_str())])
+    {
+        return Err(Error::HandshakeHeader {
+            name: "Sec-WebSocket-Accept",
+        });
     }
-    let selected_values: Vec<Option<&str>> = headers
-        .get_all("sec-websocket-protocol")
-        .iter()
-        .map(|value| value.to_str().ok())
-        .collect();
-    if let [Some(selected)] = selected_values.as_slice()
+    let protocols = headers.get_all("sec-websocket-protocol");
+    let mut values = protocols.iter();
+    if let (Some(header), None) = (values.next(), values.next())
+        && let Ok(selected) = header.to_str()
         && let Some(index) = offered_subprotocols
             .iter()
-            .position(|offered| offered == selected)
+            .position(|&offered| offered == selected)
     {
         return Ok(index);
     }
-    let expected_label = offered_subprotocols
-        .iter()
-        .map(|protocol| format!("{protocol:?}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let selected_label = if selected_values.is_empty() {
-        "none".to_owned()
-    } else {
-        selected_values
+    Err(Error::HandshakeSubprotocol {
+        offered: offered_subprotocols
             .iter()
-            .map(|value| {
-                value.map_or_else(
-                    || "<non-utf8>".to_owned(),
-                    |protocol| format!("{protocol:?}"),
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    Err(Error::Handshake(format!(
-        "expected subprotocol in [{expected_label}], server selected {selected_label}"
-    )))
+            .map(|&name| name.to_owned())
+            .collect(),
+        selected: protocols
+            .iter()
+            .map(|value| value.to_str().ok().map(str::to_owned))
+            .collect(),
+    })
 }
 
 /// One connected synchronous WebSocket enforcing RFC 6455 handshake and frame rules.
@@ -173,13 +105,13 @@ fn tls_stream(host: &str, stream: TcpStream) -> Result<MaybeTlsStream<TcpStream>
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .map_err(|e| Error::Handshake(format!("TLS configuration failed: {e}")))?
+        .map_err(Error::WebSocketTlsConfiguration)?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    let server_name = rustls::pki_types::ServerName::try_from(host)
-        .map_err(|e| Error::Handshake(format!("invalid TLS server name: {e}")))?;
+    let server_name =
+        rustls::pki_types::ServerName::try_from(host).map_err(Error::WebSocketTlsServerName)?;
     let connection = rustls::ClientConnection::new(Arc::new(config), server_name.to_owned())
-        .map_err(|e| Error::Handshake(format!("TLS connection failed: {e}")))?;
+        .map_err(Error::WebSocketTlsConnection)?;
     Ok(MaybeTlsStream::Rustls(rustls::StreamOwned::new(
         connection, stream,
     )))
@@ -196,25 +128,22 @@ impl Socket {
         let (url, is_tls) = client.websocket_url(path);
         let mut request = url.into_client_request().map_err(Error::WebSocket)?;
         if !matches!(request.uri().scheme_str(), Some("ws" | "wss")) {
-            return Err(Error::Handshake("unsupported WebSocket URL scheme".into()));
+            return Err(Error::WebSocketScheme);
         }
         for (name, value) in client.auth_headers() {
-            let header_name = HeaderName::from_bytes(name.as_bytes())
-                .map_err(|e| Error::Handshake(format!("invalid auth header name: {e}")))?;
-            let header_value = HeaderValue::from_str(&value)
-                .map_err(|e| Error::Handshake(format!("invalid auth header value: {e}")))?;
+            let header_name =
+                HeaderName::from_bytes(name.as_bytes()).map_err(Error::WebSocketAuthHeaderName)?;
+            let header_value =
+                HeaderValue::from_str(&value).map_err(Error::WebSocketAuthHeaderValue)?;
             request.headers_mut().insert(header_name, header_value);
         }
         let protocol_header = HeaderValue::from_str(&offered_subprotocols.join(", "))
-            .map_err(|e| Error::Handshake(format!("invalid subprotocol header: {e}")))?;
+            .map_err(Error::WebSocketSubprotocolHeader)?;
         request
             .headers_mut()
             .insert("sec-websocket-protocol", protocol_header);
 
-        let host = request
-            .uri()
-            .host()
-            .ok_or_else(|| Error::Handshake("WebSocket URL is missing a host".into()))?;
+        let host = request.uri().host().ok_or(Error::WebSocketMissingHost)?;
         let port = request
             .uri()
             .port_u16()
@@ -233,15 +162,13 @@ impl Socket {
         let (bytes, key) = generate_request(request).map_err(Error::WebSocket)?;
         let mut machine = HandshakeMachine::start_write(stream, bytes);
         let (response, stream, tail) = loop {
-            machine = match machine.single_round::<Response>().map_err(|error| match error {
-                tungstenite::Error::Http(_)
-                | tungstenite::Error::HttpFormat(_)
-                | tungstenite::Error::Protocol(_) => Error::Handshake(error.to_string()),
-                other => Error::WebSocket(other),
-            })? {
+            machine = match machine
+                .single_round::<Response>()
+                .map_err(Error::WebSocket)?
+            {
                 RoundResult::Incomplete(next) => next,
                 RoundResult::WouldBlock(_) => {
-                    return Err(Error::Handshake("WebSocket handshake interrupted".into()));
+                    return Err(Error::WebSocketHandshakeInterrupted);
                 }
                 RoundResult::StageFinished(StageResult::DoneWriting(stream)) => {
                     HandshakeMachine::start_read(stream)

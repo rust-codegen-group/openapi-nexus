@@ -10,7 +10,7 @@ such as `[rust-reqwest]`, `[rust-ureq]`, or `[rust-aioduct]`.
 Every section composes orthogonally, and the generated crate includes only the
 modules and dependencies needed by your active configuration.
 
-The Rust examples use async calls (`rust-reqwest` or `rust-aioduct`). With
+The Rust examples use async calls (`rust-aioduct` or `rust-reqwest`). With
 `rust-ureq`, omit `.await` on HTTP operations and WebSocket methods. For
 example, `let mut records = RecordsChannel::connect(&client)?;` opens a
 synchronous channel.
@@ -59,6 +59,11 @@ subprotocols = { messagepack = "nexus.hybrid.msgpack.v1", json = "nexus.hybrid.j
 [rust-aioduct]
 crate_name = "my-sdk"
 ```
+
+HTTP operations, channel methods and exported codecs in this configuration
+return the same [SDK error](rust_config.md#generated-error-handling),
+`my_sdk::MySdkError`. Match protocol failures directly on that type; a
+standalone codec does not require a transport error conversion.
 
 ### Options reference
 
@@ -113,8 +118,12 @@ support:
     a numeric suffix, starting with `with_response_format_2`.
   - A caller-supplied `Accept` header parameter overrides the generated
     preference rather than adding a second `Accept` value.
-  - Both success and typed error bodies dispatch strictly on the response
-    `Content-Type`. Repeated `Content-Type` fields are rejected. Bodyless
+  - On operations using MessagePack, both success and typed error bodies
+    check the response `Content-Type`, including statuses that declare only
+    `text/plain` or another single format. Repeated or mismatched fields are
+    rejected. A missing field selects JSON when declared, otherwise the sole
+    declared format. A rejected error response retains its status, headers and
+    bytes, with `UnexpectedContentType` as the body error. Bodyless
     responses (`204`, `205`, `304`, `HEAD`) skip decoding, as do exact
     success statuses without content even when `2XX` declares a body.
 
@@ -150,7 +159,7 @@ and `close`.
   the handshake.
 - **Frame types and lifecycle:** JSON travels in UTF-8 text frames and
   MessagePack travels in binary frames; mismatched frame kinds return
-  `Error::UnexpectedText` or `Error::UnexpectedBinary`. Fragmented RFC 6455
+  `MySdkError::UnexpectedText` or `MySdkError::UnexpectedBinary`. Fragmented RFC 6455
   frames, automatic `Ping`/`Pong` replies, closing handshakes, and TLS
   preservation across `http://`, `https://`, `ws://`, and `wss://` base URLs
   are handled by the generated runtime.
@@ -230,8 +239,9 @@ let decoded = decode_record(&bytes)?;
 - `unknown_fields = "ignore"` (default) skips undeclared map keys on closed
   objects and tagged union cases while still validating markers and nesting
   depth.
-- `unknown_fields = "reject"` fails with `Error::UnknownField` on undeclared
-  keys for closed objects and tagged union cases.
+- `unknown_fields = "reject"` fails with `MyWireTypesError::UnknownField` on
+  undeclared keys for closed objects and tagged union cases. Import the error
+  from `my_wire_types`, not from its `messagepack` module.
 - Objects with typed `additionalProperties` store extra keys in
   `additional_properties` under both settings.
 

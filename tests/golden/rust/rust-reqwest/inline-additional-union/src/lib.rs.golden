@@ -4,6 +4,8 @@
 // Inline Additional Union — 1
 
 #![allow(clippy::all)]
+mod error;
+pub use error::InlineAdditionalUnionError;
 
 pub mod apis;
 pub mod models;

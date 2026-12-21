@@ -20,13 +20,13 @@ fn tls_stream(host: &str, stream: TcpStream) -> Result<MaybeTlsStream<TcpStream>
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .map_err(|e| Error::Handshake(format!("TLS configuration failed: {e}")))?
+        .map_err(Error::WebSocketTlsConfiguration)?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    let server_name = rustls::pki_types::ServerName::try_from(host)
-        .map_err(|e| Error::Handshake(format!("invalid TLS server name: {e}")))?;
+    let server_name =
+        rustls::pki_types::ServerName::try_from(host).map_err(Error::WebSocketTlsServerName)?;
     let connection = rustls::ClientConnection::new(Arc::new(config), server_name.to_owned())
-        .map_err(|e| Error::Handshake(format!("TLS connection failed: {e}")))?;
+        .map_err(Error::WebSocketTlsConnection)?;
     Ok(MaybeTlsStream::Rustls(rustls::StreamOwned::new(
         connection, stream,
     )))
@@ -43,25 +43,22 @@ impl Socket {
         let (url, is_tls) = client.websocket_url(path);
         let mut request = url.into_client_request().map_err(Error::WebSocket)?;
         if !matches!(request.uri().scheme_str(), Some("ws" | "wss")) {
-            return Err(Error::Handshake("unsupported WebSocket URL scheme".into()));
+            return Err(Error::WebSocketScheme);
         }
         for (name, value) in client.auth_headers() {
-            let header_name = HeaderName::from_bytes(name.as_bytes())
-                .map_err(|e| Error::Handshake(format!("invalid auth header name: {e}")))?;
-            let header_value = HeaderValue::from_str(&value)
-                .map_err(|e| Error::Handshake(format!("invalid auth header value: {e}")))?;
+            let header_name =
+                HeaderName::from_bytes(name.as_bytes()).map_err(Error::WebSocketAuthHeaderName)?;
+            let header_value =
+                HeaderValue::from_str(&value).map_err(Error::WebSocketAuthHeaderValue)?;
             request.headers_mut().insert(header_name, header_value);
         }
         let protocol_header = HeaderValue::from_str(&offered_subprotocols.join(", "))
-            .map_err(|e| Error::Handshake(format!("invalid subprotocol header: {e}")))?;
+            .map_err(Error::WebSocketSubprotocolHeader)?;
         request
             .headers_mut()
             .insert("sec-websocket-protocol", protocol_header);
 
-        let host = request
-            .uri()
-            .host()
-            .ok_or_else(|| Error::Handshake("WebSocket URL is missing a host".into()))?;
+        let host = request.uri().host().ok_or(Error::WebSocketMissingHost)?;
         let port = request
             .uri()
             .port_u16()
@@ -80,15 +77,13 @@ impl Socket {
         let (bytes, key) = generate_request(request).map_err(Error::WebSocket)?;
         let mut machine = HandshakeMachine::start_write(stream, bytes);
         let (response, stream, tail) = loop {
-            machine = match machine.single_round::<Response>().map_err(|error| match error {
-                tungstenite::Error::Http(_)
-                | tungstenite::Error::HttpFormat(_)
-                | tungstenite::Error::Protocol(_) => Error::Handshake(error.to_string()),
-                other => Error::WebSocket(other),
-            })? {
+            machine = match machine
+                .single_round::<Response>()
+                .map_err(Error::WebSocket)?
+            {
                 RoundResult::Incomplete(next) => next,
                 RoundResult::WouldBlock(_) => {
-                    return Err(Error::Handshake("WebSocket handshake interrupted".into()));
+                    return Err(Error::WebSocketHandshakeInterrupted);
                 }
                 RoundResult::StageFinished(StageResult::DoneWriting(stream)) => {
                     HandshakeMachine::start_read(stream)

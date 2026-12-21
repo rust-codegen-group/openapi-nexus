@@ -177,6 +177,9 @@ impl<'a> TransportPlan<'a> {
             websocket_json: has_websocket_json,
             messagepack: uses_messagepack,
             serde_runtime: models.serde.needs_runtime(),
+            pure_number_replay: models
+                .serde
+                .pure_number_replay(http_enabled || has_websocket_json),
             needs_serde_repr,
             needs_serde_json_in_models: models.serde.needs_serde_json,
         };

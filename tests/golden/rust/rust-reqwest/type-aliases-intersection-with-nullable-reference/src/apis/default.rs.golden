@@ -4,8 +4,8 @@
 // Intersection Type with Nullable Reference Test — 1.0.0
 // Test fixture for allOf intersection types with nullable reference properties
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "default" tag.
 pub struct DefaultApi<'a> {
@@ -24,60 +24,86 @@ impl<'a> DefaultApi<'a> {
     pub async fn create_test(
         &self,
         body: &crate::models::Baz,
-    ) -> Result<CreateTestResponse, CreateTestError> {
-        let path = "/test".to_string();
-        let mut req = self.client.request(reqwest::Method::POST, &path).await?;
-        req = req.json(&body);
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::Network)?;
-        let mut result = CreateTestResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<CreateTestResponse, Error> {
+        async {
+            let path = "/test".to_string();
+            let mut req = self.client.request(reqwest::Method::POST, &path).await?;
+            req = req.json(&body);
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "create_test",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = CreateTestResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(CreateTestError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("create_test"))
     }
 
     /// Get test
     pub async fn get_test(
         &self,
         id: &str,
-    ) -> Result<GetTestResponse, GetTestError> {
-        let mut path = "/test/{id}".to_string();
-        path = path.replace("{id}", &id.to_string());
-        let req = self.client.request(reqwest::Method::GET, &path).await?;
-        let resp = self.client.send(req).await?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::Network)?;
-        let mut result = GetTestResponse { status_code, headers: response_headers.clone(), data: None };
-        match status_code {
-            200 => {
-                result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<GetTestResponse, Error> {
+        async {
+            let mut path = "/test/{id}".to_string();
+            path = path.replace("{id}", &id.to_string());
+            let req = self.client.request(reqwest::Method::GET, &path).await?;
+            let resp = self.client.send(req).await?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::Transport);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "get_test",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = GetTestResponse { status_code, headers: response_headers, data: None };
             match status_code {
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(GetTestError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200 => {
+                    result.data = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("get_test"))
     }
 }
 
@@ -89,90 +115,10 @@ pub struct CreateTestResponse {
     pub data: Option<crate::models::Baz>,
 }
 
-/// Error from `create_test`.
-#[derive(Debug)]
-pub enum CreateTestError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for CreateTestError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<CreateTestError> for ApiCallError {
-    fn from(error: CreateTestError) -> Self {
-        match error {
-            CreateTestError::Unexpected(error) => Self::from_api_error("create_test", error),
-            CreateTestError::Transport(error) => Self::from_runtime_error("create_test", error),
-        }
-    }
-}
-
-impl std::fmt::Display for CreateTestError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for CreateTestError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `get_test`.
 #[derive(Debug)]
 pub struct GetTestResponse {
     pub status_code: u16,
     pub headers: reqwest::header::HeaderMap,
     pub data: Option<crate::models::Baz>,
-}
-
-/// Error from `get_test`.
-#[derive(Debug)]
-pub enum GetTestError {
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for GetTestError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<GetTestError> for ApiCallError {
-    fn from(error: GetTestError) -> Self {
-        match error {
-            GetTestError::Unexpected(error) => Self::from_api_error("get_test", error),
-            GetTestError::Transport(error) => Self::from_runtime_error("get_test", error),
-        }
-    }
-}
-
-impl std::fmt::Display for GetTestError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for GetTestError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

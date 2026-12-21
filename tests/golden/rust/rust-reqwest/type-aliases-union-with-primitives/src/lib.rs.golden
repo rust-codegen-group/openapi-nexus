@@ -5,6 +5,9 @@
 // Test fixture for union types with primitive members
 
 #![allow(clippy::all)]
+mod error;
+pub use error::UnionTypeWithPrimitivesTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

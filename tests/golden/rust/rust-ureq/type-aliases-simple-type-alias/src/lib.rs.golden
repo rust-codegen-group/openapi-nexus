@@ -5,6 +5,9 @@
 // Test fixture for simple type aliases (not unions or intersections)
 
 #![allow(clippy::all)]
+mod error;
+pub use error::SimpleTypeAliasTestError;
+pub use error::{ErrorBody, HttpFailure};
 
 pub mod apis;
 pub mod models;

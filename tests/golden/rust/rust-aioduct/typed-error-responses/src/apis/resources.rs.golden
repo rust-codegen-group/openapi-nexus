@@ -3,8 +3,8 @@
 //
 // Typed Error Responses API — 1.0.0
 
+use crate::error::Error;
 use crate::runtime::client::Client;
-use crate::runtime::error::{ApiCallError, ApiError, Error};
 
 /// API operations under the "Resources" tag.
 pub struct ResourcesApi<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> {
@@ -22,124 +22,140 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> ResourcesApi<'a, R,
     /// GET /no-success-body
     pub async fn check_no_success_body(
         &self,
-    ) -> Result<CheckNoSuccessBodyResponse, CheckNoSuccessBodyError> {
-        let path = "/no-success-body".to_string();
-        let req = self.client.get(&path)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let result = CheckNoSuccessBodyResponse { status_code, headers: response_headers.clone() };
-        if !(200..300).contains(&status_code) {
-            let body_bytes = resp.bytes().await.map_err(Error::from)?;
+    ) -> Result<CheckNoSuccessBodyResponse, Error> {
+        async {
+            let path = "/no-success-body".to_string();
+            let req = self.client.get(&path)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
             if !(200..300).contains(&status_code) {
-                match status_code {
-                    503 => {
-                        let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                        return Err(CheckNoSuccessBodyError::ServiceUnavailable(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            503 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::CheckNoSuccessBodyServiceUnavailable),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes.to_vec()), body)
                     }
-                    _ => {
-                        let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                        return Err(CheckNoSuccessBodyError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                    }
-                }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "checkNoSuccessBody",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
+            let result = CheckNoSuccessBodyResponse { status_code, headers: response_headers };
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("checkNoSuccessBody"))
     }
 
     /// POST /resources
     pub async fn create_resource(
         &self,
         body: &crate::models::CreateResourceRequest,
-    ) -> Result<CreateResourceResponse, CreateResourceError> {
-        let path = "/resources".to_string();
-        let mut req = self.client.post(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = CreateResourceResponse { status_code, headers: response_headers.clone(), created: None };
-        match status_code {
-            201 => {
-                result.created = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<CreateResourceResponse, Error> {
+        async {
+            let path = "/resources".to_string();
+            let mut req = self.client.post(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            304 => Ok(crate::error::ErrorBody::Unexpected),
+                            400 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::CreateResourceBadRequest),
+                            409 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::CreateResourceConflict),
+                            422 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::CreateResourceValidation),
+                            423 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::CreateResourceStatus423),
+                            424 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::CreateResourceStatus424),
+                            429 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::CreateResourceTooManyRequests),
+                            500..=599 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::CreateResourceServerError),
+                            _ => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::CreateResourceDefault),
+                        };
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "createResource",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = CreateResourceResponse { status_code, headers: response_headers, created: None };
             match status_code {
-                400 => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(CreateResourceError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                201 => {
+                    result.created = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
-                409 => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(CreateResourceError::Conflict(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
-                422 => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(CreateResourceError::Validation(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
-                423 => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(CreateResourceError::Status423(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
-                424 => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(CreateResourceError::Status424(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
-                429 => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(CreateResourceError::TooManyRequests(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
-                500..=599 => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(CreateResourceError::ServerError(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
-                _ => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(CreateResourceError::Default(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
-                }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("createResource"))
     }
 
     /// POST /resources-with-wildcard-success
     pub async fn create_resource_with_wildcard_success(
         &self,
         body: &crate::models::CreateResourceRequest,
-    ) -> Result<CreateResourceWithWildcardSuccessResponse, CreateResourceWithWildcardSuccessError> {
-        let path = "/resources-with-wildcard-success".to_string();
-        let mut req = self.client.post(&path)?;
-        req = req.json(&body).map_err(Error::from)?;
-        let resp = req.send().await.map_err(Error::from)?;
-        let status_code = resp.status().as_u16();
-        let response_headers = resp.headers().clone();
-        let body_bytes = resp.bytes().await.map_err(Error::from)?;
-        let mut result = CreateResourceWithWildcardSuccessResponse { status_code, headers: response_headers.clone(), created: None, status_2xx: None };
-        match status_code {
-            201 => {
-                result.created = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
+    ) -> Result<CreateResourceWithWildcardSuccessResponse, Error> {
+        async {
+            let path = "/resources-with-wildcard-success".to_string();
+            let mut req = self.client.post(&path)?;
+            req = req.json(&body).map_err(Error::from)?;
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            let bytes = resp.bytes().await.map_err(Error::from);
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match bytes {
+                    Ok(body_bytes) => {
+                        let body = match status_code {
+                            400 => serde_json::from_slice(&body_bytes).map_err(Error::Deserialize).map(crate::error::ErrorBody::CreateResourceWithWildcardSuccessBadRequest),
+                            _ => Ok(crate::error::ErrorBody::Unexpected),
+                        };
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "createResourceWithWildcardSuccess",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
             }
-            200..=299 => {
-                result.status_2xx = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
-            }
-            _ => {}
-        }
-        if !(200..300).contains(&status_code) {
+            let body_bytes = bytes?;
+            let mut result = CreateResourceWithWildcardSuccessResponse { status_code, headers: response_headers, created: None, status_2xx: None };
             match status_code {
-                400 => {
-                    let body = serde_json::from_slice(&body_bytes).map_err(Error::Deserialize);
-                    return Err(CreateResourceWithWildcardSuccessError::BadRequest(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                204 | 205 => {}
+                201 => {
+                    result.created = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
-                _ => {
-                    let body = Ok::<Vec<u8>, Error>(body_bytes.to_vec());
-                    return Err(CreateResourceWithWildcardSuccessError::Unexpected(ApiError::new(status_code, response_headers.clone(), body_bytes.to_vec(), body)));
+                200..=299 => {
+                    result.status_2xx = Some(serde_json::from_slice(&body_bytes).map_err(Error::Deserialize)?);
                 }
+                _ => {}
             }
+            Ok(result)
         }
-        Ok(result)
+        .await.map_err(| error: Error | error.with_operation("createResourceWithWildcardSuccess"))
     }
 }
 
@@ -153,63 +169,6 @@ pub struct CheckNoSuccessBodyResponse {
 impl CheckNoSuccessBodyResponse {
     pub fn x_request_id_header(&self) -> Option<&str> {
         self.headers.get("X-Request-Id")?.to_str().ok()
-    }
-}
-
-/// Error from `check_no_success_body`.
-#[derive(Debug)]
-pub enum CheckNoSuccessBodyError {
-    ServiceUnavailable(ApiError<crate::models::ServerError>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for CheckNoSuccessBodyError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<CheckNoSuccessBodyError> for ApiCallError {
-    fn from(error: CheckNoSuccessBodyError) -> Self {
-        match error {
-            CheckNoSuccessBodyError::ServiceUnavailable(error) => Self::from_api_error("checkNoSuccessBody", error),
-            CheckNoSuccessBodyError::Unexpected(error) => Self::from_api_error("checkNoSuccessBody", error),
-            CheckNoSuccessBodyError::Transport(error) => Self::from_runtime_error("checkNoSuccessBody", error),
-        }
-    }
-}
-
-impl CheckNoSuccessBodyError {
-    fn response_headers(&self) -> Option<&aioduct::HeaderMap> {
-        match self {
-            Self::ServiceUnavailable(err) => Some(err.headers()),
-            Self::Unexpected(err) => Some(err.headers()),
-            Self::Transport(_) => None,
-        }
-    }
-
-    pub fn retry_after_header(&self) -> Option<&str> {
-        self.response_headers()?.get("Retry-After")?.to_str().ok()
-    }
-
-}
-impl std::fmt::Display for CheckNoSuccessBodyError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::ServiceUnavailable(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for CheckNoSuccessBodyError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
     }
 }
 
@@ -235,111 +194,6 @@ impl CreateResourceResponse {
     }
 }
 
-/// Error from `create_resource`.
-#[derive(Debug)]
-pub enum CreateResourceError {
-    BadRequest(ApiError<crate::models::BadRequestError>),
-    Conflict(ApiError<crate::models::ConflictError>),
-    Validation(ApiError<crate::models::ValidationError>),
-    Status423(ApiError<crate::models::ConflictError>),
-    Status424(ApiError<crate::models::SameShapeValidationError>),
-    TooManyRequests(ApiError<crate::models::DefaultError>),
-    ServerError(ApiError<crate::models::ServerError>),
-    Default(ApiError<crate::models::DefaultError>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for CreateResourceError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<CreateResourceError> for ApiCallError {
-    fn from(error: CreateResourceError) -> Self {
-        match error {
-            CreateResourceError::BadRequest(error) => Self::from_api_error("createResource", error),
-            CreateResourceError::Conflict(error) => Self::from_api_error("createResource", error),
-            CreateResourceError::Validation(error) => Self::from_api_error("createResource", error),
-            CreateResourceError::Status423(error) => Self::from_api_error("createResource", error),
-            CreateResourceError::Status424(error) => Self::from_api_error("createResource", error),
-            CreateResourceError::TooManyRequests(error) => Self::from_api_error("createResource", error),
-            CreateResourceError::ServerError(error) => Self::from_api_error("createResource", error),
-            CreateResourceError::Default(error) => Self::from_api_error("createResource", error),
-            CreateResourceError::Unexpected(error) => Self::from_api_error("createResource", error),
-            CreateResourceError::Transport(error) => Self::from_runtime_error("createResource", error),
-        }
-    }
-}
-
-impl CreateResourceError {
-    fn response_headers(&self) -> Option<&aioduct::HeaderMap> {
-        match self {
-            Self::BadRequest(err) => Some(err.headers()),
-            Self::Conflict(err) => Some(err.headers()),
-            Self::Validation(err) => Some(err.headers()),
-            Self::Status423(err) => Some(err.headers()),
-            Self::Status424(err) => Some(err.headers()),
-            Self::TooManyRequests(err) => Some(err.headers()),
-            Self::ServerError(err) => Some(err.headers()),
-            Self::Default(err) => Some(err.headers()),
-            Self::Unexpected(err) => Some(err.headers()),
-            Self::Transport(_) => None,
-        }
-    }
-
-    pub fn header_1_retry_after_header(&self) -> Option<&str> {
-        self.response_headers()?.get("1-Retry-After")?.to_str().ok()
-    }
-
-    pub fn retry_after_header(&self) -> Option<&str> {
-        self.response_headers()?.get("Retry-After")?.to_str().ok()
-    }
-
-    pub fn retry_after_header2(&self) -> Option<&str> {
-        self.response_headers()?.get("Retry_After")?.to_str().ok()
-    }
-
-    pub fn x_rate_limit_enabled_header(&self) -> Option<bool> {
-        self.response_headers()?.get("X-Rate-Limit-Enabled")?.to_str().ok()?.parse().ok()
-    }
-
-    pub fn x_rate_limit_ratio_header(&self) -> Option<f64> {
-        self.response_headers()?.get("X-Rate-Limit-Ratio")?.to_str().ok()?.parse().ok().filter(| value: &f64 | value.is_finite())
-    }
-
-    pub fn x_rate_limit_remaining_header(&self) -> Option<i64> {
-        self.response_headers()?.get("X-Rate-Limit-Remaining")?.to_str().ok()?.parse().ok()
-    }
-
-}
-impl std::fmt::Display for CreateResourceError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Conflict(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Validation(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Status423(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Status424(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::TooManyRequests(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::ServerError(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Default(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for CreateResourceError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
 /// Response from `create_resource_with_wildcard_success`.
 #[derive(Debug)]
 pub struct CreateResourceWithWildcardSuccessResponse {
@@ -347,47 +201,4 @@ pub struct CreateResourceWithWildcardSuccessResponse {
     pub headers: aioduct::HeaderMap,
     pub created: Option<crate::models::CreatedResource>,
     pub status_2xx: Option<crate::models::CreatedResource>,
-}
-
-/// Error from `create_resource_with_wildcard_success`.
-#[derive(Debug)]
-pub enum CreateResourceWithWildcardSuccessError {
-    BadRequest(ApiError<crate::models::BadRequestError>),
-    Unexpected(ApiError<Vec<u8>>),
-    Transport(Error),
-}
-
-impl From<Error> for CreateResourceWithWildcardSuccessError {
-    fn from(error: Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<CreateResourceWithWildcardSuccessError> for ApiCallError {
-    fn from(error: CreateResourceWithWildcardSuccessError) -> Self {
-        match error {
-            CreateResourceWithWildcardSuccessError::BadRequest(error) => Self::from_api_error("createResourceWithWildcardSuccess", error),
-            CreateResourceWithWildcardSuccessError::Unexpected(error) => Self::from_api_error("createResourceWithWildcardSuccess", error),
-            CreateResourceWithWildcardSuccessError::Transport(error) => Self::from_runtime_error("createResourceWithWildcardSuccess", error),
-        }
-    }
-}
-
-impl std::fmt::Display for CreateResourceWithWildcardSuccessError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(err) => write!(f, "HTTP error {}", err.status_code()),
-            Self::Unexpected(err) => write!(f, "unexpected HTTP error {}", err.status_code()),
-            Self::Transport(err) => std::fmt::Display::fmt(err, f),
-        }
-    }
-}
-
-impl std::error::Error for CreateResourceWithWildcardSuccessError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(err) => Some(err),
-            _ => None,
-        }
-    }
 }

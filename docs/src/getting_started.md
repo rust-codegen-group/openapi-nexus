@@ -47,9 +47,9 @@ All nine generators, each with its own output directory:
 for generator in \
   typescript-fetch \
   go-http \
+  rust-aioduct \
   rust-reqwest \
   rust-ureq \
-  rust-aioduct \
   python-httpx \
   python-requests \
   java-okhttp \
@@ -80,28 +80,30 @@ export OPENAPI_NEXUS_GENERATORS="typescript-fetch"
 
 Create an `openapi-nexus-config.toml` in your project root. See the [sample configuration file](https://github.com/rust-codegen-group/openapi-nexus/blob/main/openapi-nexus-config.toml.example) for all available options.
 
-Generator-specific options live under `[generators.<name>]` sections:
+Use the generator name as a top-level section. In this example the Rust
+package is `my-api-client`, so callers import `my_api_client::MyApiClientError`.
+See the [Rust error migration guide](rust_error_migration.md) if you used per-operation errors.
 
 ```toml
-[generators.go-http]
+[go-http]
 module_path = "github.com/myorg/myproject/sdk"
 
-[generators.rust-reqwest]
+[rust-aioduct]
 crate_name = "my-api-client"
 workspace_mode = true
 workspace_deps = "workspace_version"  # "explicit" | "workspace_version" | "full"
 
-[generators.rust-reqwest.extra_derives.structs]
+[rust-aioduct.extra_derives.structs]
 derives = ["PartialEq"]
 
-[generators.rust-reqwest.extra_derives.enums]
+[rust-aioduct.extra_derives.enums]
 derives = ["Hash"]
 
-[generators.rust-reqwest.utoipa]
+[rust-aioduct.utoipa]
 enabled = true
 dependency = '{ version = "6" }'
 
-[generators.typescript-fetch]
+[typescript-fetch]
 emit_enum_constants = true
 emit_type_guards = true
 property_naming = "camelCase"

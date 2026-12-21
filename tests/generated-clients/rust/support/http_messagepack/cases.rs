@@ -5,14 +5,12 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::thread;
 
-use super::fixtures::{problem_bytes, record, record_bytes};
+use super::fixtures::{operation_source, problem_bytes, record, record_bytes};
 use super::make_client;
-use http_message_pack_fixture::apis::{
-    CreateRecordError, DefaultApi, DeleteBlobsError, GetRecordError, HeadRecordError, PutBlobsError,
-};
-use http_message_pack_fixture::messagepack::{Error as MessagePackError, ResponseFormat};
+use http_message_pack_fixture::apis::DefaultApi;
+use http_message_pack_fixture::messagepack::ResponseFormat;
 use http_message_pack_fixture::models::{Blob, Kind};
-use http_message_pack_fixture::runtime::error::{ApiCallError, Error};
+use http_message_pack_fixture::{ErrorBody, HttpMessagePackFixtureError as Error};
 use test_server::msgpack_wire::{contains, fixmap};
 use test_server::spawn_capturing_server as serve;
 
@@ -43,12 +41,25 @@ async fn conflicting_content_types_are_not_decoded_by_header_order() {
         record_bytes(),
     );
     let client = make_client(&url);
+    let error = DefaultApi::new(&client).get_record(7).await.unwrap_err();
     assert!(matches!(
-        DefaultApi::new(&client).get_record(7).await,
-        Err(GetRecordError::Transport(Error::UnexpectedContentType(
-            Some(_)
-        )))
+        operation_source(&error, "get_record"),
+        Error::UnexpectedContentType(Some(_))
     ));
+}
+
+#[tokio::test]
+async fn single_format_error_rejects_mislabeled_or_ambiguous_bytes() {
+    for media in [
+        "application/msgpack",
+        "text/plain\r\nContent-Type: application/msgpack",
+        "text/plain; charset=UTF-8",
+    ] {
+        let (url, _) = serve("409 Conflict", Some(media), b"conflict".to_vec());
+        let client = make_client(&url);
+        let error = DefaultApi::new(&client).get_record(7).await.unwrap_err();
+        super::fixtures::check_conflict(&error, media);
+    }
 }
 
 #[tokio::test]
@@ -115,11 +126,12 @@ async fn typed_error_bodies_follow_the_response_content_type() {
             .create_record(&record())
             .await
             .expect_err("400 is an operation error");
-        let CreateRecordError::BadRequest(error) = error else {
+        let Some(Ok(ErrorBody::CreateRecordBadRequest(problem))) = error.body() else {
             panic!("wrong error variant for {content_type}");
         };
-        assert_eq!(error.raw_body(), body);
-        let problem = error.body().expect("typed problem decodes");
+        assert_eq!(error.raw_body(), Some(body.as_slice()));
+        assert_eq!(error.status_code(), Some(400));
+        assert_eq!(error.operation_id(), Some("create_record"));
         assert_eq!((problem.code, problem.detail.as_str()), (42, "gone"));
     }
 }
@@ -153,27 +165,22 @@ async fn messagepack_only_responses_reject_undeclared_media_types() {
     let client = make_client(&url);
     let error = DefaultApi::new(&client).get_record(7).await.unwrap_err();
     assert!(matches!(
-        error,
-        GetRecordError::Transport(Error::UnexpectedContentType(Some(ref media))) if media == "application/json"
+        operation_source(&error, "get_record"), Error::UnexpectedContentType(Some(media)) if media == "application/json"
     ));
     assert!(error.to_string().contains("application/json"));
-    let runtime_err = error.source().expect("Transport exposes runtime::Error");
-    assert!(runtime_err.source().is_none());
+    assert!(error.source().unwrap().source().is_none());
 
     let (url, _) = serve("200 OK", Some("application/msgpack"), b"\x81".to_vec());
     let client = make_client(&url);
     let error = DefaultApi::new(&client).get_record(7).await.unwrap_err();
     assert!(matches!(
-        error,
-        GetRecordError::Transport(Error::MessagePack(MessagePackError::Decode(_)))
+        operation_source(&error, "get_record"),
+        Error::Decode(_)
     ));
-    let runtime_err = error.source().expect("Transport exposes runtime::Error");
-    let mp_err = runtime_err
-        .source()
-        .expect("Error::MessagePack exposes crate::messagepack::Error");
-    assert!(mp_err.source().is_some());
+    let mp_err = error.source().expect("operation exposes codec error");
+    assert!(mp_err.source().unwrap().is::<std::io::Error>());
 
-    // Valid JSON labeled application/msgpack must fail with Error::MessagePack (never fall back to JSON).
+    // Valid JSON labeled application/msgpack must fail in the MessagePack decoder (never fall back to JSON).
     let json_bytes = br#"{"id":7,"kind":"first","payload":[0,255],"label":null}"#.to_vec();
     let (url, _) = serve("201 Created", Some("application/msgpack"), json_bytes);
     let client = make_client(&url);
@@ -183,17 +190,13 @@ async fn messagepack_only_responses_reject_undeclared_media_types() {
         .unwrap_err();
     assert!(
         matches!(
-            err,
-            CreateRecordError::Transport(Error::MessagePack(
-                MessagePackError::ExpectedMap
-                    | MessagePackError::Decode(_)
-                    | MessagePackError::TrailingBytes
-            ))
+            operation_source(&err, "create_record"),
+            Error::ExpectedMap | Error::Decode(_) | Error::TrailingBytes
         ),
         "must not fall back to JSON when Content-Type is application/msgpack: {err:?}"
     );
 
-    // Declared error status with malformed MessagePack body keeps raw_body and ApiCallError::source().
+    // Declared error status with malformed MessagePack body keeps the raw body and the codec failure.
     let (url, _) = serve(
         "404 Not Found",
         Some("application/msgpack"),
@@ -201,30 +204,24 @@ async fn messagepack_only_responses_reject_undeclared_media_types() {
     );
     let client = make_client(&url);
     let err = DefaultApi::new(&client).get_record(7).await.unwrap_err();
-    let GetRecordError::NotFound(api_err) = &err else {
+    let Error::Http(api_err) = &err else {
         panic!("expected 404 NotFound, got {err:?}");
     };
-    assert_eq!(api_err.raw_body(), b"\x81");
-    assert!(matches!(
-        api_err.body(),
-        Err(Error::MessagePack(MessagePackError::Decode(_)))
-    ));
-    let call_err = ApiCallError::from(err);
-    assert_eq!(call_err.status_code(), Some(404));
-    assert!(
-        call_err.source().is_some(),
-        "ApiCallError must preserve error-body decode failure via source()"
-    );
+    assert_eq!(api_err.raw_body(), Some(b"\x81".as_slice()));
+    assert!(matches!(api_err.body(), Err(Error::Decode(_))));
+    assert_eq!(err.status_code(), Some(404));
+    let cause = err.source().expect("invalid 404 body has a decoding cause");
+    assert!(cause.is::<Error>());
+    assert!(cause.source().unwrap().is::<std::io::Error>());
 
     // Declared error status with undeclared Content-Type records UnexpectedContentType.
     let (url, _) = serve("404 Not Found", Some("text/plain"), b"nope".to_vec());
     let client = make_client(&url);
-    let GetRecordError::NotFound(api_err) =
-        DefaultApi::new(&client).get_record(7).await.unwrap_err()
-    else {
+    let Error::Http(api_err) = DefaultApi::new(&client).get_record(7).await.unwrap_err() else {
         panic!("expected 404 NotFound");
     };
-    assert_eq!(api_err.raw_body(), b"nope");
+    assert_eq!(api_err.status_code(), 404);
+    assert_eq!(api_err.raw_body(), Some(b"nope".as_slice()));
     assert!(matches!(
         api_err.body(),
         Err(Error::UnexpectedContentType(Some(media))) if media == "text/plain"
@@ -239,11 +236,7 @@ async fn messagepack_only_responses_reject_undeclared_media_types() {
         .await
         .unwrap_err();
     assert!(matches!(
-        err,
-        CreateRecordError::Transport(Error::MessagePack(MessagePackError::Field {
-            name: "id",
-            ..
-        }))
+        operation_source(&err, "create_record"), Error::Field { name: "id", source } if matches!(source.as_ref(), Error::IntegerOutOfRange)
     ));
 
     let (url, _) = serve(
@@ -252,11 +245,11 @@ async fn messagepack_only_responses_reject_undeclared_media_types() {
         problem_bytes(),
     );
     let client = make_client(&url);
-    let GetRecordError::NotFound(error) = DefaultApi::new(&client).get_record(7).await.unwrap_err()
-    else {
+    let error = DefaultApi::new(&client).get_record(7).await.unwrap_err();
+    let Some(Ok(ErrorBody::GetRecordNotFound(problem))) = error.body() else {
         panic!("404 is the declared problem");
     };
-    assert_eq!(error.body().unwrap().code, 42);
+    assert_eq!(problem.code, 42);
 }
 
 #[tokio::test]
@@ -288,7 +281,8 @@ async fn messagepack_only_requests_encode_inline_arrays() {
         .put_blobs(&blobs)
         .await
         .unwrap_err();
-    assert!(matches!(error, PutBlobsError::Unexpected(error) if error.raw_body() == b"down"));
+    assert_eq!(error.raw_body(), Some(b"down".as_slice()));
+    assert!(matches!(error.body(), Some(Ok(ErrorBody::Unexpected))));
 }
 
 #[tokio::test]
@@ -312,10 +306,10 @@ async fn delete_sends_a_scalar_and_decodes_primitive_success_and_error_bodies() 
         .delete_blobs(&-1)
         .await
         .unwrap_err();
-    let DeleteBlobsError::BadRequest(error) = err else {
+    let Some(Ok(ErrorBody::DeleteBlobsBadRequest(message))) = err.body() else {
         panic!("{err:?}")
     };
-    assert_eq!(error.body().unwrap(), "bad");
+    assert_eq!(message, "bad");
 }
 
 #[tokio::test]
@@ -396,8 +390,8 @@ async fn response_format_is_decoupled_from_request_format_and_rejects_non_utf8_c
     let err = DefaultApi::new(&client).get_record(7).await.unwrap_err();
     assert!(
         matches!(
-            err,
-            GetRecordError::Transport(Error::UnexpectedContentType(Some(_)))
+            operation_source(&err, "get_record"),
+            Error::UnexpectedContentType(Some(_))
         ),
         "expected UnexpectedContentType for non-UTF-8 header, got {err:?}"
     );
@@ -419,12 +413,13 @@ async fn head_operation_skips_body_decoding_for_success_and_preserves_bodyless_e
     );
     assert_eq!(captured.header("accept"), Some("application/msgpack"));
 
-    // 404 bodyless error maps to the declared HeadRecordError::NotFound variant.
+    // 404 bodyless error maps to the declared ErrorBody::HeadRecordNotFound variant.
     let (url, _) = serve("404 Not Found", Some("application/msgpack"), Vec::new());
     let client = make_client(&url);
     let err = DefaultApi::new(&client).head_record(7).await.unwrap_err();
     assert!(
-        matches!(err, HeadRecordError::NotFound(ref api_err) if api_err.status_code() == 404 && api_err.body().is_ok()),
-        "expected HeadRecordError::NotFound, got {err:?}"
+        err.status_code() == Some(404)
+            && matches!(err.body(), Some(Ok(ErrorBody::HeadRecordNotFound(())))),
+        "expected ErrorBody::HeadRecordNotFound, got {err:?}"
     );
 }

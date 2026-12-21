@@ -13,3 +13,11 @@ pub(super) mod transport;
 mod union;
 pub(super) mod websocket;
 mod wire_matching;
+
+/// Concrete transport implementation used by the SDK and its error sources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RustBackend {
+    Aioduct,
+    Reqwest,
+    Ureq,
+}
