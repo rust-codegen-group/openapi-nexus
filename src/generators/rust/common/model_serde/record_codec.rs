@@ -441,13 +441,14 @@ pub(super) fn emit_deserialize_map_body(
                 std::result::Result::Ok(__Field::Other(v))
             })?
         };
-        let string_method = sigil_quote!(RustLang {
+        let mut string_method = CodeBlock::builder();
+        string_method.add_line().add_code(sigil_quote!(RustLang {
             #[inline]
             fn visit_string<E: serde::de::Error>(self, v: String) -> std::result::Result<Self::Value, E> {
                 $C(string_body)
             }
-        })?;
-        (str_body, Some(string_method))
+        })?);
+        (str_body, Some(string_method.build()?))
     } else {
         let str_body = sigil_quote!(RustLang {
             match v {
@@ -511,10 +512,7 @@ pub(super) fn emit_deserialize_map_body(
                     fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
                         $C(visit_str_body)
                     }
-
-                    $if(visit_string_method.is_some()) {
-                        $C(visit_string_method.unwrap())
-                    }
+                    $C_each(visit_string_method.into_iter())
 
                     #[inline]
                     fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> std::result::Result<Self::Value, E> {

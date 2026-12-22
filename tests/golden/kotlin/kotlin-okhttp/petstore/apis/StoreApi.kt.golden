@@ -17,8 +17,8 @@ import okhttp3.Response
 /**
  * GetInventoryResponse carries the response from getInventory.
  */
-data class GetInventoryResponse(val statusCode: Int, val raw: Response,
-    val status200: Map<String, Int>? = null) {
+data class GetInventoryResponse(val statusCode: Int, val raw: Response, val status200: Map<String,
+    Int>? = null) {
 }
 
 sealed interface GetInventoryExceptionDetail {
@@ -235,7 +235,10 @@ class StoreApi(private val client: ApiClient) {
         var status200: Map<String, Int>? = null
 
         if (response.code == 200) {
-            status200 = gson.fromJson<Map<String, Int>>(responseText.ifEmpty { "null" }, object : TypeToken<Map<String, Int>>() {}.type)
+            status200 = gson.fromJson<Map<String, Int>>(
+                responseText.ifEmpty { "null" },
+                object : TypeToken<Map<String, Int>>() {}.type
+            )
         }
         return GetInventoryResponse(statusCode = response.code, raw = response, status200 = status200)
     }

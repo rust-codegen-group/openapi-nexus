@@ -41,6 +41,8 @@ which declarations, bundles, and source graphs the contracts exercise.
    distinct ergonomic/wire/preserve declarations of composed tagged variants.
    Overlapping views retain both nested required fields and authored-name collisions.
    Optional and multi-valued tag declarations accept every legal wire shape.
+- The enum-constants consumer checks the packed literal types and values for
+  quoted and escaped keys, `__proto__`, and mixed scalars with overlapping keys.
 - `tests/*.test.mjs` uses Node's native test runner against the packed camelCase
   client. It asserts full payload equality in both JSON conversion directions,
   typed/nested/recursive dictionaries, JSON/model allOf composition, tagged event variants,

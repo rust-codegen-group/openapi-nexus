@@ -12,9 +12,15 @@ export type {
 } from './ItemsApi';
 export { ItemsApi, CreateItemWithBodyConflictError } from './ItemsApi';
 export type {
+  ApiLookupRequest,
+  LookupRawResponse,
+  LookupErrorDetail,
+  ApiReservedNamesRequest,
+  ReservedNamesRawResponse,
+  ReservedNamesErrorDetail,
   ApiGetUserByIdDuplicateRequest,
   GetUserByIdDuplicateRawResponse,
   GetUserByIdDuplicateErrorDetail,
   UsersApiInterface,
 } from './UsersApi';
-export { UsersApi, GetUserByIdDuplicateError } from './UsersApi';
+export { UsersApi, LookupError, ReservedNamesError, GetUserByIdDuplicateError } from './UsersApi';

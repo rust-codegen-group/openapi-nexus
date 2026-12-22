@@ -7,4 +7,3 @@ package models
 
 // Double precision floating point
 type DoubleType = float64
-

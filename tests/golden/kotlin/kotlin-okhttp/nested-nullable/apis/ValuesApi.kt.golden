@@ -48,7 +48,10 @@ class GetValuesBadRequest(
         val charset = headers["Content-Type"]?.toMediaTypeOrNull()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
         return rawBodyBytes.toString(charset)
     }
-    fun body(): Map<String, List<String>?> = Gson().fromJson(textBody().ifEmpty { "null" }, object : TypeToken<Map<String, List<String>?>>() {}.type)
+    fun body(): Map<String, List<String>?> = Gson().fromJson(
+        textBody().ifEmpty { "null" },
+        object : TypeToken<Map<String, List<String>?>>() {}.type
+    )
 }
 
 class GetValuesUnauthorized(
@@ -62,7 +65,10 @@ class GetValuesUnauthorized(
         val charset = headers["Content-Type"]?.toMediaTypeOrNull()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
         return rawBodyBytes.toString(charset)
     }
-    fun body(): List<Map<String, String>?> = Gson().fromJson(textBody().ifEmpty { "null" }, object : TypeToken<List<Map<String, String>?>>() {}.type)
+    fun body(): List<Map<String, String>?> = Gson().fromJson(
+        textBody().ifEmpty { "null" },
+        object : TypeToken<List<Map<String, String>?>>() {}.type
+    )
 }
 
 class GetValuesStatus402(
@@ -90,7 +96,10 @@ class GetValuesForbidden(
         val charset = headers["Content-Type"]?.toMediaTypeOrNull()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
         return rawBodyBytes.toString(charset)
     }
-    fun body(): Map<String, List<String>> = Gson().fromJson(textBody().ifEmpty { "null" }, object : TypeToken<Map<String, List<String>>>() {}.type)
+    fun body(): Map<String, List<String>> = Gson().fromJson(
+        textBody().ifEmpty { "null" },
+        object : TypeToken<Map<String, List<String>>>() {}.type
+    )
 }
 
 class GetValuesNotFound(

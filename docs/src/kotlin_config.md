@@ -3,6 +3,10 @@
 The `kotlin-okhttp` backend keeps sealed classes and typed data-class variants
 for untagged unions, selecting a member before invoking its existing Gson codec.
 
+HTTP response properties are nullable when the corresponding status was not
+selected. A payload that already accepts `null` keeps a single `?`. The Gson
+decoder retains the declared element and value types inside lists and maps.
+
 ```toml
 [kotlin-okhttp]
 package_name = "com.example.sdk"

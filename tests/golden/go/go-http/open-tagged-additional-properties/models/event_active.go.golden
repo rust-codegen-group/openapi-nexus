@@ -45,12 +45,10 @@ func (o *EventActive) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	known := map[string]bool{"sequence_number": true, "type": true}
+	delete(raw, "sequence_number")
+	delete(raw, "type")
 	o.AdditionalProperties = make(map[string]any)
 	for k, v := range raw {
-		if known[k] {
-			continue
-		}
 		var parsed any
 		if err := json.Unmarshal(v, &parsed); err != nil {
 			continue

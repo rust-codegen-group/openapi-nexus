@@ -61,6 +61,7 @@ clients to make a test pass.
 | `typed-error-responses` | SDK error propagation, operation IDs, HTTP metadata, distinct typed response bodies for shared schemas, error sources, success dispatch and layout |
 | `nested-nullable` | Seven shared HTTP decoding cases per backend, including strict controls and invalid-body preservation |
 | `rust-model-fields` | Required nullable keys, keyword and colliding field names in structs and inline variants, and multipart field access |
+| `rust-request-parameters` | Captured request targets and headers for keywords, quotes, backslashes, percent signs, optional parameters and repeated versus comma-separated arrays |
 | `rust-ordered-maps` & `rust-btree-maps` | Key sequences in JSON requests, responses and typed errors, tagged and buffered unions, nested `allOf` dictionaries, MessagePack ordering, required and duplicate keys, and utoipa dictionary schemas |
 | `rust-error-payload-shapes` | Compiles as a dev-dependency of every consumer project, retaining the previous composite-payload compile checks |
 | `rust-union-policies` | Structural member selection, recursive and opaque branches, and raw untagged unions |

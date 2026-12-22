@@ -73,9 +73,9 @@ When `true`, emits a companion const object alongside each enum type alias:
 export type ItemKind = 'BOOK' | 'MOVIE' | 'MUSIC';
 
 export const ItemKind = {
-    BOOK: 'BOOK' as const,
-    MOVIE: 'MOVIE' as const,
-    MUSIC: 'MUSIC' as const,
+  BOOK: 'BOOK' as const,
+  MOVIE: 'MOVIE' as const,
+  MUSIC: 'MUSIC' as const,
 };
 ```
 
@@ -92,7 +92,11 @@ function getLabel(kind: ItemKind) {
 }
 ```
 
-Handles string, integer, number, and mixed-value enums. Quotes keys that aren't valid JavaScript identifiers. Defaults to `false`.
+Handles string, integer, number, and mixed scalar enums. Keys retain their
+spelling, including quotes, backslashes and `__proto__`. If distinct scalar
+values produce the same JavaScript key, the first keeps the key and later
+entries receive `_2`, `_3`, etc. For example, `enum: ['1', 1]` yields a string
+at `Choice['1']` and a number at `Choice['1_2']`. Defaults to `false`.
 
 ### `emit_type_guards`
 

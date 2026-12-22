@@ -119,11 +119,13 @@ fn request_input_kt_type(field: &RequestInputField, runtime_package: &str) -> Ty
         RequestInputFieldKind::UploadFile { .. } => {
             TypeName::importable(runtime_package, "UploadFile")
         }
-        // Multipart inputs expose Any, not the Gson tree types used by adapters.
-        RequestInputFieldKind::SchemaValue => {
-            kotlin_value_type(&field.type_expr, None, || TypeName::primitive("Any"))
-        }
+        RequestInputFieldKind::SchemaValue => kotlin_http_type(&field.type_expr),
     }
+}
+
+/// HTTP inputs and responses expose Any, not the Gson tree types used by adapters.
+pub(super) fn kotlin_http_type(expr: &IrTypeExpr) -> TypeName {
+    kotlin_value_type(expr, None, || TypeName::primitive("Any"))
 }
 
 fn emit_model_body(

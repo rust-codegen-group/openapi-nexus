@@ -24,9 +24,17 @@ public final class DeleteTestResourceServerError implements DeleteTestResourceEx
         this.rawBody = rawBody.clone();
     }
 
-    public int statusCode() { return this.statusCode; }
-    public okhttp3.Headers headers() { return this.headers; }
-    public byte[] rawBody() { return this.rawBody.clone(); }
+    public int statusCode() {
+        return this.statusCode;
+    }
+
+    public okhttp3.Headers headers() {
+        return this.headers;
+    }
+
+    public byte[] rawBody() {
+        return this.rawBody.clone();
+    }
 
     private String textBody() {
         String contentTypeHeader = this.headers.get("Content-Type");
@@ -34,6 +42,7 @@ public final class DeleteTestResourceServerError implements DeleteTestResourceEx
         java.nio.charset.Charset charset = contentType != null ? contentType.charset(StandardCharsets.UTF_8) : StandardCharsets.UTF_8;
         return new String(this.rawBody, charset);
     }
+
     public HttpErrorResponse body() {
         String text = textBody();
         return new Gson().fromJson(text.isEmpty() ? "null" : text, new TypeToken<HttpErrorResponse>() {}.getType());

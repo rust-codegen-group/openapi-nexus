@@ -48,6 +48,38 @@ paths:
           description: Invalid ID supplied
         '404':
           description: User not found
+  /lookup/{2fa}:
+    get:
+      tags: [users]
+      operationId: lookup
+      parameters:
+        - {name: 2fa, in: path, required: true, schema: {type: string}}
+        - {name: 2fa, in: query, schema: {type: string}}
+        - {name: arg2fa, in: query, schema: {type: string}}
+        - {name: param_2fa, in: query, schema: {type: string}}
+        - {name: query2fa, in: query, schema: {type: string}}
+        - {name: x-item, in: query, schema: {type: string}}
+        - {name: x_item, in: query, schema: {type: string}}
+        - {name: queryXItem, in: query, schema: {type: string}}
+        - {name: x-item, in: header, schema: {type: string}}
+      responses:
+        '204': {description: No content}
+  /reserved:
+    get:
+      tags: [users]
+      operationId: reservedNames
+      parameters:
+        - {name: type, in: query, schema: {type: string}}
+        - {name: '!!!', in: query, schema: {type: string}}
+        - {name: class, in: query, schema: {type: string}}
+        - {name: path, in: query, schema: {type: string}}
+        - {name: query, in: query, schema: {type: string}}
+        - {name: req, in: query, schema: {type: string}}
+        - {name: query-parts, in: query, schema: {type: string}}
+        - {name: params, in: query, schema: {type: string}}
+        - {name: headers, in: header, schema: {type: string}}
+      responses:
+        '204': {description: No content}
   /items/{itemId}:
     post:
       tags:
@@ -94,4 +126,3 @@ paths:
           description: Invalid input
 components:
   schemas: {}
-

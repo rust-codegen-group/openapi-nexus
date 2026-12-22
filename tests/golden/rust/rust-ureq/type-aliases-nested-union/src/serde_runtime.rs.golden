@@ -4,7 +4,6 @@
 // Nested Union Type Test — 1.0.0
 // Test fixture for union types that reference other union types
 
-
 type UnionObject = serde_json::Map<String, serde_json::Value>;
 
 // An outer untagged enum can replay a synthetic number as an ordinary

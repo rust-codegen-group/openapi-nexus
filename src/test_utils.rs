@@ -7,6 +7,7 @@ use crate::codegen::artifact_manifest::plan_output;
 use crate::codegen::traits::code_generator::CodeGenerator;
 use crate::codegen::traits::file_writer::FileWriter;
 
+mod generated_layout;
 mod golden_compare;
 mod golden_update;
 
@@ -51,6 +52,10 @@ pub fn run_golden_test<G: CodeGenerator + FileWriter>(
     let generated = generate_files(generator, &spec_content).unwrap_or_else(|e| {
         panic!("Failed to generate files for {}: {}", spec_name, e);
     });
+    let project = golden_dir.join(spec_name);
+    for (path, content) in &generated {
+        generated_layout::check(&project.join(path), content);
+    }
 
     if golden_update::requested(env::var_os("UPDATE_GOLDEN").as_deref()) {
         update_golden_files(golden_dir, spec_name, &generated);
@@ -61,6 +66,7 @@ pub fn run_golden_test<G: CodeGenerator + FileWriter>(
 
 /// Compare a selected (.golden) file, or safely refresh it in update mode.
 pub fn run_golden_file_test(path: &Path, generated: &str) {
+    generated_layout::check(path, generated);
     if golden_update::requested(env::var_os("UPDATE_GOLDEN").as_deref()) {
         golden_update::replace_file(path, generated)
             .unwrap_or_else(|error| panic!("Could not update {}: {error}", path.display()));

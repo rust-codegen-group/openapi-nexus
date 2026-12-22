@@ -6,4 +6,3 @@ package models
 
 // Discriminator: variant key (external).
 type ExternalEvent = any
-

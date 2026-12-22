@@ -1,9 +1,10 @@
-//! JVM representation and structural predicates for authored internal tags.
+//! Shared JVM operation names, response calls and authored internal tag handling.
 
 use std::collections::{BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
-use sigil_stitch::prelude::TypeName;
+use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::prelude::{CodeBlock, TypeArgument, TypeName};
 
 use super::closed_sum::{ClosedSumCasePlan, ClosedSumEncoding, ClosedSumPlan};
 use super::union_match::{
@@ -11,8 +12,91 @@ use super::union_match::{
 };
 use super::union_wire::{Strategy, TagOwner, TagRead, UnionWirePlan, UnionWirePlans, WireBinding};
 use crate::ir::types::{
-    IrIntersection, IrJsonKind, IrSchemaKind, IrSpec, IrTypeExpr, IrWireShape, TaggingStyle,
+    IrIntersection, IrJsonKind, IrOperation, IrSchemaKind, IrSpec, IrTypeExpr, IrWireShape,
+    ParameterLocation, TaggingStyle,
 };
+
+/// Java forbids redeclaring a parameter; Kotlin can silently read the shadowing
+/// local instead. Reserve the names used by both OkHttp method bodies before
+/// assigning the usual numeric suffixes in parameter declaration order.
+pub(super) fn operation_locals<'a>(
+    op: &IrOperation,
+    response_fields: impl Iterator<Item = &'a str>,
+) -> HashSet<String> {
+    if op.parameters.is_empty() {
+        return HashSet::new();
+    }
+    let mut names: HashSet<_> = [
+        "client",
+        "gson",
+        "path",
+        "request",
+        "response",
+        "responseBody",
+        "responseCharset",
+        "responseBytes",
+        "responseText",
+        "detail",
+    ]
+    .into_iter()
+    .chain(response_fields)
+    .map(str::to_owned)
+    .collect();
+    if op
+        .parameters
+        .iter()
+        .any(|p| p.location == ParameterLocation::Query)
+    {
+        names.insert("query".into());
+    }
+    if op.request_body.is_some() {
+        names.extend(
+            [
+                "requestBody",
+                "jsonBody",
+                "multipartBody",
+                "multipartBuilder",
+            ]
+            .map(str::to_owned),
+        );
+    }
+    names
+}
+
+/// Give the two Gson arguments separate lines when the response type contains
+/// its own argument separator. Otherwise the first available break in the call
+/// can be the comma inside `Map<String, T>`, even through a list or nullable slot.
+pub(super) fn gson_arguments(
+    ty: &TypeName,
+    text: CodeBlock,
+    token: CodeBlock,
+) -> Result<CodeBlock, SigilStitchError> {
+    fn has_type_separator(ty: &TypeName) -> bool {
+        match ty {
+            TypeName::Map { .. } => true,
+            TypeName::Array(inner) | TypeName::Optional(inner) => has_type_separator(inner),
+            TypeName::Application { arguments, .. } => match arguments.as_slice() {
+                [TypeArgument::Single(inner)] => has_type_separator(inner),
+                [_, _, ..] => true,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    let multiline = has_type_separator(ty);
+    let mut args = CodeBlock::builder();
+    if multiline {
+        args.add("\n%>", ());
+    }
+    args.add_code(text.__sigil_trim_trailing_newline());
+    args.add(if multiline { ",\n" } else { ", " }, ());
+    args.add_code(token.__sigil_trim_trailing_newline());
+    if multiline {
+        args.add("\n%<", ());
+    }
+    args.build()
+}
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -547,5 +631,72 @@ fn project(shape: &IrWireShape) -> JsonShape {
             JsonShape::AnyOf(parts.iter().map(project).collect())
         }
         IrWireShape::Reference(name) => authored_reference(name, false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::generators::java::okhttp::sigil_emit_api as java;
+    use crate::generators::kotlin::okhttp::sigil_emit_api as kotlin;
+    use crate::generators::request_inputs::RequestInputPlan;
+
+    #[test]
+    fn operation_parameters_keep_wire_keys_when_locals_and_literals_collide() {
+        let source = r#"openapi: 3.1.0
+info: {title: Parameters, version: '1'}
+paths:
+  /items/{2fa}:
+    post:
+      operationId: lookup
+      parameters:
+        - {in: path, name: 2fa, required: true, schema: {type: string}}
+        - {in: query, name: arg2fa, schema: {type: string}}
+        - {in: query, name: status200, schema: {type: string}}
+        - {in: query, name: body, schema: {type: string}}
+        - {in: query, name: 'null', schema: {type: string}}
+        - {in: header, name: client, schema: {type: string}}
+        - {in: header, name: request-body, schema: {type: string}}
+        - {in: header, name: final-request, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: string}}}
+      responses:
+        '200': {description: OK, content: {text/plain: {schema: {type: string}}}}
+"#;
+        let ir =
+            crate::ir::lower::lower(crate::parser::parse_content_yaml(source).unwrap()).unwrap();
+        let inputs = RequestInputPlan::empty();
+        let java = java::generate_api_files(&ir, "example", "", &inputs).unwrap();
+        let kotlin = kotlin::generate_api_files(&ir, "example", "", &inputs).unwrap();
+        for (files, expected) in [
+            (
+                java,
+                [
+                    r#"query.put("arg2fa", arg2fa2)"#,
+                    r#"query.put("status200", status2002)"#,
+                    r#"query.put("null", null_)"#,
+                    r#".header("final-request", finalRequest)"#,
+                ],
+            ),
+            (
+                kotlin,
+                [
+                    r#"query["arg2fa"] = arg2fa2"#,
+                    r#"query["status200"] = status2002"#,
+                    r#"query["null"] = `null`"#,
+                    r#".header("final-request", finalRequest2)"#,
+                ],
+            ),
+        ] {
+            let api = &files[0].content;
+            for fragment in expected.into_iter().chain([
+                r#".replace("{2fa}", arg2fa)"#,
+                r#".header("client", client2)"#,
+                r#".header("request-body", requestBody2)"#,
+                "gson.toJson(body2)",
+            ]) {
+                assert!(api.contains(fragment), "missing {fragment} in {api}");
+            }
+        }
     }
 }

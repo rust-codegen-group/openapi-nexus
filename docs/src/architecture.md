@@ -83,3 +83,14 @@ All generators use [sigil-stitch](https://github.com/adamcavendish/sigil-stitch)
 - The `sigil_quote!` macro for inline code templates with `$if`, `$for`, `$let` directives
 
 Each generator's `sigil_emit*.rs` files contain the emission logic that transforms IR types into sigil-stitch AST nodes.
+
+### HTTP parameter names
+
+Names in an operation's public signature are not necessarily the strings sent
+to the server. For example, `2fa` is a legal query key but cannot start a
+parameter identifier. Generators give it a usable source name such as `arg2fa`
+or `param_2fa`. If two inputs would share a name, the generator disambiguates
+them in the operation's scope. This also covers collisions with a request body
+or an internal request variable. The signature and method body use the same
+allocated names; path placeholders, query keys and header names keep their
+original spelling.

@@ -9,6 +9,14 @@ WebSocket payloads do not require this switch.
 
 Use `[rust-aioduct.aioduct]` for aioduct-specific features.
 
+## HTTP parameter names
+
+An operation can use a Rust keyword as a query or header name. For example,
+`type` appears as `r#type` in Rust but is sent as `type`. Query keys retain
+literal quotes, backslashes and percent signs before URL encoding. Passing
+`None` omits an optional parameter. For array queries, `rust-aioduct` and
+`rust-reqwest` send a comma-separated value; `rust-ureq` repeats the key.
+
 ## Generated Error Handling
 
 Import the SDK's error from the crate root. Its name is the final crate name in

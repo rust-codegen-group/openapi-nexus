@@ -3,6 +3,11 @@
 The `java-okhttp` backend emits Java 17 sealed interfaces and records for unions,
 with Gson adapters that retain the selected member's declared payload.
 
+HTTP response slots and Gson type tokens use boxed JSON scalar types. For
+example, an integer success body uses `Integer` so the slot can remain `null`
+when another response is selected. Typed error bodies retain their declared
+payload, including nested collections such as `Map<String, List<Integer>>`.
+
 ## Untagged union selection
 
 ```toml

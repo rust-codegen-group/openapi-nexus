@@ -3,12 +3,13 @@
  *
  * TS Enum Const Object Test — 1.0.0
  */
-/** Priority level */
-
+/**
+ * Priority level
+ */
 export type Priority = 1 | 2 | 3;
 
 export const Priority = {
-    '1': 1 as const,
-    '2': 2 as const,
-    '3': 3 as const,
-}
+  '1': 1 as const,
+  '2': 2 as const,
+  '3': 3 as const,
+};

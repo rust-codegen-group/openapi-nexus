@@ -54,7 +54,7 @@ materializes only the selected projects in a temporary directory, strips the
 
 | Language | Command | Marker file |
 |----------|---------|-------------|
-| TypeScript | `vp check && vp pack && vp check` or `tsc --noEmit` (see below) | `tsconfig.json.golden` |
+| TypeScript | `vp check && vp pack && vp check` or `tsc --noEmit` and `oxfmt --check` | `tsconfig.json.golden` |
 | Go | `go build ./...` | `go.mod.golden` |
 | Rust | `cargo check` | `Cargo.toml.golden` |
 | Python | `pyright` | `pyproject.toml.golden` |
@@ -72,13 +72,46 @@ inventory before compiling their respective subsets:
 - **`vp`** — requires the Vite config and sets the generator's `toolchain = "vp"`.
   Runs `vp install && vp check && vp pack && vp check`. The second check verifies
   formatting after packing; the generated formatter excludes `dist/`.
-- **`tsc`** (including `native` TypeScript rows) — requires no Vite config and
-  type-checks with `tsc --noEmit`.
+- **`tsc`** (including `native` TypeScript rows) — requires no Vite config.
+  Runs `tsc --noEmit`, then checks every restored `.ts` file with Oxfmt using
+  single quotes and a print width of 100. Neither command rewrites the SDK.
 
-Both paths are always exercised in CI. Both `vp` and `tsc` must be available.
+Both paths run in CI. Install `vp`, `tsc` and `oxfmt` for local builds.
 
 `vp pack` is library mode (uses `pack.entry` from `vite.config.ts`, emits `.mjs` + `.d.mts`).
 `vp build` is app mode (expects `index.html`). Generated packages are libraries, never apps.
+
+### Python formatting
+
+`just golden-python::ruff-check` uses `uvx` to run Ruff 0.17.5 in isolated
+check mode on both Python backends, with a 100-column line length. It runs once
+in the CI format job and in `just ci`, separately from the compiler matrix.
+Install `uv` for this check. Neither Python nor TypeScript generation invokes
+a formatter or requires any of these development tools.
+
+### Rust, Go, Java and Kotlin source layout
+
+`just golden-check` checks the generated `.rs`, `.go`, `.java` and `.kt`
+sources in memory before comparing them. The same assertions run under
+`just test-all` in CI and **before** an `UPDATE_GOLDEN=1` refresh. They cover
+whole projects and selected source files, including runtime templates. A
+failure identifies the output path, line and rule. Fix the declaration,
+quoted block or template that produced it; do not edit the snapshot.
+
+- Use LF, exactly one final newline, no leading blank line, no consecutive
+  blank lines and no trailing spaces or tabs. An empty comment line is `//`.
+- Indent Go with tabs. Use four-space levels in Rust, Java and Kotlin, with
+  one extra space for the aligned `*` in Javadoc and KDoc.
+- Indent Rust `&&` and `||` continuations and chained JVM method calls
+  beyond the first line of the expression.
+- Keep Go and JVM package declarations at the top level, separated from
+  the banner and the following declarations or imports by a blank line.
+
+These rules complement, rather than replace, byte-for-byte snapshot checks
+and native builds. The renderer controls line wrapping; focused tests pin
+multiline Rust union predicates and JVM Gson calls. The contract does **not**
+require byte-for-byte agreement with `rustfmt`, `gofmt` or a JVM formatter.
+Generating an SDK does not run any of those tools or rewrite rendered sources.
 
 ## Running Golden Tests
 
@@ -320,11 +353,10 @@ not a claim that the native tests execute on the minimum runtime. See the
   validated with Rust 1.100.1). MSRV checks explicitly select Rust 1.90.0; they do
   not substitute for stable validation.
 - Local TypeScript validation uses TypeScript 7.0.2 and project-local Vite+
-  1.8.0 on Node 26.13.1, resolving Vite 8.3.8, Rolldown 1.2.19 and Oxfmt 0.79.0.
-  The native validators use the active `tsc` and `vp` on `PATH`. To select
-  that compiler explicitly, `npm exec --package=typescript@7.0.2 -- just
-  golden-typescript::build-tsc` supplies it without changing generated packages.
-- Current local JVM validation uses Homebrew JDK 27.0.1.1 with Gradle 9.9.1,
+  1.11.1 on Node 26.15.1, resolving Vite 8.4.4, Rolldown 1.5.1 and Oxfmt 0.83.0.
+  `npm exec --package=typescript@7.0.2 --package=oxfmt@0.83.0 -- just
+  golden-typescript::build-tsc` supplies both tools without changing generated packages.
+- Current local JVM validation uses Homebrew JDK 27.0.1.1 with Gradle 9.9.4,
   respecting `JAVA_HOME` or the active JVM. CI validates on JDK 27. Generated
   libraries may declare a Java 17 compile target independently of the consumer JVM.
 

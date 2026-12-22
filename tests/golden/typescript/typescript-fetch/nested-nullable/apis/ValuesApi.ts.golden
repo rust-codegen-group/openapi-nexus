@@ -121,7 +121,9 @@ export class ValuesApi extends BaseAPI implements ValuesApiInterface {
           status: response.status as 400,
           raw: response,
           value: () => {
-            errorValue ??= new JSONApiResponse<Record<string, string[] | null>>(errorRaw.clone()).value();
+            errorValue ??= new JSONApiResponse<Record<string, string[] | null>>(
+              errorRaw.clone(),
+            ).value();
             return errorValue;
           },
         });
@@ -132,7 +134,9 @@ export class ValuesApi extends BaseAPI implements ValuesApiInterface {
           status: response.status as 401,
           raw: response,
           value: () => {
-            errorValue ??= new JSONApiResponse<(Record<string, string> | null)[]>(errorRaw.clone()).value();
+            errorValue ??= new JSONApiResponse<(Record<string, string> | null)[]>(
+              errorRaw.clone(),
+            ).value();
             return errorValue;
           },
         });

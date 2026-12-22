@@ -942,6 +942,7 @@ dependencies = [
  "rust-error-payload-shapes-api",
  "rust-model-fields",
  "rust-ordered-maps",
+ "rust-request-parameters",
  "rust-tagged-first-match",
  "rust-tagged-raw",
  "rust-tagged-strict",
@@ -1044,6 +1045,18 @@ dependencies = [
  "serde_json",
  "serde_repr",
  "utoipa",
+]
+
+[[package]]
+name = "rust-request-parameters"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde-xml-rs",
+ "serde_json",
+ "serde_repr",
+ "url",
 ]
 
 [[package]]

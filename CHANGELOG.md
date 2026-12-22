@@ -27,6 +27,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Generated Rust union predicates and nested JVM Gson calls now use indented
+  continuations. Rust, Go and JVM sources avoid extra blank lines and trailing
+  whitespace, including in generated banners and empty module indices.
+- Go API files import models referenced only in parameters. Java HTTP responses
+  box JSON scalars for nullable result slots and Gson type arguments. Kotlin
+  response slots preserve nested nullable types without doubling `?`.
+- TypeScript named enum aliases and companion constants now escape string
+  literals consistently and retain prototype-sensitive keys and mixed scalars.
+- HTTP generators disambiguate operation parameters whose names start with a
+  digit, normalize to the same identifier or collide with request variables.
+  Wire names are unchanged.
+- Rust clients consistently escape keyword arguments when building queries and
+  headers. Ureq now preserves literal quotes, backslashes and percent signs in
+  parameter names instead of treating them as Rust or template syntax.
 - Rust MessagePack decoders check the wire format even in ignored fields
   and reject unsafe integer markers before converting them to floats.
 - Rust clients without `serde_json` reject non-finite buffered numbers at

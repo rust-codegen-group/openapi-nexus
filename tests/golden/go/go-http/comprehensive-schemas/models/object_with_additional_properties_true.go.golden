@@ -46,12 +46,9 @@ func (o *ObjectWithAdditionalPropertiesTrue) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	known := map[string]bool{"name": true}
+	delete(raw, "name")
 	o.AdditionalProperties = make(map[string]any)
 	for k, v := range raw {
-		if known[k] {
-			continue
-		}
 		var parsed any
 		if err := json.Unmarshal(v, &parsed); err != nil {
 			continue

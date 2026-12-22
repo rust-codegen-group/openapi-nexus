@@ -20,6 +20,142 @@ impl<'a> UsersApi<'a> {
         }
     }
 
+    /// GET /lookup/{2fa}
+    pub fn lookup(
+        &self,
+        param_2fa: &str,
+        param_2fa_2: &Option<String>,
+        arg2fa: &Option<String>,
+        param_2fa_3: &Option<String>,
+        query2fa: &Option<String>,
+        x_item: &Option<String>,
+        x_item_2: &Option<String>,
+        query_x_item: &Option<String>,
+        x_item_3: &Option<String>,
+    ) -> Result<LookupResponse, Error> {
+        (|| {
+            let mut path = "/lookup/{2fa}".to_string();
+            path = path.replace("{2fa}", &param_2fa.to_string());
+            let mut req = self.client.get(&path);
+            if let Some(v) = &param_2fa_2 {
+                req = req.query("2fa", &v.to_string());
+            }
+            if let Some(v) = &arg2fa {
+                req = req.query("arg2fa", &v.to_string());
+            }
+            if let Some(v) = &param_2fa_3 {
+                req = req.query("param_2fa", &v.to_string());
+            }
+            if let Some(v) = &query2fa {
+                req = req.query("query2fa", &v.to_string());
+            }
+            if let Some(v) = &x_item {
+                req = req.query("x-item", &v.to_string());
+            }
+            if let Some(v) = &x_item_2 {
+                req = req.query("x_item", &v.to_string());
+            }
+            if let Some(v) = &query_x_item {
+                req = req.query("queryXItem", &v.to_string());
+            }
+            if let Some(v) = &x_item_3 {
+                req = req.header("x-item", &v.to_string());
+            }
+            let resp = req.call().map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match resp.into_body().read_to_vec().map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "lookup",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let result = LookupResponse { status_code, headers: response_headers };
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("lookup"))
+    }
+
+    /// GET /reserved
+    pub fn reserved_names(
+        &self,
+        r#type: &Option<String>,
+        param: &Option<String>,
+        class: &Option<String>,
+        path_2: &Option<String>,
+        query: &Option<String>,
+        req_2: &Option<String>,
+        query_parts_2: &Option<String>,
+        params: &Option<String>,
+        headers: &Option<String>,
+    ) -> Result<ReservedNamesResponse, Error> {
+        (|| {
+            let path = "/reserved".to_string();
+            let mut req = self.client.get(&path);
+            if let Some(v) = &r#type {
+                req = req.query("type", &v.to_string());
+            }
+            if let Some(v) = &param {
+                req = req.query("!!!", &v.to_string());
+            }
+            if let Some(v) = &class {
+                req = req.query("class", &v.to_string());
+            }
+            if let Some(v) = &path_2 {
+                req = req.query("path", &v.to_string());
+            }
+            if let Some(v) = &query {
+                req = req.query("query", &v.to_string());
+            }
+            if let Some(v) = &req_2 {
+                req = req.query("req", &v.to_string());
+            }
+            if let Some(v) = &query_parts_2 {
+                req = req.query("query-parts", &v.to_string());
+            }
+            if let Some(v) = &params {
+                req = req.query("params", &v.to_string());
+            }
+            if let Some(v) = &headers {
+                req = req.header("headers", &v.to_string());
+            }
+            let resp = req.call().map_err(Error::Transport)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match resp.into_body().read_to_vec().map_err(Error::Transport) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "reservedNames",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let result = ReservedNamesResponse { status_code, headers: response_headers };
+            Ok(result)
+
+        })().map_err(| error: Error | error.with_operation("reservedNames"))
+    }
+
     /// Get user by ID with duplicate parameter names
     pub fn get_user_by_id_duplicate(
         &self,
@@ -74,6 +210,20 @@ impl<'a> UsersApi<'a> {
 
         })().map_err(| error: Error | error.with_operation("get_user_by_id_duplicate"))
     }
+}
+
+/// Response from `lookup`.
+#[derive(Debug)]
+pub struct LookupResponse {
+    pub status_code: u16,
+    pub headers: ureq::http::HeaderMap,
+}
+
+/// Response from `reserved_names`.
+#[derive(Debug)]
+pub struct ReservedNamesResponse {
+    pub status_code: u16,
+    pub headers: ureq::http::HeaderMap,
 }
 
 /// Response from `get_user_by_id_duplicate`.

@@ -9,4 +9,3 @@ package models
 
 // Discriminator: kind (internal).
 type VeryLongDiscriminatedUnionTypeNameForTesting20260630 = any
-

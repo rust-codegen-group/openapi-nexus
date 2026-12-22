@@ -16,14 +16,18 @@ impl<'de> serde::Deserialize<'de> for Ambiguous {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let names = &["first_value", "second_value", "wire_name"];
         let fields = crate::serde_runtime::read_union_fields(
-        deserializer, names, "value does not match any member of untagged union Ambiguous", None,)?;
+            deserializer,
+            names,
+            "value does not match any member of untagged union Ambiguous",
+            None,
+        )?;
         let mut selected = None;
         if selected.is_none() && fields[0].as_ref().is_none_or(| _item | __nexus_matches_0(_item))
-         && fields[2].as_ref().is_some_and(| _item | __nexus_matches_0(_item)) {
+            && fields[2].as_ref().is_some_and(| _item | __nexus_matches_0(_item)) {
             selected = Some(0);
         }
         if selected.is_none() && fields[1].as_ref().is_none_or(| _item | __nexus_matches_0(_item))
-         && fields[2].as_ref().is_some_and(| _item | __nexus_matches_0(_item)) {
+            && fields[2].as_ref().is_some_and(| _item | __nexus_matches_0(_item)) {
             selected = Some(1);
         }
         match selected {

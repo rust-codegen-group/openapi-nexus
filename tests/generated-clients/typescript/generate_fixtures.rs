@@ -112,7 +112,9 @@ fn parse_plan(manifest: &Path, fixtures: &Path, source: &str) -> Result<Vec<Fixt
 fn fixture_option(option: &str) -> Option<(&str, Value)> {
     let (key, value) = option.split_once('=')?;
     let typed = match (key, value) {
-        ("emit_type_guards", "true" | "false") => Value::Boolean(value == "true"),
+        ("emit_type_guards" | "emit_enum_constants", "true" | "false") => {
+            Value::Boolean(value == "true")
+        }
         ("property_naming", "preserve" | "camelCase")
         | ("tagged_union_strategy" | "untagged_union_strategy", "firstMatch" | "strict" | "raw") => {
             Value::String(value.to_owned())

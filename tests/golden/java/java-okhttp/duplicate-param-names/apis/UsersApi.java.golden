@@ -32,6 +32,109 @@ public class UsersApi {
     }
 
     /**
+     * lookup GET /lookup/{2fa}.
+     */
+    public LookupResponse lookup(String arg2fa, String arg2fa2, String arg2fa3, String param2fa,
+        String query2fa, String xItem, String xItem2, String queryXItem,
+        String xItem3) throws IOException {
+        String path = "/lookup/{2fa}".replace("{2fa}", arg2fa);
+        Map<String, String> query = new HashMap<>();
+        if (arg2fa2 != null) {
+            query.put("2fa", arg2fa2);
+        }
+        if (arg2fa3 != null) {
+            query.put("arg2fa", arg2fa3);
+        }
+        if (param2fa != null) {
+            query.put("param_2fa", param2fa);
+        }
+        if (query2fa != null) {
+            query.put("query2fa", query2fa);
+        }
+        if (xItem != null) {
+            query.put("x-item", xItem);
+        }
+        if (xItem2 != null) {
+            query.put("x_item", xItem2);
+        }
+        if (queryXItem != null) {
+            query.put("queryXItem", queryXItem);
+        }
+        Request request = client.newRequest("GET", path, query, null);
+        if (xItem3 != null) {
+            request = request.newBuilder().header("x-item", xItem3).build();
+        }
+        Response response = client.execute(request);
+
+        if (!response.isSuccessful()) {
+            okhttp3.ResponseBody responseBody = response.body();
+            java.nio.charset.Charset responseCharset = responseBody != null && responseBody.contentType() != null ? responseBody.contentType().charset(StandardCharsets.UTF_8) : StandardCharsets.UTF_8;
+            byte[] responseBytes = responseBody != null ? responseBody.bytes() : new byte[0];
+            String responseText = new String(responseBytes, responseCharset);
+            LookupExceptionDetail detail;
+            switch (response.code()) {
+                default:
+                    detail = new LookupUnexpected(response.code(), response.headers(), responseBytes);
+            }
+            throw new LookupException(response.code(), response.message(), responseText, response.headers(), responseBytes, detail);
+        }
+        return new LookupResponse(response.code(), response);
+    }
+
+    /**
+     * reservedNames GET /reserved.
+     */
+    public ReservedNamesResponse reservedNames(String type, String arg, String class_, String path2,
+        String query2, String req, String queryParts, String params,
+        String headers) throws IOException {
+        String path = "/reserved";
+        Map<String, String> query = new HashMap<>();
+        if (type != null) {
+            query.put("type", type);
+        }
+        if (arg != null) {
+            query.put("!!!", arg);
+        }
+        if (class_ != null) {
+            query.put("class", class_);
+        }
+        if (path2 != null) {
+            query.put("path", path2);
+        }
+        if (query2 != null) {
+            query.put("query", query2);
+        }
+        if (req != null) {
+            query.put("req", req);
+        }
+        if (queryParts != null) {
+            query.put("query-parts", queryParts);
+        }
+        if (params != null) {
+            query.put("params", params);
+        }
+        Request request = client.newRequest("GET", path, query, null);
+        if (headers != null) {
+            request = request.newBuilder().header("headers", headers).build();
+        }
+        Response response = client.execute(request);
+
+        if (!response.isSuccessful()) {
+            okhttp3.ResponseBody responseBody = response.body();
+            java.nio.charset.Charset responseCharset = responseBody != null && responseBody.contentType() != null ? responseBody.contentType().charset(StandardCharsets.UTF_8) : StandardCharsets.UTF_8;
+            byte[] responseBytes = responseBody != null ? responseBody.bytes() : new byte[0];
+            String responseText = new String(responseBytes, responseCharset);
+            ReservedNamesExceptionDetail detail;
+            switch (response.code()) {
+                default:
+                    detail = new ReservedNamesUnexpected(response.code(), response.headers(), responseBytes);
+            }
+            throw new ReservedNamesException(response.code(), response.message(), responseText, response.headers(), responseBytes, detail);
+        }
+        return new ReservedNamesResponse(response.code(), response);
+    }
+
+    /**
      * Get user by ID with duplicate parameter names
      */
     public GetUserByIdDuplicateResponse getUserByIdDuplicate(long id, Long id2,

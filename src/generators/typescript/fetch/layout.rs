@@ -12,7 +12,7 @@ use sigil_stitch::prelude::sigil_quote;
 use sigil_stitch::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use sigil_stitch::type_name::TypeName;
 
-const WIDTH: usize = 100;
+pub(super) const WIDTH: usize = 100;
 
 #[derive(Debug, Clone)]
 pub struct TypeScript(sigil_stitch::lang::typescript::TypeScript);
@@ -56,7 +56,13 @@ impl RendererLang for TypeScript {
         self.0.reserved_words()
     }
     fn render_string_literal(&self, s: &str) -> String {
-        self.0.render_string_literal(s)
+        // Like the generated project's singleQuote policy, prefer double
+        // quotes only when doing so saves escapes (for example, O'Reilly).
+        if s.contains('\'') && s.matches('\'').count() > s.matches('"').count() {
+            self.0.clone().with_double_quotes().render_string_literal(s)
+        } else {
+            self.0.render_string_literal(s)
+        }
     }
     fn render_verbatim_string(&self, s: &str) -> String {
         self.0.render_verbatim_string(s)
@@ -654,7 +660,35 @@ impl TypeScript {
             );
             return cb.build();
         }
-        if column + self.width(&inline)? <= WIDTH || !matches!(ty, TypeName::Union(_)) {
+        // Oxfmt parenthesizes intersection members even when the union fits
+        // on one line. Measure with those delimiters before choosing a layout.
+        if let TypeName::Union(members) = ty
+            && members
+                .iter()
+                .any(|ty| matches!(ty, TypeName::Intersection(_)))
+        {
+            let mut union = CodeBlock::builder();
+            for (i, member) in members.iter().enumerate() {
+                if i > 0 {
+                    union.add(" | ", ());
+                }
+                if matches!(
+                    member,
+                    TypeName::Intersection(_) | TypeName::Callable { .. }
+                ) {
+                    union.add("(%T)", member.clone());
+                } else {
+                    union.add("%T", member.clone());
+                }
+            }
+            let union = union.build()?;
+            if column + self.width(&union)? <= WIDTH {
+                let mut result = CodeBlock::builder();
+                result.add(" ", ());
+                result.add_code(union);
+                return result.build();
+            }
+        } else if column + self.width(&inline)? <= WIDTH || !matches!(ty, TypeName::Union(_)) {
             let mut cb = CodeBlock::builder();
             cb.add(" ", ());
             cb.add_code(self.type_part(ty, column, depth)?);
@@ -1033,11 +1067,12 @@ pub(super) fn return_object(
     }
 }
 
-/// Keep both guards visible when an optional nullable conversion exceeds a line.
-pub(super) fn optional_nullable_property(
+/// Break an optional conversion after the key, nesting any null guard.
+pub(super) fn optional_property(
     key: CodeBlock,
     access: CodeBlock,
     value: CodeBlock,
+    guard_null: bool,
 ) -> Result<CodeBlock, SigilStitchError> {
     use sigil_stitch::code_node::CodeNode;
     // sigil_quote preserves these line boundaries but does not infer indentation
@@ -1048,11 +1083,21 @@ pub(super) fn optional_nullable_property(
         CodeNode::Indent,
         CodeNode::Nested(sigil_quote!(TypeScript { $C(access.clone()) !== undefined })?),
         CodeNode::Indent,
-        CodeNode::Nested(sigil_quote!(TypeScript { ? $C(access) === null })?),
-        CodeNode::Indent,
-        CodeNode::Nested(sigil_quote!(TypeScript { ? null })?),
-        CodeNode::Nested(sigil_quote!(TypeScript { : $C(value) })?),
-        CodeNode::Dedent,
+    ]);
+    if guard_null {
+        field.nodes_mut().extend([
+            CodeNode::Nested(sigil_quote!(TypeScript { ? $C(access) === null })?),
+            CodeNode::Indent,
+            CodeNode::Nested(sigil_quote!(TypeScript { ? null })?),
+            CodeNode::Nested(sigil_quote!(TypeScript { : $C(value) })?),
+            CodeNode::Dedent,
+        ]);
+    } else {
+        field
+            .nodes_mut()
+            .push(CodeNode::Nested(sigil_quote!(TypeScript { ? $C(value) })?));
+    }
+    field.nodes_mut().extend([
         CodeNode::Nested(inline(sigil_quote!(TypeScript { : undefined, })?)),
         CodeNode::Dedent,
         CodeNode::Dedent,
@@ -1073,12 +1118,30 @@ mod tests {
     use sigil_stitch::assert_rendered;
 
     #[test]
+    fn optional_conversion_breaks_without_inventing_a_null_check() {
+        let field = optional_property(
+            sigil_quote!(TypeScript { nestedObject }).unwrap(),
+            sigil_quote!(TypeScript { value.nestedObject }).unwrap(),
+            sigil_quote!(TypeScript { convert(value.nestedObject) }).unwrap(),
+            false,
+        )
+        .unwrap();
+        assert_rendered!(
+            TypeScript::from(sigil_stitch::lang::typescript::TypeScript::new()),
+            width = 100,
+            field,
+            "nestedObject:\n  value.nestedObject !== undefined\n    ? convert(value.nestedObject)\n    : undefined,\n"
+        );
+    }
+
+    #[test]
     fn optional_nullable_property_breaks_both_guards_without_losing_imports() {
         let converter = TypeName::importable("./Node", "nodeFromJSON");
-        let field = optional_nullable_property(
+        let field = optional_property(
             sigil_quote!(TypeScript { nextNode }).unwrap(),
             sigil_quote!(TypeScript { json.next_node }).unwrap(),
             sigil_quote!(TypeScript { $T(converter)(json.next_node) }).unwrap(),
+            true,
         )
         .unwrap();
         let fields = vec![field.clone()];

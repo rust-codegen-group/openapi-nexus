@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::generators::multipart::{MultipartValueEncoding, multipart_parts_for_request_body};
+use crate::generators::parameter_names::camel_stem;
 use crate::generators::request_inputs::{RequestInputPlan, request_input_for_operation};
 use crate::generators::response_headers::{
     ResponseHeaderPlan, ResponseHeaderValueKind, collect_response_headers,
@@ -31,7 +32,7 @@ use crate::ir::types::{
     IrOperation, IrParameter, IrPrimitive, IrRequestBody, IrResponse, IrSpec, IrTypeExpr,
     ParameterLocation,
 };
-use heck::{ToLowerCamelCase, ToPascalCase, ToSnakeCase};
+use heck::{ToPascalCase, ToSnakeCase};
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::prelude::sigil_quote;
 use sigil_stitch::spec::field_spec::FieldSpec;
@@ -42,6 +43,8 @@ use sigil_stitch::spec::modifiers::TypeKind;
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
 use sigil_stitch::type_name::TypeName;
+
+use super::sigil_emit::ModelTypes;
 
 const APIS_PACKAGE: &str = "apis";
 const RENDER_WIDTH: usize = 100;
@@ -102,35 +105,42 @@ fn emit_api_file(
     let struct_name = format!("{}API", tag.to_pascal_case());
 
     // Pre-plan each operation so we can build specs from the plans.
+    let models_path = format!("{module_path}/models");
     let plans: Vec<OpPlan> = ops
         .iter()
-        .map(|op| plan_operation(op, ir, request_inputs))
+        .map(|op| plan_operation(op, ir, request_inputs, ModelTypes::Imported(&models_path)))
         .collect();
 
     let filename = format!("{}.go", tag.to_snake_case());
     let mut fb = FileSpec::builder(&filename)
-        // Package header
         .header(package_header()?)
-        // API struct type
-        .add_type(build_api_struct(&struct_name, module_path)?)
-        // Constructor function
-        .add_function(build_constructor(&struct_name, module_path)?);
+        // Go binds packages, not their exported symbols. These three packages
+        // are always present. Bind them once so a schema named Client, Context
+        // or Response never gives one of several models a different alias.
+        .add_import(ImportSpec::named(
+            &format!("{module_path}/runtime"),
+            "runtime",
+        ))
+        .add_import(ImportSpec::named("context", "context"))
+        .add_import(ImportSpec::named("net/http", "http"))
+        .add_type(build_api_struct(&struct_name)?)
+        .add_function(build_constructor(&struct_name)?);
 
     // Body-level imports: packages used inside CodeBlock method bodies that
     // sigil can't infer from structural TypeName references.
-    for import in collect_body_imports(&plans, module_path) {
+    for import in collect_body_imports(&plans) {
         fb = fb.add_import(import);
     }
 
     // For each operation: response struct + method
-    for plan in &plans {
-        fb = fb.add_type(build_response_struct(plan, module_path)?);
+    for plan in plans {
+        fb = fb.add_type(build_response_struct(&plan)?);
         for accessor in
             build_go_header_accessors(&plan.response_type, "r.Raw.Header", &plan.success_headers)?
         {
             fb = fb.add_function(accessor);
         }
-        fb = fb.add_code(build_error_types_block(plan)?);
+        fb = fb.add_code(build_error_types_block(&plan)?);
         for accessor in
             build_go_header_accessors(&plan.error_type, "r.Header", &plan.error_headers)?
         {
@@ -147,7 +157,7 @@ fn emit_api_file(
 // Body-level import collection
 // ---------------------------------------------------------------------------
 
-fn collect_body_imports(plans: &[OpPlan<'_>], module_path: &str) -> Vec<ImportSpec> {
+fn collect_body_imports(plans: &[OpPlan<'_>]) -> Vec<ImportSpec> {
     let mut pkgs: BTreeSet<String> = BTreeSet::new();
 
     for plan in plans {
@@ -250,23 +260,6 @@ fn collect_body_imports(plans: &[OpPlan<'_>], module_path: &str) -> Vec<ImportSp
         {
             collect_stringify_imports(&p.param.type_expr, &mut pkgs);
         }
-
-        // Check if body or any typed response references models
-        if let Some(b) = &plan.body
-            && b.go_type.contains("models.")
-        {
-            pkgs.insert(format!("{module_path}/models"));
-        }
-        for tr in &plan.typed_responses {
-            if tr.go_type.contains("models.") {
-                pkgs.insert(format!("{module_path}/models"));
-            }
-        }
-        for tr in &plan.error_responses {
-            if tr.go_type.contains("models.") {
-                pkgs.insert(format!("{module_path}/models"));
-            }
-        }
     }
 
     pkgs.into_iter()
@@ -337,8 +330,8 @@ fn package_header() -> StitchResult<CodeBlock> {
 }
 
 /// Build the API struct: `type {Name}API struct { client *runtime.Client }`
-fn build_api_struct(struct_name: &str, module_path: &str) -> StitchResult<TypeSpec> {
-    let runtime_client_ty = TypeName::importable(&format!("{module_path}/runtime"), "Client");
+fn build_api_struct(struct_name: &str) -> StitchResult<TypeSpec> {
+    let runtime_client_ty = TypeName::qualified("runtime", "Client");
 
     TypeSpec::builder(struct_name, TypeKind::Struct)
         .doc(&format!(
@@ -349,8 +342,8 @@ fn build_api_struct(struct_name: &str, module_path: &str) -> StitchResult<TypeSp
 }
 
 /// Build the constructor: `func New{Name}(client *runtime.Client) *{Name} { ... }`
-fn build_constructor(struct_name: &str, module_path: &str) -> StitchResult<FunSpec> {
-    let runtime_client_ty = TypeName::importable(&format!("{module_path}/runtime"), "Client");
+fn build_constructor(struct_name: &str) -> StitchResult<FunSpec> {
+    let runtime_client_ty = TypeName::qualified("runtime", "Client");
     let func_name = format!("New{struct_name}");
 
     let body = sigil_quote!(GoLang {
@@ -371,11 +364,9 @@ fn build_constructor(struct_name: &str, module_path: &str) -> StitchResult<FunSp
 }
 
 /// Build the response struct for an operation.
-fn build_response_struct(plan: &OpPlan<'_>, module_path: &str) -> StitchResult<TypeSpec> {
-    let _ = module_path;
-
+fn build_response_struct(plan: &OpPlan<'_>) -> StitchResult<TypeSpec> {
     // Raw *http.Response
-    let http_response_ty = TypeName::importable("net/http", "Response");
+    let http_response_ty = TypeName::qualified("http", "Response");
 
     let mut tb = TypeSpec::builder(&plan.response_type, TypeKind::Struct)
         .doc(&format!(
@@ -393,8 +384,7 @@ fn build_response_struct(plan: &OpPlan<'_>, module_path: &str) -> StitchResult<T
         if !seen.insert(tr.field_name.clone()) {
             continue;
         }
-        let type_name = pointerize_type_name(&tr.go_type);
-        tb = tb.add_field(FieldSpec::builder(&tr.field_name, type_name).build()?);
+        tb = tb.add_field(FieldSpec::builder(&tr.field_name, tr.go_type.clone()).build()?);
     }
 
     tb.build()
@@ -537,7 +527,7 @@ fn build_error_types_block(plan: &OpPlan<'_>) -> StitchResult<CodeBlock> {
             &format!("func (*{}) is{}() {{}}\n\n", detail_name, detail_interface),
             (),
         );
-        cb.add_code(go_error_body_helper(&detail_name, &tr.go_type, tr.decoding));
+        cb.add_code(go_error_body_helper(&detail_name, tr)?);
     }
 
     let unexpected_name = format!("{}Unexpected", plan.method_name);
@@ -567,14 +557,10 @@ fn build_error_types_block(plan: &OpPlan<'_>) -> StitchResult<CodeBlock> {
 }
 
 /// Build a FunSpec for an operation method.
-fn build_operation_fun(struct_name: &str, plan: &OpPlan<'_>) -> StitchResult<FunSpec> {
-    let OpPlan {
-        op,
-        method_name,
-        response_type,
-        ..
-    } = plan;
-
+fn build_operation_fun(struct_name: &str, plan: OpPlan<'_>) -> StitchResult<FunSpec> {
+    let body = emit_method_body(&plan)?;
+    let op = plan.op;
+    let method_name = &plan.method_name;
     let mut fb = FunSpec::builder(method_name);
 
     // Doc comment
@@ -601,33 +587,28 @@ fn build_operation_fun(struct_name: &str, plan: &OpPlan<'_>) -> StitchResult<Fun
     )?);
 
     // Parameters: ctx context.Context, then path/query/header params, then body
-    let context_ty = TypeName::importable("context", "Context");
+    let context_ty = TypeName::qualified("context", "Context");
     fb = fb.add_param(ParameterSpec::new("ctx", context_ty)?);
 
     for p in plan
         .path_params
-        .iter()
-        .chain(&plan.query_params)
-        .chain(&plan.header_params)
+        .into_iter()
+        .chain(plan.query_params)
+        .chain(plan.header_params)
     {
-        let type_name = TypeName::raw(&p.go_type);
-        fb = fb.add_param(ParameterSpec::new(&p.var_name, type_name)?);
+        fb = fb.add_param(ParameterSpec::new(&p.var_name, p.go_type)?);
     }
-    if let Some(body) = &plan.body {
-        let type_name = TypeName::raw(&body.go_type);
-        fb = fb.add_param(ParameterSpec::new(&body.var_name, type_name)?);
+    if let Some(input) = plan.body {
+        fb = fb.add_param(ParameterSpec::new(&input.var_name, input.go_type)?);
     }
 
     // Return slots stay structured so sigil-stitch can lower imports and aliases.
     fb = fb.returns(vec![
-        TypeName::pointer(TypeName::primitive(response_type)),
+        TypeName::pointer(TypeName::primitive(&plan.response_type)),
         TypeName::primitive("error"),
     ]);
 
-    // Body
-    fb = fb.body(emit_method_body(plan)?);
-
-    fb.build()
+    fb.body(body).build()
 }
 
 // ---------------------------------------------------------------------------
@@ -652,13 +633,18 @@ struct OpPlan<'a> {
 struct ParamBinding<'a> {
     param: &'a IrParameter,
     var_name: String,
-    go_type: String,
-    is_pointer: bool,
+    go_type: TypeName,
+}
+
+impl ParamBinding<'_> {
+    fn is_pointer(&self) -> bool {
+        matches!(self.go_type, TypeName::Pointer(_))
+    }
 }
 
 struct BodyBinding {
     var_name: String,
-    go_type: String,
+    go_type: TypeName,
     media_type: String,
     encoding: BodyEncoding,
     multipart_parts: Option<Vec<MultipartPart>>,
@@ -695,35 +681,44 @@ enum ResponseDecoding {
 struct TypedResponse {
     status: String,
     field_name: String,
-    go_type: String,
+    go_type: TypeName,
     decoding: ResponseDecoding,
+}
+
+impl TypedResponse {
+    /// A pointer field receives the address of the decoded value. Map and
+    /// slice fields receive the value directly, including a nil payload.
+    fn payload_type(&self) -> (&TypeName, bool) {
+        match &self.go_type {
+            TypeName::Pointer(inner) => (inner, true),
+            ty => (ty, false),
+        }
+    }
 }
 
 fn plan_operation<'a>(
     op: &'a IrOperation,
     ir: &IrSpec,
     request_inputs: &RequestInputPlan,
+    models: ModelTypes<'_>,
 ) -> OpPlan<'a> {
     let op_id = sanitize_operation_id(&op.operation_id, &op.method, &op.path);
     let method_name = op_id.to_pascal_case();
     let response_type = format!("{method_name}Response");
     let error_type = format!("{method_name}Error");
 
-    let mut used_names: HashSet<String> = HashSet::new();
-    used_names.insert("ctx".to_string());
-    used_names.insert("a".to_string());
+    let mut used_names = HashSet::new();
 
     let mut path_params = Vec::new();
     let mut query_params = Vec::new();
     let mut header_params = Vec::new();
     for p in &op.parameters {
         let var_name = unique_name(&go_ident(&p.name), &mut used_names);
-        let (go_type, is_pointer) = param_go_type(p);
+        let ty = models.resolve(&p.type_expr);
         let binding = ParamBinding {
             param: p,
             var_name,
-            go_type,
-            is_pointer,
+            go_type: if p.required { ty } else { nilable(ty) },
         };
         match p.location {
             ParameterLocation::Path => path_params.push(binding),
@@ -736,19 +731,19 @@ fn plan_operation<'a>(
     let body = op
         .request_body
         .as_ref()
-        .and_then(|b| plan_body(op, b, ir, request_inputs, &mut used_names));
+        .and_then(|b| plan_body(op, b, ir, request_inputs, &mut used_names, models));
 
     let typed_responses = op
         .responses
         .iter()
         .filter(|r| is_success_status(&r.status))
-        .filter_map(plan_response)
+        .filter_map(|r| plan_response(r, models))
         .collect();
     let error_responses = op
         .responses
         .iter()
         .filter(|r| !is_success_status(&r.status))
-        .map(plan_error_response)
+        .map(|r| plan_error_response(r, models))
         .collect();
     let success_headers = collect_response_headers(
         op.responses
@@ -785,23 +780,21 @@ fn plan_body(
     ir: &IrSpec,
     request_inputs: &RequestInputPlan,
     used_names: &mut HashSet<String>,
+    models: ModelTypes<'_>,
 ) -> Option<BodyBinding> {
     let (media_type, t) = pick_body_content(b)?;
     let encoding = body_encoding(&media_type);
     let base_ty = match encoding {
-        BodyEncoding::TextPlain => "string".to_string(),
-        BodyEncoding::OctetStream => "[]byte".to_string(),
+        BodyEncoding::TextPlain => TypeName::primitive("string"),
+        BodyEncoding::OctetStream => TypeName::slice(TypeName::primitive("byte")),
         BodyEncoding::Multipart => request_input_for_operation(request_inputs, op, &media_type)
-            .map(|input| format!("models.{}", input.name.to_pascal_case()))
-            .unwrap_or_else(|| go_type_str(&t)),
-        _ => go_type_str(&t),
+            .map(|input| models.named(&input.name))
+            .unwrap_or_else(|| models.resolve(&t)),
+        BodyEncoding::Json
+        | BodyEncoding::FormUrlEncoded
+        | BodyEncoding::Xml
+        | BodyEncoding::Other => models.resolve(&t),
     };
-    let go_type =
-        if base_ty.starts_with('[') || base_ty.starts_with("map[") || base_ty.starts_with('*') {
-            base_ty
-        } else {
-            format!("*{base_ty}")
-        };
     let var_name = unique_name("body", used_names);
     let multipart_parts = if media_type_base(&media_type) == "multipart/form-data" {
         multipart_parts_for(b, &media_type, ir)
@@ -810,49 +803,39 @@ fn plan_body(
     };
     Some(BodyBinding {
         var_name,
-        go_type,
+        go_type: nilable(base_ty),
         media_type,
         encoding,
         multipart_parts,
     })
 }
 
-fn plan_response(r: &IrResponse) -> Option<TypedResponse> {
+fn plan_response(r: &IrResponse, models: ModelTypes<'_>) -> Option<TypedResponse> {
     let (media_type, t) = pick_response_content(r)?;
     let decoding = response_decoding(&media_type);
-    let go_type = match decoding {
-        ResponseDecoding::Json => go_type_str(&t),
-        ResponseDecoding::Text => "string".to_string(),
-        ResponseDecoding::Bytes => "[]byte".to_string(),
-    };
     Some(TypedResponse {
         status: r.status.clone(),
         field_name: response_field_name(&r.status),
-        go_type,
+        go_type: response_type(decoding, &t, models),
         decoding,
     })
 }
 
-fn plan_error_response(r: &IrResponse) -> TypedResponse {
+fn plan_error_response(r: &IrResponse, models: ModelTypes<'_>) -> TypedResponse {
     match pick_response_content(r) {
         Some((media_type, t)) => {
             let decoding = response_decoding(&media_type);
-            let go_type = match decoding {
-                ResponseDecoding::Json => go_type_str(&t),
-                ResponseDecoding::Text => "string".to_string(),
-                ResponseDecoding::Bytes => "[]byte".to_string(),
-            };
             TypedResponse {
                 status: r.status.clone(),
                 field_name: response_variant_name(&r.status),
-                go_type,
+                go_type: response_type(decoding, &t, models),
                 decoding,
             }
         }
         None => TypedResponse {
             status: r.status.clone(),
             field_name: response_variant_name(&r.status),
-            go_type: "struct{}".to_string(),
+            go_type: TypeName::slice(TypeName::primitive("byte")),
             decoding: ResponseDecoding::Bytes,
         },
     }
@@ -865,18 +848,40 @@ fn is_success_status(status: &str) -> bool {
         || status.eq_ignore_ascii_case("2XX")
 }
 
-fn param_go_type(p: &IrParameter) -> (String, bool) {
-    let base = go_type_str(&p.type_expr);
-    if p.required || base.starts_with('*') || base.starts_with('[') || base.starts_with("map[") {
-        let pointer = base.starts_with('*');
-        (base, pointer)
-    } else {
-        (format!("*{base}"), true)
+fn response_type(decoding: ResponseDecoding, t: &IrTypeExpr, models: ModelTypes<'_>) -> TypeName {
+    match decoding {
+        ResponseDecoding::Json => nilable(models.resolve(t)),
+        ResponseDecoding::Text => TypeName::pointer(TypeName::primitive("string")),
+        ResponseDecoding::Bytes => TypeName::slice(TypeName::primitive("byte")),
+    }
+}
+
+/// Slices, maps and explicit pointers already represent absence in Go.
+fn nilable(ty: TypeName) -> TypeName {
+    match ty {
+        TypeName::Slice(_) | TypeName::Map { .. } | TypeName::Pointer(_) => ty,
+        _ => TypeName::pointer(ty),
     }
 }
 
 fn unique_name(desired: &str, used: &mut HashSet<String>) -> String {
-    if used.insert(desired.to_string()) {
+    // Go parameters share a scope with the receiver and bindings introduced by :=.
+    // The array conversion closure also reads its input after declaring parts.
+    let local = matches!(
+        desired,
+        "a" | "ctx"
+            | "path"
+            | "query"
+            | "req"
+            | "err"
+            | "bodyReader"
+            | "multipartContentType"
+            | "httpResp"
+            | "resp"
+            | "responseBody"
+            | "parts"
+    );
+    if !local && used.insert(desired.to_string()) {
         return desired.to_string();
     }
     for i in 2..=u32::MAX {
@@ -909,7 +914,7 @@ fn emit_method_body(plan: &OpPlan<'_>) -> StitchResult<CodeBlock> {
     cb.add_code(path_init(&op.path)?);
     for p in path_params {
         let placeholder = format!("{{{}}}", p.param.name);
-        let value_expr = deref_if_pointer(&p.var_name, p.is_pointer);
+        let value_expr = deref_if_pointer(&p.var_name, p.is_pointer());
         let stringified = render_value_as_string(&value_expr, &p.param.type_expr);
         cb.add_code(path_replace(&placeholder, &stringified)?);
     }
@@ -919,10 +924,10 @@ fn emit_method_body(plan: &OpPlan<'_>) -> StitchResult<CodeBlock> {
     if has_query {
         cb.add_code(query_init()?);
         for p in query_params {
-            let value_expr = deref_if_pointer(&p.var_name, p.is_pointer);
+            let value_expr = deref_if_pointer(&p.var_name, p.is_pointer());
             let stringified = render_value_as_string(&value_expr, &p.param.type_expr);
             cb.add_code(query_set_guarded(
-                p.param.required || !p.is_pointer,
+                p.param.required || !p.is_pointer(),
                 &p.var_name,
                 &p.param.name,
                 &stringified,
@@ -979,10 +984,10 @@ fn emit_method_body(plan: &OpPlan<'_>) -> StitchResult<CodeBlock> {
     cb.add_code(return_nil_err()?);
     cb.end_control_flow();
     for p in header_params {
-        let value_expr = deref_if_pointer(&p.var_name, p.is_pointer);
+        let value_expr = deref_if_pointer(&p.var_name, p.is_pointer());
         let stringified = render_value_as_string(&value_expr, &p.param.type_expr);
         cb.add_code(set_header_guarded(
-            p.param.required || !p.is_pointer,
+            p.param.required || !p.is_pointer(),
             &p.var_name,
             &go_string_literal(&p.param.name),
             &stringified,
@@ -1046,10 +1051,7 @@ fn emit_method_body(plan: &OpPlan<'_>) -> StitchResult<CodeBlock> {
             })?;
             cb.add(&format!("case {code}:"), ());
             cb.add_line();
-            cb.add(
-                "%L",
-                emit_decode_into_from_bytes(&tr.field_name, &tr.go_type, tr.decoding),
-            );
+            cb.add_code(emit_decode_into_from_bytes(tr)?);
         }
         cb.add("default:", ());
         cb.add_line();
@@ -1063,10 +1065,7 @@ fn emit_method_body(plan: &OpPlan<'_>) -> StitchResult<CodeBlock> {
                 ),
                 (),
             );
-            cb.add(
-                "%L",
-                emit_decode_into_from_bytes(&tr.field_name, &tr.go_type, tr.decoding),
-            );
+            cb.add_code(emit_decode_into_from_bytes(tr)?);
             cb.end_control_flow();
         }
         cb.add("%<", ());
@@ -1582,80 +1581,71 @@ fn return_unsupported_multipart_part_error() -> CodeBlock {
     .expect("unsupported multipart part error builds")
 }
 
-fn emit_decode_into_from_bytes(field: &str, go_ty: &str, decoding: ResponseDecoding) -> CodeBlock {
-    let (elem_ty, assignment) = if go_ty.starts_with('[') || go_ty.starts_with("map[") {
-        (go_ty.to_string(), format!("resp.{field} = payload"))
-    } else {
-        (
-            go_ty.trim_start_matches('*').to_string(),
-            format!("resp.{field} = &payload"),
-        )
-    };
-    match decoding {
+fn emit_decode_into_from_bytes(
+    tr: &TypedResponse,
+) -> Result<CodeBlock, sigil_stitch::error::SigilStitchError> {
+    let field = tr.field_name.as_str();
+    let (elem_ty, by_address) = tr.payload_type();
+    match tr.decoding {
         ResponseDecoding::Json => sigil_quote!(GoLang {
             $>
-            var $L("payload @{elem_ty}")
+            var payload $T(elem_ty.clone())
             if err := json.Unmarshal(responseBody, &payload); err != nil {
                 return nil, fmt.Errorf("decode response: %w", err)
             }
-            $L(assignment)
+            $if(by_address) {
+                resp.$N(field) = &payload
+            } $else {
+                resp.$N(field) = payload
+            }
             $<
-        })
-        .expect("decode JSON body builds"),
+        }),
         ResponseDecoding::Text => sigil_quote!(GoLang {
             $>
             payload := string(responseBody)
-            $L(assignment)
+            resp.$N(field) = &payload
             $<
-        })
-        .expect("decode text body builds"),
+        }),
         ResponseDecoding::Bytes => sigil_quote!(GoLang {
             $>
             payload := append([]byte(nil), responseBody...)
-            $L(assignment)
+            resp.$N(field) = payload
             $<
-        })
-        .expect("decode bytes body builds"),
+        }),
     }
 }
 
-fn go_error_body_helper(detail_name: &str, go_ty: &str, decoding: ResponseDecoding) -> CodeBlock {
-    match decoding {
+fn go_error_body_helper(
+    detail_name: &str,
+    tr: &TypedResponse,
+) -> Result<CodeBlock, sigil_stitch::error::SigilStitchError> {
+    match tr.decoding {
         ResponseDecoding::Json => {
-            let elem_ty = go_ty.trim_start_matches('*').to_string();
-            let return_ty = if go_ty.starts_with('[') || go_ty.starts_with("map[") {
-                go_ty.to_string()
-            } else {
-                format!("*{elem_ty}")
-            };
-            let success_return = if go_ty.starts_with('[') || go_ty.starts_with("map[") {
-                "return value, nil".to_string()
-            } else {
-                "return &value, nil".to_string()
-            };
+            let (elem_ty, by_address) = tr.payload_type();
             sigil_quote!(GoLang {
-                func (d *$L(detail_name)) Body() ($L(return_ty), error) {
-                    var value $L(elem_ty)
+                func (d *$N(detail_name)) Body() ($T(tr.go_type.clone()), error) {
+                    var value $T(elem_ty.clone())
                     if err := json.Unmarshal(d.RawBody, &value); err != nil {
                         return nil, err
                     }
-                    $L(success_return)
+                    $if(by_address) {
+                        return &value, nil
+                    } $else {
+                        return value, nil
+                    }
                 }
             })
-            .expect("go JSON error body helper builds")
         }
         ResponseDecoding::Text => sigil_quote!(GoLang {
-            func (d *$L(detail_name)) Body() string {
+            func (d *$N(detail_name)) Body() string {
                 return string(d.RawBody)
             }
-        })
-        .expect("go text error body helper builds"),
+        }),
         ResponseDecoding::Bytes => sigil_quote!(GoLang {
-            func (d *$L(detail_name)) Body() []byte {
+            func (d *$N(detail_name)) Body() []byte {
                 return append([]byte(nil), d.RawBody...)
             }
-        })
-        .expect("go bytes error body helper builds"),
+        }),
     }
 }
 
@@ -1664,18 +1654,6 @@ fn deref_if_pointer(var: &str, is_pointer: bool) -> String {
         format!("*{var}")
     } else {
         var.to_string()
-    }
-}
-
-// ---------------------------------------------------------------------------
-// TypeName builder for response struct fields
-// ---------------------------------------------------------------------------
-
-fn pointerize_type_name(go_ty: &str) -> TypeName {
-    if go_ty.starts_with('[') || go_ty.starts_with('*') || go_ty.starts_with("map[") {
-        TypeName::raw(go_ty)
-    } else {
-        TypeName::pointer(TypeName::raw(go_ty))
     }
 }
 
@@ -1850,14 +1828,15 @@ fn go_string_literal(value: &str) -> String {
 // ---------------------------------------------------------------------------
 
 fn go_ident(name: &str) -> String {
-    let camel = name.to_lower_camel_case();
-    if camel.is_empty() {
-        return "arg".to_string();
-    }
+    let camel = camel_stem(name);
+    // A parameter must not hide a package or predeclared name used in the method body.
     match camel.as_str() {
         "type" | "func" | "var" | "const" | "map" | "range" | "select" | "case" | "default"
         | "chan" | "go" | "if" | "else" | "for" | "return" | "break" | "continue" | "switch"
-        | "interface" | "struct" | "package" | "import" | "fallthrough" | "goto" | "defer" => {
+        | "interface" | "struct" | "package" | "import" | "fallthrough" | "goto" | "defer"
+        | "io" | "fmt" | "json" | "models" | "url" | "strconv" | "mime" | "multipart"
+        | "textproto" | "bytes" | "strings" | "nil" | "append" | "make" | "len" | "string"
+        | "byte" | "int" | "int32" | "int64" | "bool" | "float32" | "float64" | "any" => {
             format!("{camel}_")
         }
         _ => camel,
@@ -1915,47 +1894,6 @@ fn render_value_as_string(value_expr: &str, t: &IrTypeExpr) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Type-expr -> Go type
-// ---------------------------------------------------------------------------
-
-fn go_type_str(expr: &IrTypeExpr) -> String {
-    match expr {
-        IrTypeExpr::ScalarEnum { representation, .. } => go_type_str(representation),
-        IrTypeExpr::Named(name) => format!("models.{}", name.to_pascal_case()),
-        IrTypeExpr::Primitive(p) => go_primitive(p).to_string(),
-        IrTypeExpr::Array(inner) => format!("[]{}", go_type_str(inner)),
-        IrTypeExpr::Map(inner) => format!("map[string]{}", go_type_str(inner)),
-        IrTypeExpr::Nullable(inner) => format!("*{}", go_type_str(inner)),
-        IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => "string".to_string(),
-        IrTypeExpr::Union(_) => "any".to_string(),
-        IrTypeExpr::Any => "any".to_string(),
-    }
-}
-
-fn go_primitive(p: &IrPrimitive) -> &'static str {
-    match p {
-        IrPrimitive::String
-        | IrPrimitive::Date
-        | IrPrimitive::DateTime
-        | IrPrimitive::Uuid
-        | IrPrimitive::StringWithFormat(_) => "string",
-        IrPrimitive::Binary => "[]byte",
-        IrPrimitive::Integer => "int",
-        IrPrimitive::IntegerWithFormat(format) => match format.as_str() {
-            "int32" => "int32",
-            "int64" => "int64",
-            _ => "int",
-        },
-        IrPrimitive::Number => "float64",
-        IrPrimitive::NumberWithFormat(format) => match format.as_str() {
-            "float" => "float32",
-            _ => "float64",
-        },
-        IrPrimitive::Boolean => "bool",
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Misc
 // ---------------------------------------------------------------------------
 
@@ -1968,4 +1906,157 @@ fn sanitize_operation_id(op_id: &str, method: &str, path: &str) -> String {
         .map(|c| if c.is_alphanumeric() { c } else { '_' })
         .collect();
     format!("{method}_{path_part}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_inputs_preserve_nested_model_and_binary_types() {
+        let models = ModelTypes::Imported("sdk.example/v2/models");
+        let named = IrTypeExpr::Named("item_key".into());
+        let nullable = IrTypeExpr::Nullable(Box::new(named));
+        let item = TypeName::pointer(TypeName::importable("sdk.example/v2/models", "ItemKey"));
+        assert_eq!(nilable(models.resolve(&nullable)), item);
+
+        let groups = IrTypeExpr::Map(Box::new(IrTypeExpr::Array(Box::new(nullable))));
+        assert_eq!(
+            nilable(models.resolve(&groups)),
+            TypeName::map(TypeName::primitive("string"), TypeName::slice(item))
+        );
+        assert_eq!(
+            nilable(models.resolve(&IrTypeExpr::Primitive(IrPrimitive::Binary))),
+            TypeName::slice(TypeName::primitive("byte"))
+        );
+    }
+
+    #[test]
+    fn parameter_only_model_import_is_collected_from_the_signature() {
+        let source = r#"openapi: 3.1.0
+info: {title: Filters, version: '1'}
+paths:
+  /items:
+    get:
+      operationId: list
+      parameters:
+        - {in: query, name: mode, schema: {$ref: '#/components/schemas/Mode'}}
+      responses: {'204': {description: OK}}
+components:
+  schemas:
+    Mode: {type: string, enum: [recent, all]}
+"#;
+        let ir =
+            crate::ir::lower::lower(crate::parser::parse_content_yaml(source).unwrap()).unwrap();
+        let files =
+            generate_api_files(&ir, "sdk.example/v2", "", &RequestInputPlan::empty()).unwrap();
+        let api = &files[0].content;
+        for expected in [
+            r#""sdk.example/v2/models""#,
+            "func (a *DefaultAPI) List(ctx context.Context, mode *models.Mode) (*ListResponse, error) {",
+            "if mode != nil {",
+            r#"query.Set("mode", string(*mode))"#,
+        ] {
+            assert!(
+                api.lines().any(|line| line.trim() == expected),
+                "{expected}\n{api}"
+            );
+        }
+    }
+
+    #[test]
+    fn go_package_qualifiers_disambiguate_matching_exported_names() {
+        let source = r#"openapi: 3.1.0
+info: {title: Names, version: '1'}
+paths:
+  /items:
+    post:
+      operationId: send
+      requestBody:
+        content:
+          application/json:
+            schema: {type: array, items: {$ref: '#/components/schemas/Client'}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: {$ref: '#/components/schemas/Response'}}
+        '400':
+          description: Invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Context'}
+components:
+  schemas:
+    Client: {type: string}
+    Response: {type: string}
+    Context: {type: string}
+"#;
+        let ir =
+            crate::ir::lower::lower(crate::parser::parse_content_yaml(source).unwrap()).unwrap();
+        let files =
+            generate_api_files(&ir, "sdk.example/v2", "", &RequestInputPlan::empty()).unwrap();
+        let api = &files[0].content;
+        assert_eq!(api.matches("\"sdk.example/v2/models\"").count(), 1, "{api}");
+        for expected in [
+            r#""sdk.example/v2/models""#,
+            r#""sdk.example/v2/runtime""#,
+            "client *runtime.Client",
+            "Raw *http.Response",
+            "func (a *DefaultAPI) Send(ctx context.Context, body []models.Client) (*SendResponse, error) {",
+            "Status200 map[string]models.Response",
+            "var payload map[string]models.Response",
+            "resp.Status200 = payload",
+            "func (d *SendBadRequest) Body() (*models.Context, error) {",
+            "var value models.Context",
+        ] {
+            assert!(
+                api.lines().any(|line| line.trim() == expected),
+                "{expected}\n{api}"
+            );
+        }
+    }
+
+    #[test]
+    fn operation_parameters_keep_wire_keys_and_avoid_request_bindings() {
+        let source = r#"openapi: 3.1.0
+info: {title: Parameters, version: '1'}
+paths:
+  /lookup/{2fa}:
+    post:
+      operationId: lookup
+      parameters:
+        - {in: path, name: 2fa, required: true, schema: {type: string}}
+        - {in: query, name: arg2fa, schema: {type: string}}
+        - {in: query, name: query, schema: {type: string}}
+        - {in: query, name: url, schema: {type: string}}
+        - {in: query, name: type, schema: {type: string}}
+        - {in: query, name: body, schema: {type: string}}
+        - {in: header, name: req, schema: {type: string}}
+      requestBody:
+        content: {application/json: {schema: {type: string}}}
+      responses: {'204': {description: OK}}
+"#;
+        let ir =
+            crate::ir::lower::lower(crate::parser::parse_content_yaml(source).unwrap()).unwrap();
+        let files =
+            generate_api_files(&ir, "example.com/sdk", "", &RequestInputPlan::empty()).unwrap();
+        let api = &files[0].content;
+        for expected in [
+            r#"path = strings.Replace(path, "{2fa}", arg2fa, 1)"#,
+            r#"query.Set("arg2fa", *arg2fa2)"#,
+            r#"query.Set("query", *query2)"#,
+            r#"query.Set("url", *url_)"#,
+            r#"query.Set("type", *type_)"#,
+            r#"query.Set("body", *body)"#,
+            r#"req.Header.Set("req", *req2)"#,
+            "buf, err := json.Marshal(body2)",
+        ] {
+            assert!(
+                api.lines().any(|line| line.trim() == expected),
+                "{expected}\n{api}"
+            );
+        }
+    }
 }

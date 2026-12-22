@@ -3,6 +3,7 @@ all         typed-error-responses          typed-error-responses.yaml           
 all         rust-error-payload-shapes       rust-error-payload-shapes.yaml         standard
 all         nested-nullable                 nested-nullable.yaml                   standard
 all         rust-model-fields               rust-model-fields.yaml                 standard  crate_name=rust-model-fields
+all         rust-request-parameters         rust-request-parameters.yaml           standard  crate_name=rust-request-parameters
 all         rust-ordered-maps               rust-ordered-maps.yaml                 ordered-maps
 all         rust-btree-maps                 rust-ordered-maps.yaml                 ordered-maps  crate_name=rust-btree-maps map_type=btreemap
 all         union-selection                 union-selection.yaml                   standard

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::codegen::traits::file_writer::FileInfo;
+use crate::generators::jvm::{gson_arguments, operation_locals};
 use crate::generators::multipart::{MultipartValueEncoding, multipart_parts_for_request_body};
 use crate::generators::request_inputs::{RequestInputPlan, request_input_for_operation};
 use crate::generators::response_headers::{
@@ -10,7 +11,7 @@ use crate::generators::response_headers::{
 use crate::generators::response_names::{
     response_entry_name as response_variant_name, response_match_rank,
 };
-use crate::generators::{ArtifactKind, GeneratorError};
+use crate::generators::{ArtifactKind, GeneratorError, type_application};
 use crate::ir::types::{
     IrOperation, IrParameter, IrRequestBody, IrResponse, IrSpec, IrTypeExpr, ParameterLocation,
 };
@@ -19,6 +20,7 @@ use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::lang::kotlin::Kotlin;
 use sigil_stitch::prelude::*;
 
+use super::sigil_emit::kotlin_http_type;
 use super::util::{
     kt_decl_name, kt_param_name, kt_ref, kt_type_str, render_value_as_string,
     sanitize_operation_id, unique_name,
@@ -89,7 +91,7 @@ fn emit_api_file(
         plan.error_responses.iter().any(|response| {
             matches!(
                 response.decoding,
-                ResponseDecoding::Json | ResponseDecoding::Text
+                ResponseDecoding::Json(_) | ResponseDecoding::Text
             )
         })
     });
@@ -103,7 +105,6 @@ fn emit_api_file(
             &format!("{package_name}.runtime"),
             "ApiException",
         ))
-        .add_import(ImportSpec::named("com.google.gson", "Gson"))
         .add_import(ImportSpec::named("com.google.gson.reflect", "TypeToken"))
         .add_import(ImportSpec::named("okhttp3", "Response"));
     if has_models {
@@ -152,18 +153,19 @@ fn emit_api_file(
 
     // Gson instance
     cls = cls.add_field(
-        FieldSpec::builder("gson", TypeName::primitive("Gson"))
+        FieldSpec::builder("gson", gson_type())
             .visibility(Visibility::Private)
             .is_readonly()
-            .initializer(CodeBlock::of("Gson()", ()).expect("gson init"))
-            .build()
-            .expect("gson field"),
+            .initializer(
+                sigil_quote!(Kotlin { $T(gson_type())() })?.__sigil_trim_trailing_newline(),
+            )
+            .build()?,
     );
 
     // Response data classes + methods
     for plan in &plans {
         fb = fb.add_type(build_response_class(plan));
-        fb = fb.add_code(build_error_types_block(plan));
+        fb = fb.add_code(build_error_types_block(plan)?);
     }
 
     // API class with methods
@@ -215,9 +217,8 @@ fn build_response_class(plan: &OpPlan<'_>) -> TypeSpec {
         if !seen.insert(tr.field_name.clone()) {
             continue;
         }
-        let nullable_type = format!("{}?", tr.kt_type);
         tb = tb.add_primary_constructor_param(
-            ParameterSpec::builder(&tr.field_name, TypeName::primitive(&nullable_type))
+            ParameterSpec::builder(&tr.field_name, tr.slot_type())
                 .is_property()
                 .default_value(CodeBlock::of("null", ()).expect("nullable default builds"))
                 .build()
@@ -252,7 +253,7 @@ fn build_kotlin_header_accessor(
         .expect("Kotlin header accessor builds")
 }
 
-fn build_error_types_block(plan: &OpPlan<'_>) -> CodeBlock {
+fn build_error_types_block(plan: &OpPlan<'_>) -> Result<CodeBlock, SigilStitchError> {
     let mut cb = CodeBlock::builder();
     let detail_interface = format!("{}Detail", plan.error_type);
     cb.add(
@@ -293,7 +294,7 @@ fn build_error_types_block(plan: &OpPlan<'_>) -> CodeBlock {
             &class_name,
             &detail_interface,
             response,
-        ));
+        )?);
     }
     let unexpected = format!("{}Unexpected", plan.method_name.to_pascal_case());
     cb.add(
@@ -302,7 +303,7 @@ fn build_error_types_block(plan: &OpPlan<'_>) -> CodeBlock {
         ),
         (),
     );
-    cb.build().expect("Kotlin error types block builds")
+    cb.build()
 }
 
 fn kotlin_header_method_name(wire_name: &str) -> String {
@@ -347,32 +348,39 @@ fn kotlin_error_detail_class(
     class_name: &str,
     detail_interface: &str,
     response: &TypedResponse,
-) -> CodeBlock {
-    let body_method = kotlin_error_body_method(response);
+) -> Result<CodeBlock, SigilStitchError> {
+    let mut cb = CodeBlock::builder();
     let text_helper = kotlin_error_text_helper(response);
-    let block = format!(
-        "class {class_name}(\n    override val statusCode: Int,\n    override val headers: okhttp3.Headers,\n    rawBodyBytes: ByteArray,\n) : {detail_interface} {{\n    private val rawBodyBytes: ByteArray = rawBodyBytes.copyOf()\n    override fun rawBody(): ByteArray = this.rawBodyBytes.copyOf()\n{text_helper}{body_method}\n}}\n\n"
+    // Kotlin's override properties in the primary constructor still need the
+    // existing class layout; keep the decoder and its imports in a nested block.
+    cb.add(
+        "class %N(\n    override val statusCode: Int,\n    override val headers: okhttp3.Headers,\n    rawBodyBytes: ByteArray,\n) : %T {\n    private val rawBodyBytes: ByteArray = rawBodyBytes.copyOf()\n    override fun rawBody(): ByteArray = this.rawBodyBytes.copyOf()\n",
+        (NameArg(class_name.into()), TypeName::primitive(detail_interface)),
     );
-    CodeBlock::of(&block, ()).expect("Kotlin error detail class builds")
+    cb.add(text_helper, ());
+    cb.add("%>", ());
+    cb.add_code(kotlin_error_body_method(response)?);
+    cb.add("%<}\n\n", ());
+    cb.build()
 }
 
 fn kotlin_error_text_helper(response: &TypedResponse) -> &'static str {
     match response.decoding {
-        ResponseDecoding::Json | ResponseDecoding::Text => {
+        ResponseDecoding::Json(_) | ResponseDecoding::Text => {
             "    private fun textBody(): String {\n        val charset = headers[\"Content-Type\"]?.toMediaTypeOrNull()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8\n        return rawBodyBytes.toString(charset)\n    }\n"
         }
         ResponseDecoding::Bytes => "",
     }
 }
 
-fn kotlin_error_body_method(response: &TypedResponse) -> String {
-    match response.decoding {
-        ResponseDecoding::Json => format!(
-            "    fun body(): {} = Gson().fromJson(textBody().ifEmpty {{ \"null\" }}, object : TypeToken<{}>() {{}}.type)",
-            response.kt_type, response.kt_type
-        ),
-        ResponseDecoding::Text => "    fun body(): String = textBody()".to_string(),
-        ResponseDecoding::Bytes => "    fun body(): ByteArray = rawBody()".to_string(),
+fn kotlin_error_body_method(response: &TypedResponse) -> Result<CodeBlock, SigilStitchError> {
+    match &response.decoding {
+        ResponseDecoding::Json(ty) => {
+            let args = kotlin_gson_arguments(ty, sigil_quote!(Kotlin { textBody() })?)?;
+            sigil_quote!(Kotlin { fun body(): $T(ty.clone()) = $T(gson_type())().fromJson($C(args)) })
+        }
+        ResponseDecoding::Text => sigil_quote!(Kotlin { fun body(): String = textBody() }),
+        ResponseDecoding::Bytes => sigil_quote!(Kotlin { fun body(): ByteArray = rawBody() }),
     }
 }
 
@@ -515,7 +523,7 @@ fn emit_method_body(plan: &OpPlan<'_>) -> Result<CodeBlock, SigilStitchError> {
     // Execute
     cb.add_code(kotlin_execute_request(plan.header_params.is_empty()));
     cb.add_line();
-    cb.add_code(kotlin_error_throw(plan));
+    cb.add_code(kotlin_error_throw(plan)?);
 
     // Response parsing
     if !plan.typed_responses.is_empty() {
@@ -535,9 +543,8 @@ fn emit_method_body(plan: &OpPlan<'_>) -> Result<CodeBlock, SigilStitchError> {
             if emitted_response_variable {
                 cb.add_line();
             }
-            let response_type = TypeName::raw(&tr.kt_type);
             cb.add_code(sigil_quote!(Kotlin {
-                var $N(tr.field_name.as_str()): $T(response_type)? = null
+                var $N(tr.field_name.as_str()): $T(tr.slot_type()) = null
             })?);
             emitted_response_variable = true;
         }
@@ -782,14 +789,30 @@ fn kotlin_raw_request_body(body_required: bool, body_var: &str, media_type: &str
     .expect("raw request body builds")
 }
 
-fn response_decode_expr(tr: &TypedResponse) -> String {
-    match tr.decoding {
-        ResponseDecoding::Json => format!(
-            "gson.fromJson<{}>(responseText.ifEmpty {{ \"null\" }}, object : TypeToken<{}>() {{}}.type)",
-            tr.kt_type, tr.kt_type
-        ),
-        ResponseDecoding::Text => "responseText".to_string(),
-        ResponseDecoding::Bytes => "responseBytes".to_string(),
+fn gson_type() -> TypeName {
+    TypeName::importable("com.google.gson", "Gson")
+}
+
+fn kotlin_gson_arguments(ty: &TypeName, source: CodeBlock) -> Result<CodeBlock, SigilStitchError> {
+    let token = type_application(
+        TypeName::importable("com.google.gson.reflect", "TypeToken"),
+        vec![ty.clone()],
+    );
+    // Kotlin quotes collapse the inline lambda padding and render `object:`.
+    // Keep just those fixed tokens literal, not the source or the type token.
+    let text = sigil_quote!(Kotlin { $C(source).ifEmpty $L("{ ")$S("null")$L(" }") })?;
+    let token = sigil_quote!(Kotlin { object $L(": ")$T(token)()$L(" {}").type })?;
+    gson_arguments(ty, text, token)
+}
+
+fn response_decode_expr(tr: &TypedResponse) -> Result<CodeBlock, SigilStitchError> {
+    match &tr.decoding {
+        ResponseDecoding::Json(ty) => {
+            let args = kotlin_gson_arguments(ty, sigil_quote!(Kotlin { responseText })?)?;
+            sigil_quote!(Kotlin { gson.fromJson<$T(ty.clone())>($C(args)) })
+        }
+        ResponseDecoding::Text => sigil_quote!(Kotlin { responseText }),
+        ResponseDecoding::Bytes => sigil_quote!(Kotlin { responseBytes }),
     }
 }
 
@@ -797,35 +820,33 @@ fn kotlin_response_decode_assignments(
     typed_responses: &[TypedResponse],
 ) -> Result<CodeBlock, SigilStitchError> {
     let mut cb = CodeBlock::builder();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut emitted_any = false;
+    let mut seen = HashSet::new();
     for tr in typed_responses {
-        if !seen.insert(tr.field_name.clone()) {
+        if !seen.insert(tr.field_name.as_str()) {
             continue;
         }
-        let guard = response_status_guard(&tr.status);
+        let guard = response_status_guard(&tr.status)?;
         let field_name = tr.field_name.as_str();
-        let deserialize_expr = response_decode_expr(tr);
-        let branch = if emitted_any {
+        let deserialize_expr = response_decode_expr(tr)?;
+        let branch = if seen.len() > 1 {
             sigil_quote!(Kotlin {
-                else if ($L(guard.as_str())) {
-                    $N(field_name) = $L(deserialize_expr.as_str())
+                else if ($C(guard)) {
+                    $N(field_name) = $C(deserialize_expr)
                 }
             })
         } else {
             sigil_quote!(Kotlin {
-                if ($L(guard.as_str())) {
-                    $N(field_name) = $L(deserialize_expr.as_str())
+                if ($C(guard)) {
+                    $N(field_name) = $C(deserialize_expr)
                 }
             })
         }?;
         cb.add_code(branch);
-        emitted_any = true;
     }
     cb.build()
 }
 
-fn kotlin_error_throw(plan: &OpPlan<'_>) -> CodeBlock {
+fn kotlin_error_throw(plan: &OpPlan<'_>) -> Result<CodeBlock, SigilStitchError> {
     let mut cb = CodeBlock::builder();
     cb.begin_control_flow("if (!response.isSuccessful)", ());
     cb.add("val responseBody = response.body", ());
@@ -862,7 +883,7 @@ fn kotlin_error_throw(plan: &OpPlan<'_>) -> CodeBlock {
         if !seen.insert(response.field_name.clone()) {
             continue;
         }
-        cb.add(&format!("{} -> ", response.status), ());
+        cb.add("%L -> ", response.status.as_str());
         cb.add_code(kotlin_error_detail_expr(plan, response));
     }
     cb.add("else -> ", ());
@@ -873,12 +894,13 @@ fn kotlin_error_throw(plan: &OpPlan<'_>) -> CodeBlock {
         .iter()
         .filter(|response| response.status.ends_with("XX"))
     {
-        let keyword = if emitted_wildcard { "else if" } else { "if" };
-        cb.add(
-            &format!("{keyword} ({}) ", wildcard_status_guard(&response.status)),
-            (),
-        );
-        cb.begin_control_flow("", ());
+        let guard = response_status_guard(&response.status)?;
+        let condition = if emitted_wildcard {
+            "else if (%L) "
+        } else {
+            "if (%L) "
+        };
+        cb.begin_control_flow(condition, guard.__sigil_trim_trailing_newline());
         cb.add_code(kotlin_error_detail_expr(plan, response));
         cb.end_control_flow();
         emitted_wildcard = true;
@@ -917,7 +939,7 @@ fn kotlin_error_throw(plan: &OpPlan<'_>) -> CodeBlock {
     ), ());
     cb.add_line();
     cb.end_control_flow();
-    cb.build().expect("Kotlin error throw builds")
+    cb.build()
 }
 
 fn kotlin_error_detail_expr(plan: &OpPlan<'_>, response: &TypedResponse) -> CodeBlock {
@@ -1012,9 +1034,8 @@ enum BodyEncoding {
     Other,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum ResponseDecoding {
-    Json,
+    Json(TypeName),
     Text,
     Bytes,
 }
@@ -1022,8 +1043,19 @@ enum ResponseDecoding {
 struct TypedResponse {
     status: String,
     field_name: String,
-    kt_type: String,
     decoding: ResponseDecoding,
+}
+
+impl TypedResponse {
+    // The result slot is absent for other statuses, even for a non-null payload.
+    fn slot_type(&self) -> TypeName {
+        TypeName::optional(match &self.decoding {
+            ResponseDecoding::Json(ty @ TypeName::Optional(_)) => return ty.clone(),
+            ResponseDecoding::Json(ty) => ty.clone(),
+            ResponseDecoding::Text => TypeName::primitive("String"),
+            ResponseDecoding::Bytes => TypeName::primitive("ByteArray"),
+        })
+    }
 }
 
 fn plan_operation<'a>(
@@ -1036,7 +1068,23 @@ fn plan_operation<'a>(
     let response_type = format!("{}Response", op_id.to_pascal_case());
     let error_type = format!("{}Exception", op_id.to_pascal_case());
 
-    let mut used_names: HashSet<String> = HashSet::new();
+    let mut typed_responses: Vec<TypedResponse> = op
+        .responses
+        .iter()
+        .filter(|r| is_success_status(&r.status))
+        .filter_map(plan_response)
+        .collect();
+    typed_responses.sort_by_key(|r| response_match_rank(&r.status));
+    let mut used_names =
+        operation_locals(op, typed_responses.iter().map(|r| r.field_name.as_str()));
+    if op.parameters.iter().any(|p| {
+        matches!(
+            p.location,
+            ParameterLocation::Header | ParameterLocation::Cookie
+        )
+    }) {
+        used_names.insert("finalRequest".into());
+    }
 
     let mut path_params = Vec::new();
     let mut query_params = Vec::new();
@@ -1066,13 +1114,6 @@ fn plan_operation<'a>(
         .as_ref()
         .and_then(|b| plan_body(op, b, ir, request_inputs, &mut used_names));
 
-    let mut typed_responses: Vec<TypedResponse> = op
-        .responses
-        .iter()
-        .filter(|r| is_success_status(&r.status))
-        .filter_map(plan_response)
-        .collect();
-    typed_responses.sort_by_key(|r| response_match_rank(&r.status));
     let error_responses = op
         .responses
         .iter()
@@ -1146,42 +1187,20 @@ fn plan_body(
 
 fn plan_response(r: &IrResponse) -> Option<TypedResponse> {
     let (media_type, t) = pick_response_content(r)?;
-    let decoding = response_decoding(&media_type);
-    let kt_type = match decoding {
-        ResponseDecoding::Json => kt_type_str(&t),
-        ResponseDecoding::Text => "String".to_string(),
-        ResponseDecoding::Bytes => "ByteArray".to_string(),
-    };
     Some(TypedResponse {
         status: r.status.clone(),
         field_name: response_field_name(&r.status),
-        kt_type,
-        decoding,
+        decoding: response_decoding(&media_type, &t),
     })
 }
 
 fn plan_error_response(r: &IrResponse) -> TypedResponse {
-    match pick_response_content(r) {
-        Some((media_type, t)) => {
-            let decoding = response_decoding(&media_type);
-            let kt_type = match decoding {
-                ResponseDecoding::Json => kt_type_str(&t),
-                ResponseDecoding::Text => "String".to_string(),
-                ResponseDecoding::Bytes => "ByteArray".to_string(),
-            };
-            TypedResponse {
-                status: r.status.clone(),
-                field_name: response_variant_name(&r.status),
-                kt_type,
-                decoding,
-            }
-        }
-        None => TypedResponse {
-            status: r.status.clone(),
-            field_name: response_variant_name(&r.status),
-            kt_type: "ByteArray".to_string(),
-            decoding: ResponseDecoding::Bytes,
-        },
+    TypedResponse {
+        status: r.status.clone(),
+        field_name: response_variant_name(&r.status),
+        decoding: pick_response_content(r).map_or(ResponseDecoding::Bytes, |(media, expr)| {
+            response_decoding(&media, &expr)
+        }),
     }
 }
 
@@ -1202,25 +1221,19 @@ fn response_field_name(status: &str) -> String {
     }
 }
 
-fn wildcard_status_guard(status: &str) -> String {
-    let upper = status.to_uppercase();
-    if upper == "4XX" {
-        "response.code in 400..499".to_string()
-    } else if upper == "5XX" {
-        "response.code in 500..599".to_string()
-    } else if upper == "2XX" {
-        "response.code in 200..299".to_string()
+fn response_status_guard(status: &str) -> Result<CodeBlock, SigilStitchError> {
+    if let Ok(code) = status.parse::<u16>() {
+        sigil_quote!(Kotlin { response.code == $L(code.to_string()) })
+    } else if status.eq_ignore_ascii_case("4XX") {
+        sigil_quote!(Kotlin { response.code in 400..499 })
+    } else if status.eq_ignore_ascii_case("5XX") {
+        sigil_quote!(Kotlin { response.code in 500..599 })
+    } else if status.eq_ignore_ascii_case("2XX") {
+        sigil_quote!(Kotlin { response.code in 200..299 })
     } else {
         // "default" or unknown wildcard: match everything (fallback response)
-        "true".to_string()
+        sigil_quote!(Kotlin { true })
     }
-}
-
-fn response_status_guard(status: &str) -> String {
-    status
-        .parse::<u16>()
-        .map(|code| format!("response.code == {code}"))
-        .unwrap_or_else(|_| wildcard_status_guard(status))
 }
 
 fn body_encoding(media_type: &str) -> BodyEncoding {
@@ -1242,10 +1255,10 @@ fn body_encoding(media_type: &str) -> BodyEncoding {
     }
 }
 
-fn response_decoding(media_type: &str) -> ResponseDecoding {
+fn response_decoding(media_type: &str, expr: &IrTypeExpr) -> ResponseDecoding {
     let base = media_type_base(media_type);
     if is_json_media_type(media_type) {
-        ResponseDecoding::Json
+        ResponseDecoding::Json(kotlin_http_type(expr))
     } else if base == "text/plain" || is_xml_media_type(media_type) {
         ResponseDecoding::Text
     } else {
@@ -1357,4 +1370,114 @@ fn multipart_parts_for(
             })
             .collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sigil_stitch::assert_rendered;
+
+    #[test]
+    fn response_dispatch_keeps_nested_types_and_non_json_branches() {
+        let json = IrTypeExpr::Map(Box::new(IrTypeExpr::Array(Box::new(IrTypeExpr::Nullable(
+            Box::new(IrTypeExpr::Named("line_item".into())),
+        )))));
+        let response = |status: &str, media_type| TypedResponse {
+            status: status.into(),
+            field_name: response_field_name(status),
+            decoding: response_decoding(media_type, &json),
+        };
+        let responses = [
+            response("201", "application/vnd.api+json"),
+            response("202", "text/plain"),
+            response("2XX", "application/octet-stream"),
+        ];
+        let block = kotlin_response_decode_assignments(&responses).unwrap();
+        assert_rendered!(
+            Kotlin::new(),
+            width = 160,
+            block,
+            r#"import com.google.gson.reflect.TypeToken
+
+if (response.code == 201) {
+    status201 = gson.fromJson<Map<String, List<LineItem?>>>(
+        responseText.ifEmpty { "null" },
+        object : TypeToken<Map<String, List<LineItem?>>>() {}.type
+    )
+}
+else if (response.code == 202) {
+    status202 = responseText
+}
+else if (response.code in 200..299) {
+    status2xx = responseBytes
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn nullable_response_slots_do_not_add_a_second_question_mark() {
+        let expr = IrTypeExpr::Nullable(Box::new(IrTypeExpr::Array(Box::new(IrTypeExpr::Any))));
+        let response = TypedResponse {
+            status: "200".into(),
+            field_name: "status200".into(),
+            decoding: response_decoding("application/json", &expr),
+        };
+        let ty = response.slot_type();
+        let decode = response_decode_expr(&response).unwrap();
+        let block = sigil_quote!(Kotlin { val item: $T(ty) = $C(decode) }).unwrap();
+        assert_rendered!(
+            Kotlin::new(),
+            width = 100,
+            block,
+            "import com.google.gson.reflect.TypeToken\n\nval item: List<Any>? = gson.fromJson<List<Any>?>(responseText.ifEmpty { \"null\" }, object : TypeToken<List<Any>?>() {}.type)\n",
+        );
+    }
+
+    #[test]
+    fn error_decoder_wraps_the_call_before_the_nullable_map() {
+        let expr = IrTypeExpr::Array(Box::new(IrTypeExpr::Nullable(Box::new(IrTypeExpr::Map(
+            Box::new(IrTypeExpr::Named("line_item".into())),
+        )))));
+        let response = TypedResponse {
+            status: "400".into(),
+            field_name: "BadRequest".into(),
+            decoding: response_decoding("application/json", &expr),
+        };
+        let block = kotlin_error_body_method(&response).unwrap();
+        assert_rendered!(
+            Kotlin::new(),
+            width = 100,
+            block,
+            r#"import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+
+fun body(): List<Map<String, LineItem>?> = Gson().fromJson(
+    textBody().ifEmpty { "null" },
+    object : TypeToken<List<Map<String, LineItem>?>>() {}.type
+)
+"#,
+        );
+    }
+
+    #[test]
+    fn error_decoder_collects_model_and_gson_imports_from_its_nested_arguments() {
+        let response = TypedResponse {
+            status: "400".into(),
+            field_name: "BadRequest".into(),
+            decoding: ResponseDecoding::Json(TypeName::importable("sdk.models", "Problem")),
+        };
+        let block = kotlin_error_body_method(&response).unwrap();
+        assert_rendered!(
+            Kotlin::new(),
+            width = 100,
+            block,
+            r#"import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import sdk.models.Problem
+
+fun body(): Problem = Gson().fromJson(textBody().ifEmpty { "null" }, object : TypeToken<Problem>() {}.type)
+"#,
+        );
+    }
 }

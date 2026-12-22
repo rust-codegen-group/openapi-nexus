@@ -167,7 +167,6 @@ fn render_websocket_runtime(backend: RustBackend) -> Result<String, SigilStitchE
         ))
         .build()?
         .render(100)?;
-    rendered.push('\n');
     rendered.push_str(HANDSHAKE_RS);
     rendered.push('\n');
     match backend {
@@ -697,6 +696,7 @@ mod tests {
                 );
                 assert!(!file.content.contains("pub enum Error"), "{file:?}");
                 assert!(!file.content.contains("pub use"), "{file:?}");
+                assert!(!file.content.contains("\n\n\n"), "{file:?}");
             }
             let client = &output
                 .iter()

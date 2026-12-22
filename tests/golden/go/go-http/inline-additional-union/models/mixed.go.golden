@@ -44,12 +44,9 @@ func (o *Mixed) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	known := map[string]bool{"label": true}
+	delete(raw, "label")
 	o.AdditionalProperties = make(map[string]MixedAdditionalProperty)
 	for k, v := range raw {
-		if known[k] {
-			continue
-		}
 		var parsed MixedAdditionalProperty
 		if err := json.Unmarshal(v, &parsed); err != nil {
 			continue

@@ -42,7 +42,7 @@ while IFS= read -r name <&3; do
       sed 's/^/    /' "$log" || true
     fi
   else
-    if (cd "$tmp" && tsc --noEmit) >>"$log" 2>&1; then
+    if (cd "$tmp" && tsc --noEmit && oxfmt --check -c "$root/scripts/oxfmt-generated.json" '**/*.ts') >>"$log" 2>&1; then
       echo "ok"
       passed=$((passed + 1))
     else

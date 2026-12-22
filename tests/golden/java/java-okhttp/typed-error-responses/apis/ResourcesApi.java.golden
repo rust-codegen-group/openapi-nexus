@@ -89,7 +89,8 @@ public class ResourcesApi {
                     detail = new CreateResourceTooManyRequests(response.code(), response.headers(), responseBytes);break;
                 default:
                     if (response.code() >= 500 && response.code() < 600) {
-                        detail = new CreateResourceServerError(response.code(), response.headers(), responseBytes);break;
+                        detail = new CreateResourceServerError(response.code(), response.headers(), responseBytes);
+                        break;
                     }
                     detail = new CreateResourceDefault(response.code(), response.headers(), responseBytes);}
             throw new CreateResourceException(response.code(), response.message(), responseText, response.headers(), responseBytes, detail);

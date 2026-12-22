@@ -1,0 +1,60 @@
+openapi: 3.1.0
+info: {title: Rust Request Parameters, version: '1.0.0'}
+paths:
+  /search:
+    get:
+      operationId: search
+      parameters:
+        - name: type
+          in: query
+          schema: {type: boolean}
+        - name: 'record"key'
+          in: query
+          required: true
+          schema: {type: string}
+        - name: 'part\number'
+          in: query
+          schema: {type: string}
+        - name: X-Rate%Limit
+          in: header
+          required: true
+          schema: {type: integer, format: int32}
+        - name: match
+          in: header
+          schema: {type: string}
+      responses:
+        '204': {description: No content}
+  /lookup/{2fa}:
+    get:
+      operationId: lookup
+      parameters:
+        - {name: 2fa, in: path, required: true, schema: {type: string}}
+        - {name: 2fa, in: query, required: true, schema: {type: string}}
+        - {name: param_2fa, in: query, required: true, schema: {type: string}}
+        - {name: path, in: query, required: true, schema: {type: string}}
+        - {name: query-parts, in: query, required: true, schema: {type: string}}
+        - {name: self, in: query, required: true, schema: {type: string}}
+        - {name: req, in: header, required: true, schema: {type: string}}
+        - {name: crate, in: header, required: true, schema: {type: string}}
+      responses:
+        '204': {description: No content}
+  /items:
+    get:
+      operationId: listItems
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: {type: array, items: {type: integer, format: int32}}
+        - name: unit%Label
+          in: query
+          schema: {type: array, items: {type: integer, format: int32}}
+        - name: X-Ids
+          in: header
+          required: true
+          schema: {type: array, items: {type: integer, format: int32}}
+        - name: X-Tags
+          in: header
+          schema: {type: array, items: {type: integer, format: int32}}
+      responses:
+        '204': {description: No content}

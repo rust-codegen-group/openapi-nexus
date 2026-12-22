@@ -6,4 +6,3 @@
 package models
 
 type Qux = any
-

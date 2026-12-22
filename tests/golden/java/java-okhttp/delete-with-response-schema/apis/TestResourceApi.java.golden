@@ -82,10 +82,12 @@ public class TestResourceApi {
             switch (response.code()) {
                 default:
                     if (response.code() >= 400 && response.code() < 500) {
-                        detail = new DeleteTestResourceClientError(response.code(), response.headers(), responseBytes);break;
+                        detail = new DeleteTestResourceClientError(response.code(), response.headers(), responseBytes);
+                        break;
                     }
                     if (response.code() >= 500 && response.code() < 600) {
-                        detail = new DeleteTestResourceServerError(response.code(), response.headers(), responseBytes);break;
+                        detail = new DeleteTestResourceServerError(response.code(), response.headers(), responseBytes);
+                        break;
                     }
                     detail = new DeleteTestResourceUnexpected(response.code(), response.headers(), responseBytes);
             }

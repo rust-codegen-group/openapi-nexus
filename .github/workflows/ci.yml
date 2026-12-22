@@ -33,6 +33,10 @@ jobs:
           components: rustfmt
       - uses: taiki-e/install-action@just
       - run: just fmt-check
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - run: just golden-python::ruff-check
 
   clippy:
     name: Clippy
@@ -194,6 +198,8 @@ jobs:
         run: |
           npm install -g typescript@7.0.2 vite-plus@1.6.0
           tsc --version
+      - if: matrix.generator == 'typescript-fetch-tsc'
+        run: npm install -g oxfmt@0.83.0
       - uses: actions/setup-go@v6
         if: matrix.generator == 'go-http'
         with:

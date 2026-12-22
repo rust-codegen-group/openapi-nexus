@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::codegen::traits::file_writer::FileInfo;
+use crate::generators::jvm::{gson_arguments, operation_locals};
 use crate::generators::multipart::{MultipartValueEncoding, multipart_parts_for_request_body};
 use crate::generators::request_inputs::{RequestInputPlan, request_input_for_operation};
 use crate::generators::response_headers::{
@@ -10,7 +11,7 @@ use crate::generators::response_headers::{
 use crate::generators::response_names::{
     response_entry_name as response_variant_name, response_match_rank,
 };
-use crate::generators::{ArtifactKind, GeneratorError};
+use crate::generators::{ArtifactKind, GeneratorError, type_application};
 use crate::ir::types::{
     IrOperation, IrParameter, IrRequestBody, IrResponse, IrSpec, IrTypeExpr, ParameterLocation,
 };
@@ -19,9 +20,10 @@ use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::lang::java::Java;
 use sigil_stitch::prelude::*;
 
+use super::sigil_emit::{api_value_type, byte_array_type};
 use super::util::{
-    build_java_getter, java_boxed_type_str, java_field_name, java_ident, java_type_str,
-    render_value_as_string, sanitize_operation_id, unique_name,
+    java_boxed_type_str, java_field_name, java_ident, java_type_str, render_value_as_string,
+    sanitize_operation_id, unique_name,
 };
 
 const RENDER_WIDTH: usize = 100;
@@ -46,7 +48,11 @@ pub fn generate_api_files(
         files.push(FileInfo::api(filename, content));
         for op in ops {
             let plan = plan_operation(op, ir, request_inputs);
-            for file in operation_support_files(&plan, package_name, header, has_models) {
+            let support = operation_support_files(&plan, package_name, header, has_models)
+                .map_err(|source| {
+                    GeneratorError::emission(ArtifactKind::Api, &plan.method_name, source)
+                })?;
+            for file in support {
                 if support_files_seen.insert(file.filename.clone()) {
                     files.push(file);
                 }
@@ -193,7 +199,7 @@ fn operation_support_files(
     package_name: &str,
     header: &str,
     has_models: bool,
-) -> Vec<FileInfo> {
+) -> Result<Vec<FileInfo>, SigilStitchError> {
     let mut files = Vec::new();
     let mut response_imports = vec![
         ImportSpec::named("java.util", "List"),
@@ -208,8 +214,8 @@ fn operation_support_files(
         package_name,
         header,
         response_imports,
-        build_response_class(plan),
-    ));
+        build_response_class(plan)?,
+    )?);
 
     let detail_interface = format!("{}Detail", plan.error_type);
     let mut detail_impl_names = Vec::new();
@@ -232,7 +238,7 @@ fn operation_support_files(
         header,
         Vec::new(),
         java_error_detail_interface(&detail_interface, &detail_impl_names),
-    ));
+    )?);
 
     files.push(java_code_file(
         &plan.error_type,
@@ -243,7 +249,7 @@ fn operation_support_files(
             ImportSpec::named("okhttp3", "Headers"),
         ],
         java_error_exception_class(&plan.error_type, &detail_interface, &plan.error_headers),
-    ));
+    )?);
 
     let mut seen = HashSet::new();
     for response in &plan.error_responses {
@@ -260,8 +266,8 @@ fn operation_support_files(
             package_name,
             header,
             error_detail_imports(package_name, has_models),
-            java_error_detail_class(&class_name, &detail_interface, response),
-        ));
+            java_error_detail_class(&class_name, &detail_interface, &response.decoding)?,
+        )?);
     }
 
     files.push(java_code_file(
@@ -270,8 +276,8 @@ fn operation_support_files(
         header,
         Vec::new(),
         java_unexpected_detail_class(&unexpected, &detail_interface),
-    ));
-    files
+    )?);
+    Ok(files)
 }
 
 fn java_type_file(
@@ -280,23 +286,15 @@ fn java_type_file(
     header: &str,
     imports: Vec<ImportSpec>,
     type_spec: TypeSpec,
-) -> FileInfo {
+) -> Result<FileInfo, SigilStitchError> {
     let filename = format!("{class_name}.java");
     let mut fb =
         FileSpec::builder_with(&filename, Java::new()).header(package_header(package_name));
     for import in imports {
         fb = fb.add_import(import);
     }
-    fb = fb.add_type(type_spec);
-    let file = fb.build().expect("Java support type file builds");
-    FileInfo::api(
-        filename,
-        format!(
-            "{header}{}",
-            file.render(RENDER_WIDTH)
-                .expect("Java support type file renders")
-        ),
-    )
+    let body = fb.add_type(type_spec).build()?.render(RENDER_WIDTH)?;
+    Ok(FileInfo::api(filename, format!("{header}{body}")))
 }
 
 fn java_code_file(
@@ -305,23 +303,15 @@ fn java_code_file(
     header: &str,
     imports: Vec<ImportSpec>,
     code: CodeBlock,
-) -> FileInfo {
+) -> Result<FileInfo, SigilStitchError> {
     let filename = format!("{class_name}.java");
     let mut fb =
         FileSpec::builder_with(&filename, Java::new()).header(package_header(package_name));
     for import in imports {
         fb = fb.add_import(import);
     }
-    fb = fb.add_code(code);
-    let file = fb.build().expect("Java support code file builds");
-    FileInfo::api(
-        filename,
-        format!(
-            "{header}{}",
-            file.render(RENDER_WIDTH)
-                .expect("Java support code file renders")
-        ),
-    )
+    let body = fb.add_code(code).build()?.render(RENDER_WIDTH)?;
+    Ok(FileInfo::api(filename, format!("{header}{body}")))
 }
 
 fn error_detail_imports(package_name: &str, has_models: bool) -> Vec<ImportSpec> {
@@ -342,7 +332,7 @@ fn error_detail_imports(package_name: &str, has_models: bool) -> Vec<ImportSpec>
 // Response class
 // ---------------------------------------------------------------------------
 
-fn build_response_class(plan: &OpPlan<'_>) -> TypeSpec {
+fn build_response_class(plan: &OpPlan<'_>) -> Result<TypeSpec, SigilStitchError> {
     let mut tb =
         TypeSpec::builder(&plan.response_type, TypeKind::Struct).visibility(Visibility::Public);
     tb = tb.doc(&format!(
@@ -350,86 +340,43 @@ fn build_response_class(plan: &OpPlan<'_>) -> TypeSpec {
         plan.response_type, plan.method_name
     ));
 
-    // Fields
-    tb = tb.add_field(
-        FieldSpec::builder("statusCode", TypeName::primitive("int"))
-            .visibility(Visibility::Private)
-            .is_readonly()
-            .build()
-            .expect("field"),
-    );
-    tb = tb.add_field(
-        FieldSpec::builder("raw", TypeName::primitive("Response"))
-            .visibility(Visibility::Private)
-            .is_readonly()
-            .build()
-            .expect("field"),
-    );
-
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut fields = vec![
+        ("statusCode", TypeName::primitive("int")),
+        ("raw", TypeName::importable("okhttp3", "Response")),
+    ];
+    let mut seen = HashSet::new();
     for tr in &plan.typed_responses {
-        if !seen.insert(tr.field_name.clone()) {
-            continue;
+        if seen.insert(tr.field_name.as_str()) {
+            fields.push((tr.field_name.as_str(), tr.decoding.value_type()));
         }
+    }
+    let mut ctor = FunSpec::builder(&plan.response_type)
+        .visibility(Visibility::Public)
+        .is_constructor();
+    for (name, ty) in &fields {
         tb = tb.add_field(
-            FieldSpec::builder(&tr.field_name, TypeName::primitive(&tr.java_type))
+            FieldSpec::builder(name, ty.clone())
                 .visibility(Visibility::Private)
                 .is_readonly()
-                .build()
-                .expect("field"),
+                .build()?,
         );
-    }
-
-    // Constructor
-    let mut ctor = FunSpec::builder(&plan.response_type);
-    ctor = ctor.visibility(Visibility::Public);
-    ctor = ctor
-        .add_param(ParameterSpec::new("statusCode", TypeName::primitive("int")).expect("param"));
-    ctor =
-        ctor.add_param(ParameterSpec::new("raw", TypeName::primitive("Response")).expect("param"));
-    let mut ctor_seen: HashSet<String> = HashSet::new();
-    for tr in &plan.typed_responses {
-        if !ctor_seen.insert(tr.field_name.clone()) {
-            continue;
-        }
-        ctor = ctor.add_param(
-            ParameterSpec::new(&tr.field_name, TypeName::primitive(&tr.java_type)).expect("param"),
-        );
-    }
-    let mut assignment_fields = Vec::new();
-    let mut body_seen: HashSet<String> = HashSet::new();
-    for tr in &plan.typed_responses {
-        if !body_seen.insert(tr.field_name.clone()) {
-            continue;
-        }
-        assignment_fields.push(tr.field_name.clone());
+        ctor = ctor.add_param(ParameterSpec::new(name, ty.clone())?);
     }
     let ctor_body = sigil_quote!(Java {
-        this.statusCode = statusCode;
-        this.raw = raw;
-        $for(field_name in &assignment_fields) {
-            this.$L(field_name.as_str()) = $L(field_name.as_str());
+        $for((name, _) in &fields) {
+            this.$N(name) = $N(name);
         }
-    })
-    .expect("ctor body");
-    ctor = ctor.body(ctor_body);
-    tb = tb.add_method(ctor.build().expect("response ctor"));
-
-    // Getters
-    tb = tb.add_method(build_java_getter("getStatusCode", "int", "statusCode"));
-    tb = tb.add_method(build_java_getter("getRaw", "Response", "raw"));
-
-    let mut getter_seen: HashSet<String> = HashSet::new();
-    for tr in &plan.typed_responses {
-        if !getter_seen.insert(tr.field_name.clone()) {
-            continue;
-        }
-        let getter_name = format!("get{}", tr.field_name.to_pascal_case());
-        tb = tb.add_method(build_java_getter(
-            &getter_name,
-            &tr.java_type,
-            &tr.field_name,
-        ));
+    })?;
+    tb = tb.add_method(ctor.body(ctor_body).build()?);
+    for (name, ty) in fields {
+        let getter_name = format!("get{}", name.to_pascal_case());
+        tb = tb.add_method(
+            FunSpec::builder(&getter_name)
+                .visibility(Visibility::Public)
+                .returns(vec![ty])
+                .body(sigil_quote!(Java { return this.$N(name); })?)
+                .build()?,
+        );
     }
     let header_method_names =
         unique_response_header_accessor_names(&plan.success_headers, |wire_name| {
@@ -443,7 +390,7 @@ fn build_response_class(plan: &OpPlan<'_>) -> TypeSpec {
         ));
     }
 
-    tb.build().expect("response class builds")
+    tb.build()
 }
 
 fn build_java_header_getter(
@@ -573,38 +520,98 @@ fn java_unexpected_detail_class(unexpected: &str, detail_interface: &str) -> Cod
 fn java_error_detail_class(
     class_name: &str,
     detail_interface: &str,
-    response: &TypedResponse,
-) -> CodeBlock {
-    let body_method = java_error_body_method(response);
-    let text_helper = java_error_text_helper(response);
-    let block = format!(
-        "public final class {class_name} implements {detail_interface} {{\n    private final int statusCode;\n    private final okhttp3.Headers headers;\n    private final byte[] rawBody;\n\n    public {class_name}(int statusCode, okhttp3.Headers headers, byte[] rawBody) {{\n        this.statusCode = statusCode;\n        this.headers = headers;\n        this.rawBody = rawBody.clone();\n    }}\n\n    public int statusCode() {{ return this.statusCode; }}\n    public okhttp3.Headers headers() {{ return this.headers; }}\n    public byte[] rawBody() {{ return this.rawBody.clone(); }}\n{text_helper}{body_method}\n}}\n"
-    );
-    CodeBlock::of(&block, ()).expect("Java error detail class builds")
-}
-
-fn java_error_text_helper(response: &TypedResponse) -> &'static str {
-    match response.decoding {
-        ResponseDecoding::Json | ResponseDecoding::Text => {
-            "\n    private String textBody() {\n        String contentTypeHeader = this.headers.get(\"Content-Type\");\n        okhttp3.MediaType contentType = contentTypeHeader != null ? okhttp3.MediaType.parse(contentTypeHeader) : null;\n        java.nio.charset.Charset charset = contentType != null ? contentType.charset(StandardCharsets.UTF_8) : StandardCharsets.UTF_8;\n        return new String(this.rawBody, charset);\n    }\n"
-        }
-        ResponseDecoding::Bytes => "",
-    }
-}
-
-fn java_error_body_method(response: &TypedResponse) -> String {
-    match response.decoding {
-        ResponseDecoding::Json => format!(
-            "    public {} body() {{\n        String text = textBody();\n        return new Gson().fromJson(text.isEmpty() ? \"null\" : text, new TypeToken<{}>() {{}}.getType());\n    }}",
-            response.java_type, response.java_type
+    decoding: &ResponseDecoding,
+) -> Result<CodeBlock, SigilStitchError> {
+    let mut class = TypeSpec::builder(class_name, TypeKind::Class)
+        .implements(TypeName::primitive(detail_interface));
+    let mut ctor = FunSpec::builder(class_name)
+        .visibility(Visibility::Public)
+        .is_constructor();
+    let members = [
+        (
+            "statusCode",
+            TypeName::primitive("int"),
+            sigil_quote!(Java { return this.statusCode; })?,
         ),
-        ResponseDecoding::Text => {
-            "    public String body() {\n        return textBody();\n    }".to_string()
-        }
-        ResponseDecoding::Bytes => {
-            "    public byte[] body() {\n        return this.rawBody.clone();\n    }".to_string()
-        }
+        (
+            "headers",
+            TypeName::qualified("okhttp3", "Headers"),
+            sigil_quote!(Java { return this.headers; })?,
+        ),
+        (
+            "rawBody",
+            byte_array_type(),
+            sigil_quote!(Java { return this.rawBody.clone(); })?,
+        ),
+    ];
+    for (name, ty, _) in &members {
+        class = class.add_field(
+            FieldSpec::builder(name, ty.clone())
+                .visibility(Visibility::Private)
+                .is_readonly()
+                .build()?,
+        );
+        ctor = ctor.add_param(ParameterSpec::new(name, ty.clone())?);
     }
+    class = class.add_method(
+        ctor.body(sigil_quote!(Java {
+            this.statusCode = statusCode;
+            this.headers = headers;
+            this.rawBody = rawBody.clone();
+        })?)
+        .build()?,
+    );
+    for (name, ty, getter) in members {
+        class = class.add_method(
+            FunSpec::builder(name)
+                .visibility(Visibility::Public)
+                .returns(vec![ty])
+                .body(getter)
+                .build()?,
+        );
+    }
+    if !matches!(decoding, ResponseDecoding::Bytes) {
+        class = class.add_method(java_error_text_helper()?);
+    }
+    let body = match decoding {
+        ResponseDecoding::Json(ty) => {
+            let gson = TypeName::importable("com.google.gson", "Gson");
+            let decode = json_decode_expr(ty, sigil_quote!(Java { new $T(gson)() })?, "text")?;
+            sigil_quote!(Java {
+                String text = textBody();
+                return $C(decode);
+            })?
+        }
+        ResponseDecoding::Text => sigil_quote!(Java { return textBody(); })?,
+        ResponseDecoding::Bytes => sigil_quote!(Java { return this.rawBody.clone(); })?,
+    };
+    class = class.add_method(
+        FunSpec::builder("body")
+            .visibility(Visibility::Public)
+            .returns(vec![decoding.value_type()])
+            .body(body)
+            .build()?,
+    );
+    // Java TypeSpec has no final-class flag in sigil-stitch 0.7.8. Only the
+    // modifiers stay outside the class so the sealed interface remains valid.
+    let declaration = class.build()?.emit(&Java::new())?;
+    sigil_quote!(Java { public final $for(part in declaration; separator = "") { $C(part) } })
+}
+
+fn java_error_text_helper() -> Result<FunSpec, SigilStitchError> {
+    let media = TypeName::qualified("okhttp3", "MediaType");
+    let charset = TypeName::qualified("java.nio.charset", "Charset");
+    let encodings = TypeName::importable("java.nio.charset", "StandardCharsets");
+    FunSpec::builder("textBody")
+        .visibility(Visibility::Private)
+        .returns(vec![TypeName::primitive("String")])
+        .body(sigil_quote!(Java {
+            String contentTypeHeader = this.headers.get("Content-Type");
+            $T(media.clone()) contentType = contentTypeHeader != null ? $T(media).parse(contentTypeHeader) : null;
+            $T(charset) charset = contentType != null ? contentType.charset($T(encodings.clone()).UTF_8) : $T(encodings).UTF_8;
+            return new String(this.rawBody, charset);
+        })?)
+        .build()
 }
 
 // ---------------------------------------------------------------------------
@@ -762,7 +769,7 @@ fn emit_method_body(plan: &OpPlan<'_>) -> Result<CodeBlock, SigilStitchError> {
             if !seen.insert(tr.field_name.clone()) {
                 continue;
             }
-            let response_type = TypeName::raw(&tr.java_type);
+            let response_type = tr.decoding.value_type();
             cb.add_code(sigil_quote!(Java {
                 $T(response_type) $N(tr.field_name.as_str()) = null;
             })?);
@@ -983,40 +990,52 @@ fn java_raw_request_body(body_required: bool, body_var: &str, media_type: &str) 
     .expect("raw request body builds")
 }
 
-fn response_decode_expr(tr: &TypedResponse) -> String {
-    match tr.decoding {
-        ResponseDecoding::Json => {
-            let type_token = format!("new TypeToken<{}>() {{}}.getType()", tr.java_type);
-            format!("gson.fromJson(responseText.isEmpty() ? \"null\" : responseText, {type_token})")
-        }
-        ResponseDecoding::Text => "responseText".to_string(),
-        ResponseDecoding::Bytes => "responseBytes".to_string(),
-    }
+fn json_decode_expr(
+    ty: &TypeName,
+    gson: CodeBlock,
+    text: &str,
+) -> Result<CodeBlock, SigilStitchError> {
+    let token = type_application(
+        TypeName::importable("com.google.gson.reflect", "TypeToken"),
+        vec![ty.clone()],
+    );
+    let source = sigil_quote!(Java { $N(text).isEmpty() ? "null" : $N(text) })?;
+    // A top-level brace group in a quote opens a control-flow block, not
+    // the anonymous subclass body of this expression.
+    let token = sigil_quote!(Java { new $T(token)() $L("{}").getType() })?;
+    let args = gson_arguments(ty, source, token)?;
+    sigil_quote!(Java { $C(gson).fromJson($C(args)) })
 }
 
 fn java_response_decode_assignments(
     typed_responses: &[TypedResponse],
 ) -> Result<CodeBlock, SigilStitchError> {
     let mut cb = CodeBlock::builder();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen = HashSet::new();
     let mut emitted_any = false;
     for tr in typed_responses {
-        if !seen.insert(tr.field_name.clone()) {
+        if !seen.insert(tr.field_name.as_str()) {
             continue;
         }
-        let guard = response_status_guard_java(&tr.status);
+        let guard = response_status_guard_java(&tr.status)?;
         let field_name = tr.field_name.as_str();
-        let deserialize_expr = response_decode_expr(tr);
+        let deserialize_expr = match &tr.decoding {
+            ResponseDecoding::Json(ty) => {
+                json_decode_expr(ty, sigil_quote!(Java { gson })?, "responseText")?
+            }
+            ResponseDecoding::Text => sigil_quote!(Java { responseText })?,
+            ResponseDecoding::Bytes => sigil_quote!(Java { responseBytes })?,
+        };
         let branch = if emitted_any {
             sigil_quote!(Java {
-                else if ($L(guard.as_str())) {
-                    $N(field_name) = $L(deserialize_expr.as_str());
+                else if ($C(guard)) {
+                    $N(field_name) = $C(deserialize_expr);
                 }
             })
         } else {
             sigil_quote!(Java {
-                if ($L(guard.as_str())) {
-                    $N(field_name) = $L(deserialize_expr.as_str());
+                if ($C(guard)) {
+                    $N(field_name) = $C(deserialize_expr);
                 }
             })
         }?;
@@ -1065,13 +1084,14 @@ fn java_error_throw(plan: &OpPlan<'_>) -> Result<CodeBlock, SigilStitchError> {
         .iter()
         .filter(|response| response.status.ends_with("XX"))
     {
-        cb.begin_control_flow(
-            &format!("if ({})", wildcard_status_guard_java(&response.status)),
-            (),
-        );
-        cb.add_code(java_error_detail_assign(plan, response));
-        cb.add("break;\n", ());
-        cb.end_control_flow();
+        let guard = response_status_guard_java(&response.status)?;
+        let assign = java_error_detail_assign(plan, response);
+        cb.add_code(sigil_quote!(Java {
+            if ($C(guard)) {
+                $C(assign)
+                break;
+            }
+        })?);
     }
     if let Some(default) = plan
         .error_responses
@@ -1191,17 +1211,25 @@ enum BodyEncoding {
     Other,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum ResponseDecoding {
-    Json,
+    Json(TypeName),
     Text,
     Bytes,
+}
+
+impl ResponseDecoding {
+    fn value_type(&self) -> TypeName {
+        match self {
+            Self::Json(ty) => ty.clone(),
+            Self::Text => TypeName::primitive("String"),
+            Self::Bytes => byte_array_type(),
+        }
+    }
 }
 
 struct TypedResponse {
     status: String,
     field_name: String,
-    java_type: String,
     decoding: ResponseDecoding,
 }
 
@@ -1215,7 +1243,23 @@ fn plan_operation<'a>(
     let response_type = format!("{}Response", op_id.to_pascal_case());
     let error_type = format!("{}Exception", op_id.to_pascal_case());
 
-    let mut used_names: HashSet<String> = HashSet::new();
+    let mut typed_responses: Vec<TypedResponse> = op
+        .responses
+        .iter()
+        .filter(|r| is_success_status(&r.status))
+        .filter_map(plan_response)
+        .collect();
+    typed_responses.sort_by_key(|r| response_match_rank(&r.status));
+    let mut used_names =
+        operation_locals(op, typed_responses.iter().map(|r| r.field_name.as_str()));
+    // Non-string arrays reference java.util.stream.Collectors in expressions.
+    if op
+        .parameters
+        .iter()
+        .any(|p| matches!(p.type_expr.representation(), IrTypeExpr::Array(_)))
+    {
+        used_names.insert("java".into());
+    }
 
     let mut path_params = Vec::new();
     let mut query_params = Vec::new();
@@ -1245,13 +1289,6 @@ fn plan_operation<'a>(
         .as_ref()
         .and_then(|b| plan_body(op, b, ir, request_inputs, &mut used_names));
 
-    let mut typed_responses: Vec<TypedResponse> = op
-        .responses
-        .iter()
-        .filter(|r| is_success_status(&r.status))
-        .filter_map(plan_response)
-        .collect();
-    typed_responses.sort_by_key(|r| response_match_rank(&r.status));
     let error_responses = op
         .responses
         .iter()
@@ -1322,42 +1359,20 @@ fn plan_body(
 
 fn plan_response(r: &IrResponse) -> Option<TypedResponse> {
     let (media_type, t) = pick_response_content(r)?;
-    let decoding = response_decoding(&media_type);
-    let java_type = match decoding {
-        ResponseDecoding::Json => java_type_str(&t),
-        ResponseDecoding::Text => "String".to_string(),
-        ResponseDecoding::Bytes => "byte[]".to_string(),
-    };
     Some(TypedResponse {
         status: r.status.clone(),
         field_name: response_field_name(&r.status),
-        java_type,
-        decoding,
+        decoding: response_decoding(&media_type, &t),
     })
 }
 
 fn plan_error_response(r: &IrResponse) -> TypedResponse {
-    match pick_response_content(r) {
-        Some((media_type, t)) => {
-            let decoding = response_decoding(&media_type);
-            let java_type = match decoding {
-                ResponseDecoding::Json => java_type_str(&t),
-                ResponseDecoding::Text => "String".to_string(),
-                ResponseDecoding::Bytes => "byte[]".to_string(),
-            };
-            TypedResponse {
-                status: r.status.clone(),
-                field_name: response_variant_name(&r.status),
-                java_type,
-                decoding,
-            }
-        }
-        None => TypedResponse {
-            status: r.status.clone(),
-            field_name: response_variant_name(&r.status),
-            java_type: "byte[]".to_string(),
-            decoding: ResponseDecoding::Bytes,
-        },
+    TypedResponse {
+        status: r.status.clone(),
+        field_name: response_variant_name(&r.status),
+        decoding: pick_response_content(r).map_or(ResponseDecoding::Bytes, |(media_type, t)| {
+            response_decoding(&media_type, &t)
+        }),
     }
 }
 
@@ -1378,25 +1393,17 @@ fn response_field_name(status: &str) -> String {
     }
 }
 
-fn wildcard_status_guard_java(status: &str) -> String {
-    let upper = status.to_uppercase();
-    if upper == "4XX" {
-        "response.code() >= 400 && response.code() < 500".to_string()
-    } else if upper == "5XX" {
-        "response.code() >= 500 && response.code() < 600".to_string()
-    } else if upper == "2XX" {
-        "response.code() >= 200 && response.code() < 300".to_string()
-    } else {
-        // "default" or unknown wildcard: match everything (fallback response)
-        "true".to_string()
+fn response_status_guard_java(status: &str) -> Result<CodeBlock, SigilStitchError> {
+    if let Ok(code) = status.parse::<u16>() {
+        return sigil_quote!(Java { response.code() == $L(code.to_string()) });
     }
-}
-
-fn response_status_guard_java(status: &str) -> String {
-    status
-        .parse::<u16>()
-        .map(|code| format!("response.code() == {code}"))
-        .unwrap_or_else(|_| wildcard_status_guard_java(status))
+    let (low, high) = match status.to_ascii_uppercase().as_str() {
+        "2XX" => ("200", "300"),
+        "4XX" => ("400", "500"),
+        "5XX" => ("500", "600"),
+        _ => return sigil_quote!(Java { true }),
+    };
+    sigil_quote!(Java { response.code() >= $L(low) && response.code() < $L(high) })
 }
 
 fn body_encoding(media_type: &str) -> BodyEncoding {
@@ -1418,10 +1425,10 @@ fn body_encoding(media_type: &str) -> BodyEncoding {
     }
 }
 
-fn response_decoding(media_type: &str) -> ResponseDecoding {
+fn response_decoding(media_type: &str, expr: &IrTypeExpr) -> ResponseDecoding {
     let base = media_type_base(media_type);
     if is_json_media_type(media_type) {
-        ResponseDecoding::Json
+        ResponseDecoding::Json(api_value_type(expr))
     } else if base == "text/plain" || is_xml_media_type(media_type) {
         ResponseDecoding::Text
     } else {
@@ -1533,4 +1540,153 @@ fn multipart_parts_for(
             })
             .collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::types::IrPrimitive;
+    use sigil_stitch::assert_rendered;
+
+    fn detail(decoding: ResponseDecoding) -> String {
+        // No explicit imports: the member types and body must carry them.
+        let class = java_error_detail_class("Failure", "FailureDetail", &decoding).unwrap();
+        FileSpec::builder_with("Failure.java", Java::new())
+            .add_code(class)
+            .build()
+            .unwrap()
+            .render(200)
+            .unwrap()
+    }
+
+    #[test]
+    fn json_detail_retains_nested_token_imports_and_decodes_only_in_body() {
+        let expr = IrTypeExpr::Map(Box::new(IrTypeExpr::Array(Box::new(
+            IrTypeExpr::Primitive(IrPrimitive::Integer),
+        ))));
+        let file = detail(response_decoding("application/problem+json", &expr));
+        assert!(
+            file.starts_with(concat!(
+                "import java.nio.charset.StandardCharsets;\n",
+                "import java.util.List;\n",
+                "import java.util.Map;\n\n",
+                "import com.google.gson.Gson;\n",
+                "import com.google.gson.reflect.TypeToken;\n\n",
+                "public final class Failure implements FailureDetail {\n",
+            )),
+            "{file}"
+        );
+        assert_eq!(file.matches(".fromJson(").count(), 1);
+        assert!(
+            file.ends_with(concat!(
+                "    public Map<String, List<Integer>> body() {\n",
+                "        String text = textBody();\n",
+                "        return new Gson().fromJson(\n",
+                "            text.isEmpty() ? \"null\" : text,\n",
+                "            new TypeToken<Map<String, List<Integer>>>() {}.getType()\n",
+                "        );\n",
+                "    }\n}\n",
+            )),
+            "{file}"
+        );
+    }
+
+    #[test]
+    fn response_assignment_wraps_the_call_before_the_nested_map() {
+        let expr = IrTypeExpr::Array(Box::new(IrTypeExpr::Map(Box::new(IrTypeExpr::Primitive(
+            IrPrimitive::Integer,
+        )))));
+        let assignment = java_response_decode_assignments(&[TypedResponse {
+            status: "200".into(),
+            field_name: "status200".into(),
+            decoding: response_decoding("application/json", &expr),
+        }])
+        .unwrap();
+        assert_rendered!(
+            Java::new(),
+            width = 100,
+            assignment,
+            r#"import java.util.List;
+import java.util.Map;
+
+import com.google.gson.reflect.TypeToken;
+
+if (response.code() == 200) {
+    status200 = gson.fromJson(
+        responseText.isEmpty() ? "null" : responseText,
+        new TypeToken<List<Map<String, Integer>>>() {}.getType()
+    );
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn binary_and_text_details_capture_bytes_without_json_decoding() {
+        let binary = detail(ResponseDecoding::Bytes);
+        let text = detail(ResponseDecoding::Text);
+        for file in [&binary, &text] {
+            assert!(file.contains("this.rawBody = rawBody.clone();"));
+            assert!(file.contains(
+                "public byte[] rawBody() {\n        return this.rawBody.clone();\n    }"
+            ));
+            assert!(!file.contains("Gson"));
+        }
+        assert!(!binary.contains("textBody"));
+        assert!(binary.ends_with(
+            "    public byte[] body() {\n        return this.rawBody.clone();\n    }\n}\n"
+        ));
+        assert!(
+            text.contains("contentType.charset(StandardCharsets.UTF_8) : StandardCharsets.UTF_8;")
+        );
+        assert!(
+            text.ends_with("    public String body() {\n        return textBody();\n    }\n}\n")
+        );
+    }
+
+    #[test]
+    fn integer_success_and_error_bodies_use_boxed_numbers_in_type_tokens() {
+        let source = r#"openapi: 3.1.0
+info: {title: Counts, version: '1'}
+paths:
+  /counts:
+    get:
+      operationId: getCounts
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {type: integer}}}}
+        '400': {description: Error, content: {application/json: {schema: {type: integer}}}}
+"#;
+        let ir =
+            crate::ir::lower::lower(crate::parser::parse_content_yaml(source).unwrap()).unwrap();
+        let inputs = RequestInputPlan::empty();
+        let plan = plan_operation(&ir.operations[0], &ir, &inputs);
+        let files = generate_api_files(&ir, "example", "", &inputs).unwrap();
+        let file = |name: &str| {
+            files
+                .iter()
+                .find(|f| f.filename == name)
+                .unwrap()
+                .content
+                .as_str()
+        };
+        assert!(file("DefaultApi.java").contains("Integer status200 = null;"));
+        let success = file("GetCountsResponse.java");
+        assert!(success.contains("private final Integer status200;"));
+        assert!(success.contains("public Integer getStatus200()"));
+        let error = file("GetCountsBadRequest.java");
+        assert!(error.contains("public Integer body() {"));
+        assert!(error.contains("new TypeToken<Integer>() {}.getType()"));
+        let assignment = java_response_decode_assignments(&plan.typed_responses).unwrap();
+        assert_rendered!(
+            Java::new(),
+            width = 200,
+            assignment,
+            concat!(
+                "import com.google.gson.reflect.TypeToken;\n\n",
+                "if (response.code() == 200) {\n",
+                "    status200 = gson.fromJson(responseText.isEmpty() ? \"null\" : responseText, new TypeToken<Integer>() {}.getType());\n",
+                "}\n",
+            )
+        );
+    }
 }

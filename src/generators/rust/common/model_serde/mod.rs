@@ -550,6 +550,8 @@ components:
             .unwrap()
             .content;
         assert!(!open_obj.contains("#[serde(flatten)]"), "{open_obj}");
+        assert!(open_obj.contains("fn visit_string<"), "{open_obj}");
+        assert!(!open_obj.contains("\n\n\n"), "{open_obj}");
         assert!(
             open_obj.contains("serialize_map(serializer, std::option::Option::Some(__len))"),
             "{open_obj}"
@@ -742,6 +744,8 @@ components:
             "{combined}"
         );
         assert!(combined.contains("fn visit_seq"), "{combined}");
+        assert!(!combined.contains("fn visit_string<"), "{combined}");
+        assert!(!combined.contains("\n\n\n"), "{combined}");
         assert!(combined.contains("self.right.c.is_missing()"), "{combined}");
         assert!(!combined.contains(".flatten()"), "{combined}");
         // The map and sequence visitors both default an absent c to Missing.

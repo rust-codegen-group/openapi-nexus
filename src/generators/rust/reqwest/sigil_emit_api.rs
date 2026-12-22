@@ -7,8 +7,8 @@ use sigil_stitch::prelude::sigil_quote;
 use crate::generators::messagepack::HttpOperation;
 use crate::generators::rust::common::emit_api::{
     BodyBinding, BodyEncoding, MultipartPart, MultipartValue, OpPlan, RequestBodyDisposition,
-    ResponseBodyBytes, RustBackendConfig, emit_request_guard, emit_request_path, render_to_string,
-    rust_string_literal, try_emit_multipart_parts,
+    ResponseBodyBytes, RustBackendConfig, emit_request_guard, emit_request_path, parameters,
+    try_emit_multipart_parts,
 };
 use crate::generators::rust::common::messagepack::{self, HttpHeaderStyle};
 use crate::generators::rust::common::transport::AdapterNames;
@@ -57,35 +57,8 @@ pub(super) fn emit_method_body_with(
         &op.path,
         path_params,
         !query_params.is_empty(),
-    ));
-
-    // Build query string
-    if !query_params.is_empty() {
-        b.add(
-            "let mut query_parts: Vec<(&str, String)> = Vec::new();\n",
-            (),
-        );
-        for p in query_params {
-            let value_expr = if p.is_optional {
-                render_to_string("v", &p.param.type_expr, false)
-            } else {
-                render_to_string(&p.var_name, &p.param.type_expr, false)
-            };
-            b.add_code(rust_query_part(
-                p.is_optional,
-                &p.var_name,
-                &p.param.name,
-                &value_expr,
-            ));
-        }
-        b.begin_control_flow("if !query_parts.is_empty()", ());
-        b.add(
-            "let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts.iter().map(|(k, v)| (*k, v.as_str()))).finish();\n",
-            (),
-        );
-        b.add("path = format!(\"{}?{}\", path, qs);\n", ());
-        b.end_control_flow();
-    }
+    )?);
+    b.add_code(parameters::append_query(query_params)?);
 
     // Build request
     let method = op.method.to_uppercase();
@@ -104,21 +77,10 @@ pub(super) fn emit_method_body_with(
         b.add_code(accept);
     }
 
-    // Headers
-    for p in header_params {
-        let header_name = rust_string_literal(&p.param.name);
-        let value_expr = if p.is_optional {
-            render_to_string("v", &p.param.type_expr, false)
-        } else {
-            render_to_string(&p.var_name, &p.param.type_expr, false)
-        };
-        b.add_code(reqwest_header_guarded(
-            p.is_optional,
-            &p.var_name,
-            &header_name,
-            &value_expr,
-        ));
-    }
+    b.add_code(parameters::headers(
+        header_params,
+        |key, value| sigil_quote!(RustLang { req = req.header($S(key), $C(value)); }),
+    )?);
 
     // Body
     if let Some(body) = body {
@@ -137,56 +99,11 @@ pub(super) fn emit_method_body_with(
     }
 
     // Send
-    b.add_code(reqwest_send());
+    b.add_code(sigil_quote!(Rust { let resp = self.client.send(req).await?; })?);
     let read_body = sigil_quote!(RustLang { resp.bytes().await.map_err(Error::Transport) })?;
     ResponseBodyBytes::Borrowed.emit_dispatch(&mut b, plan, messagepack, adapters, read_body)?;
 
     b.build()
-}
-
-fn rust_query_part(
-    is_optional: bool,
-    var_name: &str,
-    param_name: &str,
-    value_expr: &str,
-) -> CodeBlock {
-    let param_name = rust_string_literal(param_name);
-    sigil_quote!(RustLang {
-        $if(is_optional) {
-            if let Some(v) = &$L(var_name) {
-                query_parts.push(($L(param_name.as_str()), $L(value_expr)));
-            }
-        } $else {
-            query_parts.push(($L(param_name.as_str()), $L(value_expr)));
-        }
-    })
-    .expect("Rust query part builds")
-}
-
-fn reqwest_header_guarded(
-    is_optional: bool,
-    var_name: &str,
-    header_name: &str,
-    value_expr: &str,
-) -> CodeBlock {
-    sigil_quote!(RustLang {
-        $if(is_optional) {
-            if let Some(v) = &$L(var_name) {
-                req = req.header($L(header_name), $L(value_expr));
-            }
-        } $else {
-            req = req.header($L(header_name), $L(value_expr));
-        }
-    })
-    .expect("guarded reqwest header builds")
-}
-
-fn reqwest_send() -> CodeBlock {
-    let send_stmt = "let resp = self.client.send(req).await?;";
-    sigil_quote!(RustLang {
-        $L(send_stmt)
-    })
-    .expect("reqwest send builds")
 }
 
 fn emit_body(
@@ -244,14 +161,14 @@ fn form_body(body_var: &str) -> CodeBlock {
 fn xml_body(body_var: &str, media_type: &str) -> CodeBlock {
     sigil_quote!(RustLang {
         let body_xml = serde_xml_rs::to_string($L(body_var)).map_err(Error::Xml)?;
-        req = req.header("Content-Type", $L(rust_string_literal(media_type))).body(body_xml);
+        req = req.header("Content-Type", $S(media_type)).body(body_xml);
     })
     .expect("xml body builds")
 }
 
 fn text_body(body_var: &str, media_type: &str) -> CodeBlock {
     sigil_quote!(RustLang {
-        req = req.header("Content-Type", $L(rust_string_literal(media_type)));
+        req = req.header("Content-Type", $S(media_type));
         req = req.body($L(body_var).clone());
     })
     .expect("text body builds")
@@ -259,7 +176,7 @@ fn text_body(body_var: &str, media_type: &str) -> CodeBlock {
 
 fn octet_stream_body(body_var: &str, media_type: &str) -> CodeBlock {
     sigil_quote!(RustLang {
-        req = req.header("Content-Type", $L(rust_string_literal(media_type)));
+        req = req.header("Content-Type", $S(media_type));
         req = req.body($L(body_var).clone());
     })
     .expect("octet-stream body builds")
