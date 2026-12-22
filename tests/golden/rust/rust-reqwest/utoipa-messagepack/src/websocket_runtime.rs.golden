@@ -18,7 +18,6 @@ use tungstenite::protocol::Role;
 use crate::error::Error;
 use crate::runtime::client::Client;
 
-
 fn validate_handshake_response(
     status: u16,
     headers: &HeaderMap,

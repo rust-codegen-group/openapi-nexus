@@ -68,7 +68,7 @@ fn generate(
         &request_inputs,
         &values,
         backend,
-    ));
+    )?);
     let uploads = request_inputs.has_uploads();
     match backend {
         Transport::Httpx => {

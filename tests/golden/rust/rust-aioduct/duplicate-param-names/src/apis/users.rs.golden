@@ -20,6 +20,152 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> UsersApi<'a, R, C> 
         }
     }
 
+    /// GET /lookup/{2fa}
+    pub async fn lookup(
+        &self,
+        param_2fa: &str,
+        param_2fa_2: &Option<String>,
+        arg2fa: &Option<String>,
+        param_2fa_3: &Option<String>,
+        query2fa: &Option<String>,
+        x_item: &Option<String>,
+        x_item_2: &Option<String>,
+        query_x_item: &Option<String>,
+        x_item_3: &Option<String>,
+    ) -> Result<LookupResponse, Error> {
+        async {
+            let mut path = "/lookup/{2fa}".to_string();
+            path = path.replace("{2fa}", &param_2fa.to_string());
+            let mut query_parts: Vec<(&str, String)> = Vec::new();
+            if let Some(v) = &param_2fa_2 {
+                query_parts.push(("2fa", v.to_string()));
+            }
+            if let Some(v) = &arg2fa {
+                query_parts.push(("arg2fa", v.to_string()));
+            }
+            if let Some(v) = &param_2fa_3 {
+                query_parts.push(("param_2fa", v.to_string()));
+            }
+            if let Some(v) = &query2fa {
+                query_parts.push(("query2fa", v.to_string()));
+            }
+            if let Some(v) = &x_item {
+                query_parts.push(("x-item", v.to_string()));
+            }
+            if let Some(v) = &x_item_2 {
+                query_parts.push(("x_item", v.to_string()));
+            }
+            if let Some(v) = &query_x_item {
+                query_parts.push(("queryXItem", v.to_string()));
+            }
+            if !query_parts.is_empty() {
+                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts).finish();
+                path = format!("{}?{}", path, qs);
+            }
+            let mut req = self.client.get(&path)?;
+            if let Some(v) = &x_item_3 {
+                req = req.header_str("x-item", &v.to_string()).map_err(Error::from)?;
+            }
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "lookup",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let result = LookupResponse { status_code, headers: response_headers };
+            Ok(result)
+        }
+        .await.map_err(| error: Error | error.with_operation("lookup"))
+    }
+
+    /// GET /reserved
+    pub async fn reserved_names(
+        &self,
+        r#type: &Option<String>,
+        param: &Option<String>,
+        class: &Option<String>,
+        path_2: &Option<String>,
+        query: &Option<String>,
+        req_2: &Option<String>,
+        query_parts_2: &Option<String>,
+        params: &Option<String>,
+        headers: &Option<String>,
+    ) -> Result<ReservedNamesResponse, Error> {
+        async {
+            let mut path = "/reserved".to_string();
+            let mut query_parts: Vec<(&str, String)> = Vec::new();
+            if let Some(v) = &r#type {
+                query_parts.push(("type", v.to_string()));
+            }
+            if let Some(v) = &param {
+                query_parts.push(("!!!", v.to_string()));
+            }
+            if let Some(v) = &class {
+                query_parts.push(("class", v.to_string()));
+            }
+            if let Some(v) = &path_2 {
+                query_parts.push(("path", v.to_string()));
+            }
+            if let Some(v) = &query {
+                query_parts.push(("query", v.to_string()));
+            }
+            if let Some(v) = &req_2 {
+                query_parts.push(("req", v.to_string()));
+            }
+            if let Some(v) = &query_parts_2 {
+                query_parts.push(("query-parts", v.to_string()));
+            }
+            if let Some(v) = &params {
+                query_parts.push(("params", v.to_string()));
+            }
+            if !query_parts.is_empty() {
+                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts).finish();
+                path = format!("{}?{}", path, qs);
+            }
+            let mut req = self.client.get(&path)?;
+            if let Some(v) = &headers {
+                req = req.header_str("headers", &v.to_string()).map_err(Error::from)?;
+            }
+            let resp = req.send().await.map_err(Error::from)?;
+            let status_code = resp.status().as_u16();
+            let response_headers = resp.headers().clone();
+            if !(200..300).contains(&status_code) {
+                let (raw_body, body) = match resp.bytes().await.map_err(Error::from) {
+                    Ok(body_bytes) => {
+                        let body = Ok(crate::error::ErrorBody::Unexpected);
+                        (Some(body_bytes.to_vec()), body)
+                    }
+                    Err(error) => (None, Err(error)),
+                };
+                let response = crate::error::HttpFailure {
+                    operation_id: "reservedNames",
+                    status_code,
+                    headers: response_headers,
+                    raw_body,
+                    body,
+                };
+                return Err(Error::Http(Box::new(response)));
+            }
+            let result = ReservedNamesResponse { status_code, headers: response_headers };
+            Ok(result)
+        }
+        .await.map_err(| error: Error | error.with_operation("reservedNames"))
+    }
+
     /// Get user by ID with duplicate parameter names
     pub async fn get_user_by_id_duplicate(
         &self,
@@ -35,7 +181,7 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> UsersApi<'a, R, C> 
                 query_parts.push(("id", v.to_string()));
             }
             if !query_parts.is_empty() {
-                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts.iter().map(|(k, v)| (*k, v.as_str()))).finish();
+                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts).finish();
                 path = format!("{}?{}", path, qs);
             }
             let mut req = self.client.get(&path)?;
@@ -79,6 +225,20 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> UsersApi<'a, R, C> 
         }
         .await.map_err(| error: Error | error.with_operation("get_user_by_id_duplicate"))
     }
+}
+
+/// Response from `lookup`.
+#[derive(Debug)]
+pub struct LookupResponse {
+    pub status_code: u16,
+    pub headers: aioduct::HeaderMap,
+}
+
+/// Response from `reserved_names`.
+#[derive(Debug)]
+pub struct ReservedNamesResponse {
+    pub status_code: u16,
+    pub headers: aioduct::HeaderMap,
 }
 
 /// Response from `get_user_by_id_duplicate`.

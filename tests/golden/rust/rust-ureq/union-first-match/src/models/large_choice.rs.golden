@@ -16,13 +16,17 @@ impl<'de> serde::Deserialize<'de> for LargeChoice {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let names = &["revision", "second_value"];
         let fields = crate::serde_runtime::read_union_fields(
-        deserializer, names, "value does not match any member of untagged union LargeChoice", None,)?;
+            deserializer,
+            names,
+            "value does not match any member of untagged union LargeChoice",
+            None,
+        )?;
         let mut selected = None;
         if selected.is_none() && fields[0].as_ref().is_some_and(| _item | __nexus_matches_0(_item)) {
             selected = Some(0);
         }
         if selected.is_none() && fields[0].as_ref().is_some_and(| _item | __nexus_matches_3(_item))
-         && fields[1].as_ref().is_none_or(| _item | __nexus_matches_7(_item)) {
+            && fields[1].as_ref().is_none_or(| _item | __nexus_matches_7(_item)) {
             selected = Some(1);
         }
         match selected {

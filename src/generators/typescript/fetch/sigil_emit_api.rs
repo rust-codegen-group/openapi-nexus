@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::generators::multipart::{MultipartValueEncoding, multipart_parts_for_request_body};
+use crate::generators::parameter_names::camel_stem;
 use crate::generators::request_inputs::{RequestInputPlan, request_input_for_operation};
 use crate::generators::response_headers::{
     ResponseHeaderPlan, ResponseHeaderValueKind, collect_response_headers,
@@ -34,6 +35,7 @@ use crate::ir::types::{
 use heck::{ToLowerCamelCase as _, ToPascalCase as _};
 use sigil_stitch::code_block::{Arg, CodeBlock};
 use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::lang::RendererLang;
 use sigil_stitch::lang::typescript::TypeScript;
 use sigil_stitch::prelude::sigil_quote;
 use sigil_stitch::spec::field_spec::FieldSpec;
@@ -181,9 +183,10 @@ fn emit_api_file(
 
     let mut fb = FileSpec::builder_with(&format!("{}.ts", class_name), ts.clone());
 
-    // Request interfaces — one per op that has at least one parameter / body.
-    for op in ops {
-        if let Some(req_iface) = build_request_interface(op, request_inputs, plan) {
+    // The interface and every use of a request field share one allocation.
+    let requests: Vec<_> = ops.iter().map(|op| RequestFields::new(op)).collect();
+    for request in &requests {
+        if let Some(req_iface) = build_request_interface(request, request_inputs, plan) {
             fb = fb.add_type(req_iface);
         }
     }
@@ -207,7 +210,7 @@ fn emit_api_file(
     fb = fb.add_type(build_api_class(
         &class_name,
         &interface_name,
-        ops,
+        &requests,
         ir,
         property_naming_camel_case,
         plan,
@@ -333,7 +336,7 @@ fn build_error_detail_alias_block(
     let mut used = HashSet::new();
     let mut members = Vec::new();
     for resp in error_responses {
-        let kind = unique_ts_kind(&response_detail_kind(&resp.status), &mut used);
+        let kind = unique_ts_name(&response_detail_kind(&resp.status), &mut used);
         let status_ty = resp
             .status
             .parse::<u16>()
@@ -557,39 +560,25 @@ fn raw_response_members(op: &IrOperation, plan: &TypeScriptPlan<'_>) -> Vec<Type
 // ============================================================================
 
 fn build_request_interface(
-    op: &IrOperation,
+    request: &RequestFields<'_>,
     request_inputs: &RequestInputPlan,
     plan: &TypeScriptPlan<'_>,
 ) -> Option<TypeSpec> {
+    let op = request.op;
     let has_params = !op.parameters.is_empty() || op.request_body.is_some();
     if !has_params {
         return None;
     }
 
     let interface_name = request_interface_name(op);
-    let names = resolve_param_names(op);
-
     let mut tb =
         TypeSpec::builder(&interface_name, TypeKind::Interface).visibility(Visibility::Public);
 
-    for param in &op.parameters {
-        if matches!(param.location, IrParameterLocation::Cookie) {
-            continue;
-        }
-        tb = tb.add_field(build_param_field(
-            param,
-            &resolved_param(&names, param),
-            plan,
-        ));
+    for (param, name) in &request.params {
+        tb = tb.add_field(build_param_field(param, name, plan));
     }
-    if let Some(rb) = &op.request_body {
-        tb = tb.add_field(build_body_field(
-            op,
-            rb,
-            &resolved_body(&names),
-            request_inputs,
-            plan,
-        ));
+    if let Some((rb, name)) = &request.body {
+        tb = tb.add_field(build_body_field(op, rb, name, request_inputs, plan));
     }
 
     tb.build().ok()
@@ -726,7 +715,7 @@ fn api_callable_type(op: &IrOperation, return_type: TypeName) -> TypeName {
 fn build_api_class(
     class_name: &str,
     interface_name: &str,
-    ops: &[&IrOperation],
+    requests: &[RequestFields<'_>],
     ir: &IrSpec,
     property_naming_camel_case: bool,
     plan: &TypeScriptPlan<'_>,
@@ -737,9 +726,14 @@ fn build_api_class(
         .implements(TypeName::primitive(interface_name))
         .add_method(build_constructor());
 
-    for op in ops {
-        tb = tb.add_method(build_raw_method(op, ir, property_naming_camel_case, plan)?);
-        tb = tb.add_method(build_convenience_method(op, plan)?);
+    for request in requests {
+        tb = tb.add_method(build_raw_method(
+            request,
+            ir,
+            property_naming_camel_case,
+            plan,
+        )?);
+        tb = tb.add_method(build_convenience_method(request.op, plan)?);
     }
 
     tb.build()
@@ -769,11 +763,12 @@ fn build_constructor() -> FunSpec {
 // ============================================================================
 
 fn build_raw_method(
-    op: &IrOperation,
+    request: &RequestFields<'_>,
     ir: &IrSpec,
     property_naming_camel_case: bool,
     plan: &TypeScriptPlan<'_>,
 ) -> Result<FunSpec, SigilStitchError> {
+    let op = request.op;
     let method_base = op.operation_id.to_lower_camel_case();
     let method_name = format!("{}Raw", method_base);
 
@@ -785,12 +780,12 @@ fn build_raw_method(
     fb = fb.returns(vec![raw_return_type(op)]);
 
     let mut body = CodeBlock::builder();
-    emit_required_param_checks(&mut body, op, &method_name, plan)?;
-    emit_url_path(&mut body, op)?;
-    emit_query_params(&mut body, op)?;
-    emit_headers(&mut body, op)?;
-    emit_request_body(&mut body, op, ir, property_naming_camel_case, plan)?;
-    emit_make_request(&mut body, op, op.request_body.is_some());
+    emit_required_param_checks(&mut body, request, &method_name, plan)?;
+    emit_url_path(&mut body, request)?;
+    emit_query_params(&mut body, request)?;
+    emit_headers(&mut body, request)?;
+    emit_request_body(&mut body, request, ir, property_naming_camel_case, plan)?;
+    emit_make_request(&mut body, op)?;
     emit_response_handler(&mut body, op, property_naming_camel_case, plan)?;
 
     fb = fb.body(body.build()?);
@@ -798,61 +793,77 @@ fn build_raw_method(
     fb.build()
 }
 
-/// True if `s` is shaped like a JS identifier — safe to use with dot access.
-/// ES5+ permits reserved words (`class`, `if`, ...) after a dot as property
-/// names, and ESLint `dot-notation` accepts them, so shape is sufficient.
-fn is_js_identifier(s: &str) -> bool {
-    let mut chars = s.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !(first.is_ascii_alphabetic() || first == '_' || first == '$') {
-        return false;
+fn request_parameters_access(key: &str) -> Result<CodeBlock, SigilStitchError> {
+    // `$N` escapes declaration keywords. A property such as `class` must
+    // retain its spelling, so use indexed access for those names.
+    if super::codegen::is_js_identifier(key) && !TypeScript::new().reserved_words().contains(&key) {
+        sigil_quote!(TypeScript { requestParameters.$N(key) })
+    } else {
+        sigil_quote!(TypeScript { requestParameters[$S(key)] })
     }
-    chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }
 
-/// Render `requestParameters.{key}` when `key` is a valid identifier,
-/// otherwise `requestParameters['{key}']`.
-fn request_parameters_access(key: &str) -> String {
-    if is_js_identifier(key) {
-        format!("requestParameters.{key}")
+/// Group the missing-key checks within `if (...)` at the statement's indentation.
+fn missing_request_value(
+    access: CodeBlock,
+    nullable: bool,
+    indent: usize,
+) -> Result<CodeBlock, SigilStitchError> {
+    use sigil_stitch::code_node::CodeNode;
+
+    let undefined = sigil_quote!(TypeScript { $C(access.clone()) === undefined })?;
+    let condition = if nullable {
+        undefined.clone()
     } else {
-        format!("requestParameters['{key}']")
+        sigil_quote!(TypeScript { $C(undefined.clone()) || $C(access.clone()) === null })?
+    };
+    if indent + "if () {".len() + super::layout::fragment_width(&condition)? <= super::layout::WIDTH
+    {
+        return Ok(condition);
     }
+
+    // Quotes discard boundary newlines inside parentheses. Keep the predicates
+    // structured and supply only the continuation indentation here.
+    let mut group = sigil_quote!(TypeScript {})?;
+    let nodes = group.nodes_mut();
+    nodes.extend([CodeNode::Newline, CodeNode::Indent]);
+    if nullable {
+        nodes.push(CodeNode::Nested(undefined));
+    } else {
+        nodes.extend([
+            CodeNode::Nested(sigil_quote!(TypeScript { $C(undefined) || })?),
+            CodeNode::Nested(sigil_quote!(TypeScript { $C(access) === null })?),
+        ]);
+    }
+    nodes.push(CodeNode::Dedent);
+    Ok(group)
 }
 
 fn emit_required_param_checks(
     cb: &mut sigil_stitch::code_block::CodeBlockBuilder,
-    op: &IrOperation,
+    request: &RequestFields<'_>,
     method_name: &str,
     plan: &TypeScriptPlan<'_>,
 ) -> Result<(), SigilStitchError> {
-    let names = resolve_param_names(op);
-    let required_named = op
-        .parameters
+    let mut all_required = request
+        .params
         .iter()
-        .filter(|p| p.required && !matches!(p.location, IrParameterLocation::Cookie))
-        .map(|p| (resolved_param(&names, p), false))
+        .filter(|(p, _)| p.required)
+        .map(|(_, name)| (name.as_str(), false))
         .collect::<Vec<_>>();
-    let mut all_required = required_named;
-    if let Some(rb) = &op.request_body
+    if let Some((rb, name)) = &request.body
         && rb.required
     {
         let nullable = preferred_request_media_type(rb)
             .filter(|media| is_json_media_type(media))
             .and_then(|media| rb.content.get(media.as_str()))
             .is_some_and(|expr| plan.value(expr, Scope::api()).accepts_null());
-        all_required.push((resolved_body(&names), nullable));
+        all_required.push((name, nullable));
     }
 
     for (pname, nullable) in all_required {
-        let access = sigil_quote!(TypeScript { requestParameters[$S(pname.as_str())] })?;
-        let condition = if nullable {
-            sigil_quote!(TypeScript { $C(access) === undefined })?
-        } else {
-            sigil_quote!(TypeScript { $C(access.clone()) === undefined || $C(access) === null })?
-        };
+        let access = sigil_quote!(TypeScript { requestParameters[$S(pname)] })?;
+        let condition = missing_request_value(access, nullable, 4)?;
         let missing = if nullable {
             "undefined"
         } else {
@@ -879,15 +890,17 @@ fn emit_required_param_checks(
 
 fn emit_url_path(
     cb: &mut sigil_stitch::code_block::CodeBlockBuilder,
-    op: &IrOperation,
+    request: &RequestFields<'_>,
 ) -> Result<(), SigilStitchError> {
-    cb.add("// Build path with path parameters\n", vec![]);
-    let has_path_params = op
-        .parameters
+    let mut paths = request
+        .params
         .iter()
-        .any(|p| matches!(p.location, IrParameterLocation::Path));
-    let path = op.path.as_str();
+        .filter(|(p, _)| matches!(p.location, IrParameterLocation::Path))
+        .peekable();
+    let has_path_params = paths.peek().is_some();
+    let path = request.op.path.as_str();
     cb.add_code(sigil_quote!(TypeScript {
+        $comment("Build path with path parameters")
         $if(has_path_params) {
             let urlPath = $V(path);
         } $else {
@@ -895,51 +908,40 @@ fn emit_url_path(
         }
     })?);
 
-    let names = resolve_param_names(op);
-    for p in op
-        .parameters
-        .iter()
-        .filter(|p| matches!(p.location, IrParameterLocation::Path))
-    {
-        let resolved = resolved_param(&names, p);
-        let original = &p.name;
-        let access = request_parameters_access(&resolved);
-        let placeholder = format!("{{{original}}}");
-        let inline = format!(
-            "urlPath = urlPath.replace(`{placeholder}`, encodeURIComponent(String({access})));"
-        );
-        if inline.chars().count() + 4 <= 100 {
-            cb.add_code(sigil_quote!(TypeScript { urlPath = urlPath.replace($V(placeholder.as_str()), encodeURIComponent(String($L(access.as_str())))); })?);
-        } else {
-            cb.add(
-                "urlPath = urlPath.replace(\n  %V,\n  encodeURIComponent(String(%L)),\n);\n",
-                vec![Arg::VerbatimStr(placeholder), Arg::Literal(access)],
-            );
-        }
+    for (p, name) in paths {
+        let access = request_parameters_access(name)?;
+        let placeholder = format!("{{{}}}", p.name);
+        let replacement = super::layout::call(
+            sigil_quote!(TypeScript { urlPath.replace })?,
+            &[
+                sigil_quote!(TypeScript { $V(placeholder) })?,
+                sigil_quote!(TypeScript { encodeURIComponent(String($C(access))) })?,
+            ],
+            4 + "urlPath = ".len() + 1,
+        )?;
+        cb.add_code(sigil_quote!(TypeScript { urlPath = $C(replacement); })?);
     }
     Ok(())
 }
 
 fn emit_query_params(
     cb: &mut sigil_stitch::code_block::CodeBlockBuilder,
-    op: &IrOperation,
+    request: &RequestFields<'_>,
 ) -> Result<(), SigilStitchError> {
-    cb.add("// Build query parameters\n", vec![]);
     cb.add_code(sigil_quote!(TypeScript {
+        $comment("Build query parameters")
         const queryParameters: $T(rt_type("HTTPQuery")) = {};
     })?);
-    let names = resolve_param_names(op);
-    for p in op
-        .parameters
+    for (p, name) in request
+        .params
         .iter()
-        .filter(|p| matches!(p.location, IrParameterLocation::Query))
+        .filter(|(p, _)| matches!(p.location, IrParameterLocation::Query))
     {
-        let resolved = resolved_param(&names, p);
-        let access = request_parameters_access(&resolved);
+        let access = request_parameters_access(name)?;
         let key = p.name.as_str();
         cb.add_code(sigil_quote!(TypeScript {
-            if ($L(access.as_str()) !== undefined) {
-                queryParameters[$S(key)] = $L(access.as_str());
+            if ($C(access.clone()) !== undefined) {
+                queryParameters[$S(key)] = $C(access);
             }
         })?);
     }
@@ -948,35 +950,33 @@ fn emit_query_params(
 
 fn emit_headers(
     cb: &mut sigil_stitch::code_block::CodeBlockBuilder,
-    op: &IrOperation,
+    request: &RequestFields<'_>,
 ) -> Result<(), SigilStitchError> {
-    cb.add("// Build headers\n", vec![]);
-    if let Some(rb) = &op.request_body
+    let headers = if let Some((rb, _)) = &request.body
         && let Some(media_type) = preferred_request_media_type(rb)
         && media_type_base(&media_type) != "multipart/form-data"
     {
-        cb.add(
-            "const headerParameters: Record<string, string> = {\n  'Content-Type': %S,\n};\n\n",
-            vec![Arg::StringLit(media_type)],
-        );
+        super::layout::block_object(&[
+            sigil_quote!(TypeScript { $S("Content-Type"): $S(media_type) })?,
+        ])?
     } else {
-        cb.add(
-            "const headerParameters: Record<string, string> = {};\n\n",
-            (),
-        );
-    }
-    let names = resolve_param_names(op);
-    for p in op
-        .parameters
+        sigil_quote!(TypeScript { {} })?
+    };
+    cb.add_code(sigil_quote!(TypeScript {
+        $comment("Build headers")
+        const headerParameters: Record<string, string> = $C(headers);
+    })?);
+    cb.add_line();
+    for (p, name) in request
+        .params
         .iter()
-        .filter(|p| matches!(p.location, IrParameterLocation::Header))
+        .filter(|(p, _)| matches!(p.location, IrParameterLocation::Header))
     {
-        let resolved = resolved_param(&names, p);
-        let access = request_parameters_access(&resolved);
+        let access = request_parameters_access(name)?;
         let key = p.name.as_str();
         cb.add_code(sigil_quote!(TypeScript {
-            if ($L(access.as_str()) !== undefined) {
-                headerParameters[$S(key)] = String($L(access.as_str()));
+            if ($C(access.clone()) !== undefined) {
+                headerParameters[$S(key)] = String($C(access));
             }
         })?);
     }
@@ -985,22 +985,20 @@ fn emit_headers(
 
 fn emit_request_body(
     cb: &mut sigil_stitch::code_block::CodeBlockBuilder,
-    op: &IrOperation,
+    request: &RequestFields<'_>,
     ir: &IrSpec,
     property_naming_camel_case: bool,
     plan: &TypeScriptPlan<'_>,
 ) -> Result<(), SigilStitchError> {
-    if let Some(ref body) = op.request_body {
-        cb.add("// Prepare request body\n", vec![]);
-        let names = resolve_param_names(op);
-        let body_name = resolved_body(&names);
-        let access = request_parameters_access(&body_name);
+    if let Some((body, body_name)) = &request.body {
+        cb.add_code(sigil_quote!(TypeScript { $comment("Prepare request body") })?);
 
-        if let Some(media_type) = preferred_request_media_type(body)
-            && media_type_base(&media_type) == "multipart/form-data"
+        let preferred = preferred_request_media_type(body);
+        if let Some(media_type) = preferred.as_deref()
+            && media_type_base(media_type) == "multipart/form-data"
         {
             if let Some(parts) =
-                multipart_parts_for(body, &media_type, ir, property_naming_camel_case)
+                multipart_parts_for(body, media_type, ir, property_naming_camel_case)
             {
                 cb.add_code(sigil_quote!(TypeScript { const multipartBody = requestParameters[$S(body_name.as_str())]; })?);
                 let mut multipart = CodeBlock::builder();
@@ -1041,61 +1039,52 @@ fn emit_request_body(
             } else {
                 emit_unsupported_ts_body(
                     cb,
-                    &access,
+                    request_parameters_access(body_name)?,
                     body.required,
                     "unsupported multipart request body: schema must be object-shaped",
                 )?;
             }
-        } else if let Some(media_type) = preferred_request_media_type(body)
-            && is_unsupported_ts_request_media_type(&media_type)
+        } else if let Some(media_type) = preferred.as_deref()
+            && is_unsupported_ts_request_media_type(media_type)
         {
             emit_unsupported_ts_body(
                 cb,
-                &access,
+                request_parameters_access(body_name)?,
                 body.required,
                 &format!("unsupported request body media type: {media_type}"),
             )?;
-        } else if property_naming_camel_case {
-            let json_type = preferred_request_media_type(body).and_then(|media_type| {
-                if is_json_media_type(&media_type) {
-                    body.content.get(media_type.as_str())
-                } else {
-                    None
-                }
-            });
-            if let Some(ty) = json_type {
-                let access =
-                    sigil_quote!(TypeScript { requestParameters[$S(body_name.as_str())] })?;
-                let value_plan = plan.value(ty, Scope::api());
-                let value = if body.required {
-                    value_plan.convert_at(access, Direction::ToWire, 23)?
-                } else {
-                    let converted = value_plan.convert_at(
-                        sigil_quote!(TypeScript { bodyValue })?,
-                        Direction::ToWire,
-                        13,
-                    )?;
-                    let body = sigil_quote!(TypeScript {
-                        const bodyValue = $C(access);
-                        if (bodyValue === undefined) {
-                            return undefined;
-                        }
-                        return $C(converted);
-                    })?;
-                    let arrow = super::layout::block_arrow(sigil_quote!(TypeScript { () })?, body);
-                    sigil_quote!(TypeScript { ($C(arrow))() })?
-                };
-                cb.add_code(sigil_quote!(TypeScript {
-                    const requestBody = $C(value);
-                })?);
+        } else if property_naming_camel_case
+            && let Some(media_type) = preferred.as_deref()
+            && is_json_media_type(media_type)
+            && let Some(ty) = body.content.get(media_type)
+        {
+            let access = sigil_quote!(TypeScript { requestParameters[$S(body_name.as_str())] })?;
+            let value_plan = plan.value(ty, Scope::api());
+            let value = if body.required {
+                value_plan.convert_at(access, Direction::ToWire, 23)?
             } else {
-                cb.add_code(sigil_quote!(TypeScript {
-                    const requestBody = $L(access.as_str());
-                })?);
-            }
-        } else {
+                let converted = value_plan.convert_at(
+                    sigil_quote!(TypeScript { bodyValue })?,
+                    Direction::ToWire,
+                    13,
+                )?;
+                let body = sigil_quote!(TypeScript {
+                    const bodyValue = $C(access);
+                    if (bodyValue === undefined) {
+                        return undefined;
+                    }
+                    return $C(converted);
+                })?;
+                let arrow = super::layout::block_arrow(sigil_quote!(TypeScript { () })?, body);
+                sigil_quote!(TypeScript { ($C(arrow))() })?
+            };
             cb.add_code(sigil_quote!(TypeScript {
-                const requestBody = $L(access.as_str());
+                const requestBody = $C(value);
+            })?);
+        } else {
+            let access = request_parameters_access(body_name)?;
+            cb.add_code(sigil_quote!(TypeScript {
+                const requestBody = $C(access);
             })?);
         }
     }
@@ -1104,20 +1093,27 @@ fn emit_request_body(
 
 fn emit_unsupported_ts_body(
     cb: &mut sigil_stitch::code_block::CodeBlockBuilder,
-    access: &str,
+    access: CodeBlock,
     required: bool,
     message: &str,
 ) -> Result<(), SigilStitchError> {
-    cb.add_code(
-        sigil_quote!(TypeScript {
-            $if(required) {
-                const requestBody = (() => { throw new Error($S(message)); })();
-            } $else {
-                const requestBody = $L(access) === undefined || $L(access) === null ? undefined : (() => { throw new Error($S(message)); })();
+    let mut body = CodeBlock::builder();
+    if !required {
+        let missing = missing_request_value(access, false, 6)?;
+        body.add_code(sigil_quote!(TypeScript {
+            if ($C(missing)) {
+                return undefined;
             }
-        })
-        ?,
-    );
+        })?);
+    }
+    let error = super::layout::call(
+        sigil_quote!(TypeScript { new Error })?,
+        &[sigil_quote!(TypeScript { $S(message) })?],
+        6 + "throw ".len() + 1,
+    )?;
+    body.add_code(sigil_quote!(TypeScript { throw $C(error); })?);
+    let arrow = super::layout::block_arrow(sigil_quote!(TypeScript { () })?, body.build()?);
+    cb.add_code(sigil_quote!(TypeScript { const requestBody = ($C(arrow))(); })?);
     Ok(())
 }
 
@@ -1260,12 +1256,34 @@ fn emit_multipart_blob_part(
 fn emit_make_request(
     cb: &mut sigil_stitch::code_block::CodeBlockBuilder,
     op: &IrOperation,
-    has_body: bool,
-) {
+) -> Result<(), SigilStitchError> {
     let method = op.method.to_uppercase();
-    let body = if has_body { "requestBody" } else { "undefined" };
-    cb.add("// Make request\n", ());
-    cb.add("const response = await this.request(\n  {\n    path: urlPath,\n    method: %S,\n    headers: headerParameters,\n    query: queryParameters,\n    body: %L,\n  },\n  initOverrides,\n);\n\n", vec![Arg::StringLit(method), Arg::Literal(body.into())]);
+    let options = super::layout::block_object(&[
+        sigil_quote!(TypeScript { path: urlPath })?,
+        sigil_quote!(TypeScript { method: $S(method) })?,
+        sigil_quote!(TypeScript {
+            headers: headerParameters
+        })?,
+        sigil_quote!(TypeScript {
+            query: queryParameters
+        })?,
+        if op.request_body.is_some() {
+            sigil_quote!(TypeScript { body: requestBody })?
+        } else {
+            sigil_quote!(TypeScript { body: undefined })?
+        },
+    ])?;
+    let call = super::layout::call(
+        sigil_quote!(TypeScript { this.request })?,
+        &[options, sigil_quote!(TypeScript { initOverrides })?],
+        4 + "const response = await ".len() + 1,
+    )?;
+    cb.add_code(sigil_quote!(TypeScript {
+        $comment("Make request")
+        const response = await $C(call);
+    })?);
+    cb.add_line();
+    Ok(())
 }
 
 fn emit_response_handler(
@@ -1413,7 +1431,7 @@ fn build_error_dispatch(
         .map(|(_, response)| *response)
         .chain(wildcards.iter().map(|(_, response)| *response))
     {
-        let kind = unique_ts_kind(&response_detail_kind(&resp.status), &mut used);
+        let kind = unique_ts_name(&response_detail_kind(&resp.status), &mut used);
         branches.push((
             response_status_condition(&resp.status)?,
             build_error_throw_for_response(op, resp, &kind, property_naming_camel_case, plan)?,
@@ -1421,7 +1439,7 @@ fn build_error_dispatch(
     }
 
     let fallback = if let Some(resp) = default {
-        let kind = unique_ts_kind(&response_detail_kind(&resp.status), &mut used);
+        let kind = unique_ts_name(&response_detail_kind(&resp.status), &mut used);
         build_error_throw_for_response(op, resp, &kind, property_naming_camel_case, plan)?
     } else {
         build_error_throw(
@@ -1513,7 +1531,14 @@ fn error_value_expr(
         ResponseKind::Blob => rt_value("BlobApiResponse"),
         ResponseKind::None => rt_value("VoidApiResponse"),
     };
-    sigil_quote!(TypeScript { new $T(wrapper_type)(errorRaw.clone()).value() })
+    // The decoder is nested in the error dispatch and lazy value closure.
+    // Reserve room for the assignment and chained `.value()`.
+    let wrapped = super::layout::call(
+        sigil_quote!(TypeScript { new $T(wrapper_type) })?,
+        &[sigil_quote!(TypeScript { errorRaw.clone() })?],
+        12 + "errorValue ??= ".len() + ".value();".len(),
+    )?;
+    sigil_quote!(TypeScript { $C(wrapped).value() })
 }
 
 /// `return new Wrapper(response) as Wrapper<Body> & { status: X };`
@@ -1566,9 +1591,17 @@ fn build_response_return(
     let flat = sigil_quote!(TypeScript {
         return new $T(wrapper_value.clone())(response) as $T(wrapper_type.clone())$L(" & ")$T(status_type.clone());
     })?;
-    if super::layout::fragment_width(&flat)? + 6 > 100 {
+    if super::layout::fragment_width(&flat)? + 6 > super::layout::WIDTH {
         let status_type = TypeName::raw(&format!("{{\n  status: {status_ty};\n}}"));
-        sigil_quote!(TypeScript { return new $T(wrapper_value)(response) as $T(wrapper_type)$L(" & ")$T(status_type); })
+        let cast = sigil_quote!(TypeScript { as $T(wrapper_type)$L(" & ")$T(status_type) })?;
+        // Breaking the status member may not shorten the first line enough.
+        // Include the first line of the cast when laying out the constructor.
+        let wrapped = super::layout::call(
+            sigil_quote!(TypeScript { new $T(wrapper_value) })?,
+            &[sigil_quote!(TypeScript { response })?],
+            6 + "return ".len() + 1 + super::layout::fragment_width(&cast)?,
+        )?;
+        sigil_quote!(TypeScript { return $C(wrapped) $C(cast); })
     } else {
         Ok(flat)
     }
@@ -1611,18 +1644,25 @@ fn build_convenience_method(
         vec![body_ty.clone()],
     )]);
 
-    let args_list = raw_call_args(op);
     let is_void = is_void_type(&body_ty);
-    let call_expr = format!("this.{raw_name}({args_list})");
+    let mut arguments = Vec::new();
+    if operation_has_params(op) {
+        arguments.push(sigil_quote!(TypeScript { requestParameters })?);
+    }
+    arguments.push(sigil_quote!(TypeScript { initOverrides })?);
+    let call = super::layout::call(
+        sigil_quote!(TypeScript { this.$N(raw_name) })?,
+        &arguments,
+        4 + "const response = await ".len() + 1,
+    )?;
     let body = sigil_quote!(TypeScript {
-        const response = await $L(call_expr);
+        const response = await $C(call);
         $if(is_void) {
             return await response.value();
         } $else {
             return (await response.value()) as $T(body_ty);
         }
-    })
-    .expect("CodeBlock builds");
+    })?;
     fb = fb.body(body);
 
     fb.build()
@@ -1690,14 +1730,6 @@ fn operation_has_params(op: &IrOperation) -> bool {
         .iter()
         .any(|p| !matches!(p.location, IrParameterLocation::Cookie));
     has_non_cookie || op.request_body.is_some()
-}
-
-fn raw_call_args(op: &IrOperation) -> String {
-    if operation_has_params(op) {
-        "requestParameters, initOverrides".to_string()
-    } else {
-        "initOverrides".to_string()
-    }
 }
 
 // ============================================================================
@@ -1851,7 +1883,7 @@ fn classify_response(resp: &IrResponse, plan: &TypeScriptPlan<'_>) -> ResponseKi
     }
 }
 
-fn unique_ts_kind(desired: &str, used: &mut HashSet<String>) -> String {
+fn unique_ts_name(desired: &str, used: &mut HashSet<String>) -> String {
     if used.insert(desired.to_string()) {
         return desired.to_string();
     }
@@ -1861,34 +1893,79 @@ fn unique_ts_kind(desired: &str, used: &mut HashSet<String>) -> String {
             return candidate;
         }
     }
-    unreachable!("kind collision space exhausted")
+    unreachable!("name collision space exhausted")
 }
 
 // ============================================================================
 // Parameter-name resolution (collision disambiguation)
 // ============================================================================
 
-/// Key used for collision detection — tracks both params (by location tag)
-/// and the synthetic "body" field from the request body.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-struct ParamKey {
-    location_tag: &'static str,
-    original_name: String,
+/// Allocated interface keys in declaration order, alongside their wire inputs.
+struct RequestFields<'a> {
+    op: &'a IrOperation,
+    params: Vec<(&'a IrParameter, String)>,
+    body: Option<(&'a IrRequestBody, String)>,
 }
 
-impl ParamKey {
-    fn body() -> Self {
-        Self {
-            location_tag: "body",
-            original_name: String::new(),
-        }
-    }
+impl<'a> RequestFields<'a> {
+    fn new(op: &'a IrOperation) -> Self {
+        let mut params: Vec<_> = op
+            .parameters
+            .iter()
+            .filter(|p| !matches!(p.location, IrParameterLocation::Cookie))
+            .map(|p| (p, camel_stem(&p.name)))
+            .collect();
+        let mut body = op.request_body.as_ref().map(|rb| (rb, "body".to_owned()));
 
-    fn param(loc: &IrParameterLocation, name: &str) -> Self {
-        Self {
-            location_tag: location_tag(loc),
-            original_name: name.to_string(),
+        // Count the original camel-case stems before applying fallbacks. In
+        // particular, path/query `2fa` already gave valid `path2fa`/`query2fa`
+        // properties and should not displace an authored `arg2fa`.
+        let fields: Vec<_> = params
+            .iter_mut()
+            .map(|(p, name)| {
+                (
+                    location_tag(&p.location),
+                    p.name.to_lower_camel_case(),
+                    name,
+                )
+            })
+            .chain(
+                body.iter_mut()
+                    .map(|(_, name)| ("body", "body".to_owned(), name)),
+            )
+            .collect();
+        let mut counts = BTreeMap::<String, usize>::new();
+        for (_, stem, _) in &fields {
+            *counts.entry(stem.clone()).or_default() += 1;
         }
+
+        // Reserve unambiguous user-facing keys before location prefixes or
+        // suffixes can claim them, even when they occur later in the spec.
+        let mut occupied = HashSet::new();
+        let mut pending = Vec::new();
+        for (location, stem, name) in fields {
+            if counts[&stem] > 1 {
+                // A location fixes a leading digit but not an invalid interior
+                // character; keep the safe fallback for the latter.
+                let suffix = if stem.chars().all(unicode_ident::is_xid_continue) {
+                    &stem
+                } else {
+                    &*name
+                };
+                *name = format!("{location}{}", suffix.to_pascal_case());
+            } else if stem == *name {
+                occupied.insert(stem);
+                continue;
+            }
+            pending.push(name);
+        }
+        // A later location-prefixed key can itself end in a number. Keep it
+        // available before assigning numeric suffixes to earlier duplicates.
+        pending.retain(|name| !occupied.insert(name.to_string()));
+        for name in pending {
+            *name = unique_ts_name(name, &mut occupied);
+        }
+        Self { op, params, body }
     }
 }
 
@@ -1899,55 +1976,6 @@ fn location_tag(loc: &IrParameterLocation) -> &'static str {
         IrParameterLocation::Header => "header",
         IrParameterLocation::Cookie => "cookie",
     }
-}
-
-/// Resolve the TypeScript field name for every param + optional request body
-/// on an operation. When two or more entries camelCase to the same name we
-/// prefix each colliding entry with its location (`pathId`, `queryId`,
-/// `headerId`, `queryBody`, `bodyBody`, ...). Single occurrences keep the
-/// camelCased original.
-fn resolve_param_names(op: &IrOperation) -> BTreeMap<ParamKey, String> {
-    let mut entries: Vec<(ParamKey, String)> = Vec::new();
-    for p in &op.parameters {
-        if matches!(p.location, IrParameterLocation::Cookie) {
-            continue;
-        }
-        let cc = p.name.to_lower_camel_case();
-        entries.push((ParamKey::param(&p.location, &p.name), cc));
-    }
-    if op.request_body.is_some() {
-        entries.push((ParamKey::body(), "body".to_string()));
-    }
-
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for (_, cc) in &entries {
-        *counts.entry(cc.clone()).or_insert(0) += 1;
-    }
-
-    let mut out = BTreeMap::new();
-    for (key, cc) in entries {
-        let final_name = if counts.get(&cc).copied().unwrap_or(0) > 1 {
-            format!("{}{}", key.location_tag, cc.to_pascal_case())
-        } else {
-            cc
-        };
-        out.insert(key, final_name);
-    }
-    out
-}
-
-fn resolved_param(names: &BTreeMap<ParamKey, String>, p: &IrParameter) -> String {
-    names
-        .get(&ParamKey::param(&p.location, &p.name))
-        .cloned()
-        .unwrap_or_else(|| p.name.to_lower_camel_case())
-}
-
-fn resolved_body(names: &BTreeMap<ParamKey, String>) -> String {
-    names
-        .get(&ParamKey::body())
-        .cloned()
-        .unwrap_or_else(|| "body".to_string())
 }
 
 // ============================================================================
@@ -2154,6 +2182,234 @@ mod tests {
     }
 
     #[test]
+    fn request_access_preserves_keywords_and_quoted_keys() -> Result<(), SigilStitchError> {
+        for (key, expected) in [
+            ("itemId", "requestParameters.itemId\n"),
+            ("type", "requestParameters['type']\n"),
+            ("class", "requestParameters['class']\n"),
+            ("a'b", "requestParameters['a\\'b']\n"),
+        ] {
+            assert_rendered!(TypeScript::new(), request_parameters_access(key)?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn required_guard_accounts_for_the_enclosing_if_and_method_indent()
+    -> Result<(), SigilStitchError> {
+        for (key, expected) in [
+            (
+                "abcdefghij",
+                "if (requestParameters['abcdefghij'] === undefined || requestParameters['abcdefghij'] === null) {\n  throw error;\n}\n",
+            ),
+            (
+                "abcdefghijk",
+                "if (\n  requestParameters['abcdefghijk'] === undefined ||\n  requestParameters['abcdefghijk'] === null\n) {\n  throw error;\n}\n",
+            ),
+        ] {
+            let access = sigil_quote!(TypeScript { requestParameters[$S(key)] })?;
+            let condition = missing_request_value(access, false, 4)?;
+            let guard = sigil_quote!(TypeScript { if ($C(condition)) { throw error; } })?;
+            assert_rendered!(TypeScript::new(), width = 100, guard, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_body_guards_absence_only_for_optional_requests() -> Result<(), SigilStitchError>
+    {
+        let mut body = CodeBlock::builder();
+        for required in [true, false] {
+            emit_unsupported_ts_body(
+                &mut body,
+                request_parameters_access("body")?,
+                required,
+                "unsupported media type",
+            )?;
+        }
+        assert_rendered!(
+            TypeScript::new(),
+            width = 100,
+            body.build()?,
+            r#"const requestBody = (() => {
+  throw new Error('unsupported media type');
+})();
+const requestBody = (() => {
+  if (requestParameters.body === undefined || requestParameters.body === null) {
+    return undefined;
+  }
+  throw new Error('unsupported media type');
+})();
+"#
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn api_calls_include_return_cast_assignment_and_chained_value_in_their_width() {
+        let source = r#"openapi: 3.0.3
+info: {title: API layout, version: '1'}
+paths:
+  /requests:
+    get:
+      operationId: getRequestsWithExtendedLookupDetails
+      parameters:
+        - {in: query, name: filter, schema: {type: string}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExtendedRequestLookupResponseDetails'}
+        '400':
+          description: Failure
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {type: array, nullable: true, items: {type: string}}
+components:
+  schemas:
+    ExtendedRequestLookupResponseDetails:
+      type: object
+      properties:
+        name: {type: string}
+"#;
+        let ir =
+            crate::ir::lower::lower(crate::parser::parse_content_yaml(source).unwrap()).unwrap();
+        let files =
+            generate_api_files(&ir, false, &RequestInputPlan::empty(), &TypeScript::new()).unwrap();
+        let api = &files[0].content;
+        for fragment in [
+            "    const response = await this.getRequestsWithExtendedLookupDetailsRaw(\n      requestParameters,\n      initOverrides,\n    );",
+            "      return new JSONApiResponse(\n        response,\n      ) as JSONApiResponse<ExtendedRequestLookupResponseDetails> & {\n        status: 200;\n      };",
+            "            errorValue ??= new JSONApiResponse<Record<string, string[] | null>>(\n              errorRaw.clone(),\n            ).value();",
+        ] {
+            assert!(api.contains(fragment), "missing {fragment} in {api}");
+        }
+    }
+
+    #[test]
+    fn request_suffixes_skip_later_natural_and_location_prefixed_names() {
+        let source = r#"openapi: 3.1.0
+info: {title: Field suffixes, version: '1'}
+paths:
+  /search:
+    get:
+      operationId: search
+      parameters:
+        - {in: query, name: 2fa, schema: {type: string}}
+        - {in: query, name: arg2fa, schema: {type: string}}
+        - {in: query, name: arg2fa2, schema: {type: string}}
+        - {in: cookie, name: arg2fa3, schema: {type: string}}
+        - {in: query, name: x-item, schema: {type: string}}
+        - {in: query, name: x_item, schema: {type: string}}
+        - {in: query, name: x-item2, schema: {type: string}}
+        - {in: header, name: x-item2, schema: {type: string}}
+      responses:
+        '204': {description: OK}
+"#;
+        let ir =
+            crate::ir::lower::lower(crate::parser::parse_content_yaml(source).unwrap()).unwrap();
+        let request = RequestFields::new(&ir.operations[0]);
+        assert_eq!(
+            request
+                .params
+                .iter()
+                .map(|(_, name)| name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "arg2fa3",
+                "arg2fa",
+                "arg2fa2",
+                "queryXItem",
+                "queryXItem3",
+                "queryXItem2",
+                "headerXItem2"
+            ]
+        );
+    }
+
+    #[test]
+    fn request_fields_reserve_authored_keys_before_prefixes_and_suffixes() {
+        let source = r#"openapi: 3.1.0
+info: {title: Request fields, version: '1'}
+paths:
+  /lookup/{2fa}:
+    post:
+      operationId: lookup
+      parameters:
+        - {in: path, name: 2fa, required: true, schema: {type: string}}
+        - {in: query, name: 2fa, schema: {type: string}}
+        - {in: query, name: arg2fa, schema: {type: string}}
+        - {in: query, name: x-item, schema: {type: string}}
+        - {in: query, name: x_item, schema: {type: string}}
+        - {in: query, name: queryXItem, schema: {type: string}}
+        - {in: query, name: queryXItem2, schema: {type: string}}
+        - {in: query, name: query2fa, schema: {type: string}}
+        - {in: query, name: '!!!', schema: {type: string}}
+        - {in: query, name: arg, schema: {type: string}}
+        - {in: query, name: type, schema: {type: string}}
+        - {in: header, name: x-item, schema: {type: string}}
+        - {in: header, name: class, schema: {type: string}}
+        - {in: query, name: body, schema: {type: string}}
+        - {in: query, name: bodyBody, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: string}}
+      responses:
+        '204': {description: OK}
+"#;
+        let ir =
+            crate::ir::lower::lower(crate::parser::parse_content_yaml(source).unwrap()).unwrap();
+        let files =
+            generate_api_files(&ir, false, &RequestInputPlan::empty(), &TypeScript::new()).unwrap();
+        let api = &files[0].content;
+        assert!(
+            api.contains(
+                r#"export interface ApiLookupRequest {
+  path2fa: string;
+  query2fa2?: string;
+  arg2fa?: string;
+  queryXItem3?: string;
+  queryXItem4?: string;
+  queryXItem?: string;
+  queryXItem2?: string;
+  query2fa?: string;
+  arg2?: string;
+  arg?: string;
+  type?: string;
+  headerXItem?: string;
+  class?: string;
+  queryBody?: string;
+  bodyBody?: string;
+  bodyBody2: string;
+}"#
+            ),
+            "{api}"
+        );
+        for line in [
+            "urlPath = urlPath.replace(`{2fa}`, encodeURIComponent(String(requestParameters.path2fa)));",
+            "queryParameters['2fa'] = requestParameters.query2fa2;",
+            "queryParameters['x-item'] = requestParameters.queryXItem3;",
+            "queryParameters['x_item'] = requestParameters.queryXItem4;",
+            "queryParameters['!!!'] = requestParameters.arg2;",
+            "queryParameters['type'] = requestParameters['type'];",
+            "headerParameters['x-item'] = String(requestParameters.headerXItem);",
+            "headerParameters['class'] = String(requestParameters['class']);",
+            "if (requestParameters['bodyBody2'] === undefined || requestParameters['bodyBody2'] === null) {",
+            "const requestBody = requestParameters.bodyBody2;",
+            "const response = await this.lookupRaw(requestParameters, initOverrides);",
+        ] {
+            assert!(
+                api.lines().any(|actual| actual.trim() == line),
+                "missing {line} in {api}"
+            );
+        }
+    }
+
+    #[test]
     fn dedup_union_collapses_unknown_members() {
         let ty = dedup_union(vec![
             TypeName::primitive("unknown"),
@@ -2265,7 +2521,7 @@ mod tests {
             .find(|op| op.operation_id == "sendOptionalScalar")
             .unwrap();
         let mut body = CodeBlock::builder();
-        emit_request_body(&mut body, op, &ir, true, &plan)?;
+        emit_request_body(&mut body, &RequestFields::new(op), &ir, true, &plan)?;
         let block = body.build()?;
         assert_rendered!(
             super::super::layout::TypeScript::from(TypeScript::new()),

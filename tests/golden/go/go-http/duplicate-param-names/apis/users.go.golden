@@ -29,6 +29,188 @@ func NewUsersAPI(client *runtime.Client) *UsersAPI {
 	return &UsersAPI{client: client}
 }
 
+// LookupResponse carries the response from the corresponding operation.
+type LookupResponse struct {
+	StatusCode int
+	Raw *http.Response
+}
+
+type LookupError struct {
+	StatusCode int
+	Status string
+	Header http.Header
+	RawBody []byte
+	Detail LookupErrorDetail
+}
+
+func (e *LookupError) Error() string {
+	return fmt.Sprintf("api error: %s", e.Status)
+}
+
+type LookupErrorDetail interface {
+	isLookupErrorDetail()
+}
+
+type LookupUnexpected struct {
+	StatusCode int
+	Header http.Header
+	RawBody []byte
+}
+
+func (*LookupUnexpected) isLookupErrorDetail() {}
+
+func (d *LookupUnexpected) Body() []byte {
+	return append([]byte(nil), d.RawBody...)
+}
+
+// Lookup calls GET /lookup/{2fa}.
+func (a *UsersAPI) Lookup(ctx context.Context, arg2fa string, arg2fa2 *string, arg2fa3 *string,
+	param2fa *string, query2fa *string, xItem *string, xItem2 *string, queryXItem *string,
+	xItem3 *string) (*LookupResponse, error) {
+	path := "/lookup/{2fa}"
+	path = strings.Replace(path, "{2fa}", arg2fa, 1)
+	query := url.Values{}
+	if arg2fa2 != nil {
+		query.Set("2fa", *arg2fa2)
+	}
+	if arg2fa3 != nil {
+		query.Set("arg2fa", *arg2fa3)
+	}
+	if param2fa != nil {
+		query.Set("param_2fa", *param2fa)
+	}
+	if query2fa != nil {
+		query.Set("query2fa", *query2fa)
+	}
+	if xItem != nil {
+		query.Set("x-item", *xItem)
+	}
+	if xItem2 != nil {
+		query.Set("x_item", *xItem2)
+	}
+	if queryXItem != nil {
+		query.Set("queryXItem", *queryXItem)
+	}
+	req, err := a.client.NewRequest(ctx, "GET", path, query, nil)
+	if err != nil {
+		return nil, err
+	}
+	if xItem3 != nil {
+		req.Header.Set("x-item", *xItem3)
+	}
+	req.Header.Set("Accept", "application/json")
+	httpResp, err := a.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer httpResp.Body.Close()
+	resp := &LookupResponse{StatusCode: httpResp.StatusCode, Raw: httpResp}
+	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		responseBody, err := io.ReadAll(httpResp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("read response: %w", err)
+		}
+		switch httpResp.StatusCode {
+			default:
+				detail := &LookupUnexpected{StatusCode: httpResp.StatusCode, Header: httpResp.Header.Clone(), RawBody: append([]byte(nil), responseBody...)}
+				return nil, &LookupError{StatusCode: httpResp.StatusCode, Status: httpResp.Status, Header: httpResp.Header.Clone(), RawBody: append([]byte(nil), responseBody...), Detail: detail}
+		}
+	}
+	return resp, nil
+}
+
+// ReservedNamesResponse carries the response from the corresponding operation.
+type ReservedNamesResponse struct {
+	StatusCode int
+	Raw *http.Response
+}
+
+type ReservedNamesError struct {
+	StatusCode int
+	Status string
+	Header http.Header
+	RawBody []byte
+	Detail ReservedNamesErrorDetail
+}
+
+func (e *ReservedNamesError) Error() string {
+	return fmt.Sprintf("api error: %s", e.Status)
+}
+
+type ReservedNamesErrorDetail interface {
+	isReservedNamesErrorDetail()
+}
+
+type ReservedNamesUnexpected struct {
+	StatusCode int
+	Header http.Header
+	RawBody []byte
+}
+
+func (*ReservedNamesUnexpected) isReservedNamesErrorDetail() {}
+
+func (d *ReservedNamesUnexpected) Body() []byte {
+	return append([]byte(nil), d.RawBody...)
+}
+
+// ReservedNames calls GET /reserved.
+func (a *UsersAPI) ReservedNames(ctx context.Context, type_ *string, arg *string, class *string,
+	path2 *string, query2 *string, req2 *string, queryParts *string, params *string,
+	headers *string) (*ReservedNamesResponse, error) {
+	path := "/reserved"
+	query := url.Values{}
+	if type_ != nil {
+		query.Set("type", *type_)
+	}
+	if arg != nil {
+		query.Set("!!!", *arg)
+	}
+	if class != nil {
+		query.Set("class", *class)
+	}
+	if path2 != nil {
+		query.Set("path", *path2)
+	}
+	if query2 != nil {
+		query.Set("query", *query2)
+	}
+	if req2 != nil {
+		query.Set("req", *req2)
+	}
+	if queryParts != nil {
+		query.Set("query-parts", *queryParts)
+	}
+	if params != nil {
+		query.Set("params", *params)
+	}
+	req, err := a.client.NewRequest(ctx, "GET", path, query, nil)
+	if err != nil {
+		return nil, err
+	}
+	if headers != nil {
+		req.Header.Set("headers", *headers)
+	}
+	req.Header.Set("Accept", "application/json")
+	httpResp, err := a.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer httpResp.Body.Close()
+	resp := &ReservedNamesResponse{StatusCode: httpResp.StatusCode, Raw: httpResp}
+	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		responseBody, err := io.ReadAll(httpResp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("read response: %w", err)
+		}
+		switch httpResp.StatusCode {
+			default:
+				detail := &ReservedNamesUnexpected{StatusCode: httpResp.StatusCode, Header: httpResp.Header.Clone(), RawBody: append([]byte(nil), responseBody...)}
+				return nil, &ReservedNamesError{StatusCode: httpResp.StatusCode, Status: httpResp.Status, Header: httpResp.Header.Clone(), RawBody: append([]byte(nil), responseBody...), Detail: detail}
+		}
+	}
+	return resp, nil
+}
+
 // GetUserByIdDuplicateResponse carries the response from the corresponding operation.
 type GetUserByIdDuplicateResponse struct {
 	StatusCode int

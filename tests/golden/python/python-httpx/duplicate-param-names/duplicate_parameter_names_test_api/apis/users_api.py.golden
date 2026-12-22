@@ -12,6 +12,62 @@ from ..runtime.client import ApiResponse, Client
 from ..runtime.errors import ApiError
 
 
+class LookupUnexpected:
+    def __init__(self, status_code: int, headers: Mapping[str, str], raw_body: bytes) -> None:
+        self.status_code: int = status_code
+        self.headers: Mapping[str, str] = headers
+        self.raw_body: bytes = raw_body
+
+    @property
+    def body(self) -> bytes:
+        return self.raw_body
+
+
+type LookupErrorDetail = LookupUnexpected
+
+
+class LookupError(ApiError):
+    def __init__(
+        self,
+        status_code: int,
+        status: str,
+        body: bytes,
+        detail: LookupErrorDetail,
+        headers: Mapping[str, str] | None = None,
+        response: object | None = None,
+    ) -> None:
+        self.detail: LookupErrorDetail = detail
+        super().__init__(status_code, status, body, headers=headers, response=response)
+
+
+class ReservedNamesUnexpected:
+    def __init__(self, status_code: int, headers: Mapping[str, str], raw_body: bytes) -> None:
+        self.status_code: int = status_code
+        self.headers: Mapping[str, str] = headers
+        self.raw_body: bytes = raw_body
+
+    @property
+    def body(self) -> bytes:
+        return self.raw_body
+
+
+type ReservedNamesErrorDetail = ReservedNamesUnexpected
+
+
+class ReservedNamesError(ApiError):
+    def __init__(
+        self,
+        status_code: int,
+        status: str,
+        body: bytes,
+        detail: ReservedNamesErrorDetail,
+        headers: Mapping[str, str] | None = None,
+        response: object | None = None,
+    ) -> None:
+        self.detail: ReservedNamesErrorDetail = detail
+        super().__init__(status_code, status, body, headers=headers, response=response)
+
+
 class GetUserByIdDuplicateBadRequest:
     def __init__(self, status_code: int, headers: Mapping[str, str], raw_body: bytes) -> None:
         self.status_code: int = status_code
@@ -59,6 +115,156 @@ class GetUserByIdDuplicateError(ApiError):
 class UsersApi:
     def __init__(self, client: Client) -> None:
         self._client = client
+
+    def lookup_with_http_info(
+        self,
+        param_2fa: str,
+        *,
+        param_2fa2: str | None = None,
+        arg2fa: str | None = None,
+        param_2fa3: str | None = None,
+        query2fa: str | None = None,
+        x_item: str | None = None,
+        x_item2: str | None = None,
+        query_x_item: str | None = None,
+        x_item3: str | None = None,
+    ) -> ApiResponse[None]:
+        path = f"/lookup/{param_2fa}"
+        params: dict[str, str] = {}
+        if param_2fa2 is not None:
+            params["2fa"] = str(param_2fa2)
+        if arg2fa is not None:
+            params["arg2fa"] = str(arg2fa)
+        if param_2fa3 is not None:
+            params["param_2fa"] = str(param_2fa3)
+        if query2fa is not None:
+            params["query2fa"] = str(query2fa)
+        if x_item is not None:
+            params["x-item"] = str(x_item)
+        if x_item2 is not None:
+            params["x_item"] = str(x_item2)
+        if query_x_item is not None:
+            params["queryXItem"] = str(query_x_item)
+        headers: dict[str, str] = {}
+        if x_item3 is not None:
+            headers["x-item"] = str(x_item3)
+        response = self._client.request("GET", path, params=params, headers=headers)
+        if not (200 <= response.status_code < 300):
+            detail = LookupUnexpected(response.status_code, response.headers, response.content)
+            raise LookupError(
+                response.status_code,
+                response.reason_phrase,
+                response.content,
+                detail,
+                headers=response.headers,
+                response=response,
+            )
+        data = None
+        return ApiResponse(
+            data=data, status_code=response.status_code, headers=response.headers, raw=response
+        )
+
+    def lookup(
+        self,
+        param_2fa: str,
+        *,
+        param_2fa2: str | None = None,
+        arg2fa: str | None = None,
+        param_2fa3: str | None = None,
+        query2fa: str | None = None,
+        x_item: str | None = None,
+        x_item2: str | None = None,
+        query_x_item: str | None = None,
+        x_item3: str | None = None,
+    ) -> None:
+        return self.lookup_with_http_info(
+            param_2fa,
+            param_2fa2=param_2fa2,
+            arg2fa=arg2fa,
+            param_2fa3=param_2fa3,
+            query2fa=query2fa,
+            x_item=x_item,
+            x_item2=x_item2,
+            query_x_item=query_x_item,
+            x_item3=x_item3,
+        ).data
+
+    def reserved_names_with_http_info(
+        self,
+        *,
+        type_: str | None = None,
+        param: str | None = None,
+        class_: str | None = None,
+        path2: str | None = None,
+        query: str | None = None,
+        req: str | None = None,
+        query_parts: str | None = None,
+        params2: str | None = None,
+        headers2: str | None = None,
+    ) -> ApiResponse[None]:
+        path = "/reserved"
+        params: dict[str, str] = {}
+        if type_ is not None:
+            params["type"] = str(type_)
+        if param is not None:
+            params["!!!"] = str(param)
+        if class_ is not None:
+            params["class"] = str(class_)
+        if path2 is not None:
+            params["path"] = str(path2)
+        if query is not None:
+            params["query"] = str(query)
+        if req is not None:
+            params["req"] = str(req)
+        if query_parts is not None:
+            params["query-parts"] = str(query_parts)
+        if params2 is not None:
+            params["params"] = str(params2)
+        headers: dict[str, str] = {}
+        if headers2 is not None:
+            headers["headers"] = str(headers2)
+        response = self._client.request("GET", path, params=params, headers=headers)
+        if not (200 <= response.status_code < 300):
+            detail = ReservedNamesUnexpected(
+                response.status_code, response.headers, response.content
+            )
+            raise ReservedNamesError(
+                response.status_code,
+                response.reason_phrase,
+                response.content,
+                detail,
+                headers=response.headers,
+                response=response,
+            )
+        data = None
+        return ApiResponse(
+            data=data, status_code=response.status_code, headers=response.headers, raw=response
+        )
+
+    def reserved_names(
+        self,
+        *,
+        type_: str | None = None,
+        param: str | None = None,
+        class_: str | None = None,
+        path2: str | None = None,
+        query: str | None = None,
+        req: str | None = None,
+        query_parts: str | None = None,
+        params2: str | None = None,
+        headers2: str | None = None,
+    ) -> None:
+        return self.reserved_names_with_http_info(
+            type_=type_,
+            param=param,
+            class_=class_,
+            path2=path2,
+            query=query,
+            req=req,
+            query_parts=query_parts,
+            params2=params2,
+            headers2=headers2,
+        ).data
 
     def get_user_by_id_duplicate_with_http_info(
         self, id: int, *, id2: int | None = None, id3: str | None = None

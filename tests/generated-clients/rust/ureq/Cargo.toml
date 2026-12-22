@@ -27,6 +27,10 @@ name = "model_http"
 path = "../support/model_http/ureq.rs"
 
 [[test]]
+name = "request_parameters"
+path = "../support/request_parameters/ureq.rs"
+
+[[test]]
 name = "nested_nullable"
 path = "../support/nested_nullable/ureq.rs"
 
@@ -70,6 +74,7 @@ typed-error-responses-api = { path = "generated/typed-error-responses" }
 rust-error-payload-shapes-api = { path = "generated/rust-error-payload-shapes" }
 nested-nullable-api = { path = "generated/nested-nullable" }
 rust-model-fields = { path = "generated/rust-model-fields" }
+rust-request-parameters = { path = "generated/rust-request-parameters" }
 rust-btree-maps = { path = "generated/rust-btree-maps" }
 union-selection-contract = { path = "generated/union-selection" }
 rust-union-first-match = { path = "generated/union-first-match" }

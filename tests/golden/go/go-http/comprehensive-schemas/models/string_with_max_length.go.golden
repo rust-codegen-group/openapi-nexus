@@ -7,4 +7,3 @@ package models
 
 // String with maximum length
 type StringWithMaxLength = string
-

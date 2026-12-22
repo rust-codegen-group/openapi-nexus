@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sigil_stitch::code_node::CodeNode;
 use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::prelude::{CodeBlock, TypeName, sigil_quote};
 
@@ -71,12 +72,20 @@ impl<'a> Keys<'a> {
         fallback: CodeBlock,
     ) -> Result<CodeBlock, SigilStitchError> {
         let names = &self.0;
+        // Quoted parentheses collapse their contents onto one line. Give the
+        // arguments their own indented block inside the actual call instead.
+        let mut arguments = sigil_quote!(RustLang {
+            $>
+            deserializer,
+            names,
+            $S(unmatched),
+            $C(fallback),
+            $<
+        })?;
+        arguments.nodes_mut().insert(0, CodeNode::Newline);
         sigil_quote!(RustLang {
             let names = &[$for(name in names; separator = ", ") { $S(*name) }];
-            let fields = crate::serde_runtime::read_union_fields(
-                deserializer, names, $S(unmatched),
-                $C(fallback),
-            )?;
+            let fields = crate::serde_runtime::read_union_fields($C(arguments))?;
         })
     }
 
@@ -101,10 +110,24 @@ impl<'a> Keys<'a> {
                 sigil_quote!(RustLang { fields[$L(index)].as_ref().$N(method)(|_item| $C(check)) })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        sigil_quote!(RustLang {
-            $if(checks.is_empty()) { true } $else { $for(check in checks; separator = " && ") { $C(check) } }
-        })
+        conjunction(checks)
     }
+}
+
+fn conjunction(checks: impl IntoIterator<Item = CodeBlock>) -> Result<CodeBlock, SigilStitchError> {
+    let mut checks = checks.into_iter();
+    let Some(first) = checks.next() else {
+        return sigil_quote!(RustLang { true });
+    };
+    // At the start of a quoted line `&&` is parsed as a double borrow. Keep
+    // only the infix operator literal; each predicate is a nested expression.
+    sigil_quote!(RustLang {
+        $C(first)
+        $for(check in checks) {
+            $>
+            $L("&& ")$C(check)$<
+        }
+    })
 }
 
 /// Only exclusive tags on flat, required scalar records can bypass the
@@ -279,10 +302,10 @@ impl<'wire> TaggedRecord<'wire> {
                 sigil_quote!(RustLang { fields[$L(index)].as_ref().is_some_and(|v| $C(check)) })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let guard = sigil_quote!(RustLang {
+        let tag_check = sigil_quote!(RustLang {
             matches!(fields[$L(tag.as_str())].as_ref().and_then(serde_json::Value::as_str), Some($for(label in labels; separator = " | ") { $S(*label) }))
-            $for(check in checks) { && $C(check) }
         })?;
+        let guard = conjunction(std::iter::once(tag_check).chain(checks))?;
         let case_tag = !self.fields.contains_key(self.tag);
         sigil_quote!(RustLang {
             if $C(guard) {
@@ -399,6 +422,45 @@ mod tests {
     use sigil_stitch::{assert_rendered, lang::rust::Rust};
 
     #[test]
+    fn field_reader_and_predicate_continuations_are_indented_once() {
+        let keys = Keys(vec!["a", "b", "c"]);
+        let read = keys
+            .read("no match", sigil_quote!(RustLang { None }).unwrap())
+            .unwrap();
+        let condition = conjunction([
+            sigil_quote!(RustLang { fields[0].is_some() }).unwrap(),
+            sigil_quote!(RustLang { fields[1].is_none() }).unwrap(),
+            sigil_quote!(RustLang { fields[2].is_some() }).unwrap(),
+        ])
+        .unwrap();
+        let body = sigil_quote!(RustLang {
+            $C(read)
+            if selected.is_none() && $C(condition) {
+                selected = Some(0);
+            }
+        })
+        .unwrap();
+        assert_rendered!(
+            Rust::new(),
+            width = 100,
+            body,
+            r#"let names = &["a", "b", "c"];
+let fields = crate::serde_runtime::read_union_fields(
+    deserializer,
+    names,
+    "no match",
+    None,
+)?;
+if selected.is_none() && fields[0].is_some()
+    && fields[1].is_none()
+    && fields[2].is_some() {
+    selected = Some(0);
+}
+"#
+        );
+    }
+
+    #[test]
     fn case_owned_enum_tag_is_removed_before_payload_replay_and_written_once() {
         let field = ScalarField {
             kind: Scalar::Boolean,
@@ -419,7 +481,7 @@ mod tests {
             width = 100,
             decode,
             r#"if matches!(fields[1].as_ref().and_then(serde_json::Value::as_str), Some("flag" | "toggle"))
-&&fields[0].as_ref().is_some_and(| v | v.is_boolean()) {
+    && fields[0].as_ref().is_some_and(| v | v.is_boolean()) {
     let mut fields = fields;
     let tag = fields[1].take().ok_or_else(|| serde::de::Error::missing_field("kind"))?;
     let discriminator = serde_json::from_value(tag).map_err(serde::de::Error::custom)?;

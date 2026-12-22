@@ -7,12 +7,11 @@ use sigil_stitch::prelude::sigil_quote;
 use crate::generators::messagepack::HttpOperation;
 use crate::generators::rust::common::emit_api::{
     BodyBinding, BodyEncoding, MultipartPart, MultipartValue, OpPlan, RequestBodyDisposition,
-    ResponseBodyBytes, RustBackendConfig, emit_request_guard, emit_request_path, render_to_string,
+    ResponseBodyBytes, RustBackendConfig, emit_request_guard, emit_request_path, parameters,
     try_emit_multipart_parts,
 };
 use crate::generators::rust::common::messagepack::{self, HttpHeaderStyle};
 use crate::generators::rust::common::transport::AdapterNames;
-use crate::ir::types::IrTypeExpr;
 
 /// Backend configuration for ureq (synchronous, no extra generics).
 pub fn ureq_backend_config() -> RustBackendConfig {
@@ -58,7 +57,7 @@ pub(super) fn emit_method_body_with(
     let force_body = !is_body_method && body.is_some();
 
     // Ureq applies query parameters to the request builder rather than the path.
-    b.add_code(emit_request_path(&op.path, path_params, false));
+    b.add_code(emit_request_path(&op.path, path_params, false)?);
 
     let accept_block = messagepack::http_accept_header(
         messagepack,
@@ -86,41 +85,22 @@ pub(super) fn emit_method_body_with(
         let $if(needs_mut_req) { mut req } $else { req } = self.client.$N(method.as_str())(&path)$if(force_body) { .force_send_body() };
     })?);
 
-    // Query params via ureq's built-in .query()
-    for p in query_params {
-        let is_array = matches!(&p.param.type_expr, IrTypeExpr::Array(_));
-        if p.is_optional {
-            if is_array {
-                b.begin_control_flow(&format!("if let Some(vals) = &{}", p.var_name), ());
-                b.begin_control_flow("for v in vals", ());
-                b.add(
-                    &format!("req = req.query(\"{}\", &v.to_string());\n", p.param.name),
-                    (),
-                );
-                b.end_control_flow();
-                b.end_control_flow();
-            } else {
-                let value_expr = render_to_string("v", &p.param.type_expr, false);
-                b.begin_control_flow(&format!("if let Some(v) = &{}", p.var_name), ());
-                b.add(
-                    &format!("req = req.query(\"{}\", &{value_expr});\n", p.param.name),
-                    (),
-                );
-                b.end_control_flow();
-            }
-        } else if is_array {
-            b.begin_control_flow(&format!("for v in {}", p.var_name), ());
-            b.add(
-                &format!("req = req.query(\"{}\", &v.to_string());\n", p.param.name),
-                (),
-            );
-            b.end_control_flow();
+    // Ureq repeats the query key for each array element instead of joining values.
+    for param in query_params {
+        let key = param.param.name.as_str();
+        if param.is_array() {
+            b.add_code(param.when_present("vals", |name| {
+                sigil_quote!(Rust {
+                    for v in $N(name) {
+                        req = req.query($S(key), &v.to_string());
+                    }
+                })
+            })?);
         } else {
-            let value_expr = render_to_string(&p.var_name, &p.param.type_expr, false);
-            b.add(
-                &format!("req = req.query(\"{}\", &{value_expr});\n", p.param.name),
-                (),
-            );
+            b.add_code(param.when_present(
+                "v",
+                |name| sigil_quote!(Rust { req = req.query($S(key), &$N(name).to_string()); }),
+            )?);
         }
     }
 
@@ -128,24 +108,10 @@ pub(super) fn emit_method_body_with(
         b.add_code(accept);
     }
 
-    // Headers
-    for p in header_params {
-        if p.is_optional {
-            let value_expr = render_to_string("v", &p.param.type_expr, false);
-            b.begin_control_flow(&format!("if let Some(v) = &{}", p.var_name), ());
-            b.add(
-                &format!("req = req.header(\"{}\", &{value_expr});\n", p.param.name),
-                (),
-            );
-            b.end_control_flow();
-        } else {
-            let value_expr = render_to_string(&p.var_name, &p.param.type_expr, false);
-            b.add(
-                &format!("req = req.header(\"{}\", &{value_expr});\n", p.param.name),
-                (),
-            );
-        }
-    }
+    b.add_code(parameters::headers(
+        header_params,
+        |key, value| sigil_quote!(Rust { req = req.header($S(key), &$C(value)); }),
+    )?);
 
     // Send
     if is_body_method || force_body {

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
+use crate::generators::parameter_names::camel_stem;
 use crate::ir::types::{IrIntersection, IrPrimitive, IrTypeExpr};
 use heck::{ToLowerCamelCase, ToPascalCase};
-#[allow(unused_imports)]
 use sigil_stitch::lang::java::Java;
 use sigil_stitch::prelude::*;
 
@@ -93,15 +93,13 @@ pub fn java_field_name(name: &str) -> String {
 }
 
 pub fn java_ident(name: &str) -> String {
-    let camel = name.to_lower_camel_case();
-    if camel.is_empty() {
-        return "arg".to_string();
+    let mut stem = camel_stem(name);
+    // Include literal names such as `null` and `true` in the same allocation
+    // as Java keywords so declarations and references have identical spelling.
+    if Java::new().reserved_words().contains(&stem.as_str()) {
+        stem.push('_');
     }
-    if is_java_reserved(&camel) {
-        format!("{camel}_")
-    } else {
-        camel
-    }
+    stem
 }
 
 pub fn java_getter_name(name: &str) -> String {

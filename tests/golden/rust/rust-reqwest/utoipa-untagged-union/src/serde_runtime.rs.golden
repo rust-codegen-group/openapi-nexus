@@ -4,7 +4,6 @@
 // Utoipa Untagged Union Test — 1.0.0
 // Test fixture for untagged union manual utoipa impl generation
 
-
 type UnionObject = serde_json::Map<String, serde_json::Value>;
 
 // An outer untagged enum can replay a synthetic number as an ordinary

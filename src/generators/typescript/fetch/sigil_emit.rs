@@ -17,8 +17,8 @@ use crate::codegen::traits::file_writer::FileInfo;
 use crate::generators::type_application;
 use crate::generators::{ArtifactKind, GeneratorError};
 use crate::ir::types::{
-    IrEnum, IrEnumValueType, IrIntersection, IrObject, IrPrimitive, IrProperty, IrSchema,
-    IrSchemaKind, IrSpec, IrTaggedUnion, IrTaggedVariant, IrTypeExpr, IrUnion, TaggingStyle,
+    IrEnum, IrIntersection, IrObject, IrPrimitive, IrProperty, IrSchema, IrSchemaKind, IrSpec,
+    IrTaggedUnion, IrTaggedVariant, IrTypeExpr, IrUnion, TaggingStyle,
 };
 use heck::{ToLowerCamelCase, ToPascalCase};
 use sigil_stitch::code_block::CodeBlock;
@@ -171,7 +171,7 @@ pub(super) fn emit_model_file(
         IrSchemaKind::Object(obj) => {
             emit_object_file(schema, obj, flags, plan, unknown_aliases, ts).map(Some)
         }
-        IrSchemaKind::Enum(en) => Ok(emit_enum_file_from(schema, en, flags, ts)),
+        IrSchemaKind::Enum(en) => emit_enum_file_from(schema, en, flags, ts),
         IrSchemaKind::Alias(expr) => emit_alias_file(schema, expr, plan, ts).map(Some),
         IrSchemaKind::Union(u) => emit_union_file(schema, u, plan, ts).map(Some),
         IrSchemaKind::Intersection(i) => {
@@ -189,6 +189,8 @@ pub fn emit_enum_file(schema: &IrSchema, ts: &TypeScript) -> Option<FileSpec> {
         return None;
     };
     emit_enum_file_from(schema, en, EmitFlags::default(), ts)
+        .ok()
+        .flatten()
 }
 
 fn emit_object_file(
@@ -438,20 +440,6 @@ fn type_expr_to_typename_wire(
     plan.value(expr, Scope::model(current_schema)).wire_type()
 }
 
-fn simplify_union_strings(members: Vec<String>) -> String {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    for member in members {
-        if member == "unknown" {
-            return "unknown".to_string();
-        }
-        if seen.insert(member.clone()) {
-            out.push(member);
-        }
-    }
-    out.join(" | ")
-}
-
 fn nullable_field_type_name(
     expr: &IrTypeExpr,
     inner_ty: TypeName,
@@ -501,9 +489,10 @@ fn build_json_converter(
                 $C(access.clone()) === null ? null : $C(value)
             })?;
         }
-        if !prop.required && needs_conversion(&prop.type_expr, plan) {
+        let guard_undefined = !prop.required && needs_conversion(&prop.type_expr, plan);
+        if guard_undefined {
             value = sigil_quote!(TypeScript {
-                $C(access) !== undefined ? $C(value) : undefined
+                $C(access.clone()) !== undefined ? $C(value) : undefined
             })?;
         }
         let key = if target_key == "__proto__" {
@@ -514,13 +503,18 @@ fn build_json_converter(
             TypeScript::new().render_string_literal(&target_key)
         };
         let value = super::layout::inline(value);
-        let break_value =
-            4 + key.chars().count() + 2 + super::layout::fragment_width(&value)? + 1 > 100;
-        if break_value && guard_null && !prop.required && obj.additional_properties.is_none() {
-            fields.push(super::layout::optional_nullable_property(
+        let value_width = super::layout::fragment_width(&value)? + 1;
+        let break_value = 4 + key.chars().count() + 2 + value_width > super::layout::WIDTH;
+        if break_value
+            && guard_undefined
+            && obj.additional_properties.is_none()
+            && (guard_null || 6 + value_width > super::layout::WIDTH)
+        {
+            fields.push(super::layout::optional_property(
                 json_object_literal_key(&target_key)?,
-                json_property_access(source, &source_key)?,
+                access,
                 converted,
+                guard_null,
             )?);
             continue;
         }
@@ -757,82 +751,81 @@ fn needs_conversion(expr: &IrTypeExpr, plan: &TypeScriptPlan<'_>) -> bool {
 
 /// Enum file: `export type Name = 'a' | 'b' | 1 | 2 | null;`
 ///
-/// Handles string / integer / number / mixed value types. Returns `None` if
-/// any enum value can't be rendered as a TS literal.
+/// Scalar type literals and optional runtime properties share one ordered
+/// domain. Composite enum values are unsupported, not an emission failure.
 fn emit_enum_file_from(
     schema: &IrSchema,
     en: &IrEnum,
     flags: EmitFlags,
     ts: &TypeScript,
-) -> Option<FileSpec> {
+) -> Result<Option<FileSpec>, SigilStitchError> {
+    use serde_json::Value;
+
     let name = schema.name.to_pascal_case();
-    let union_body = enum_union_body(en)?;
-
-    let type_alias = sigil_quote!(TypeScript {
-        export type $N(name.as_str()) = $L(union_body);
-    })
-    .ok()?;
-
-    let filename = format!("{}.ts", name);
-    let mut fb = FileSpec::builder_with(&filename, ts.clone());
-    if let Some(doc) = &schema.description {
-        // FileSpec has no structural doc slot — use a raw prelude comment.
-        fb = fb.add_raw(&format!("/** {doc} */\n"));
+    let mut seen = HashSet::new();
+    let mut members = Vec::new();
+    let mut entries = Vec::new();
+    let mut keys = HashSet::new();
+    for item in &en.values {
+        let value = &item.value;
+        if !seen.insert(value) {
+            continue;
+        }
+        let literal = match value {
+            Value::String(s) => TypeName::string_literal(s.clone()),
+            Value::Number(n) if !n.is_f64() => TypeName::integer_literal(n.to_string()),
+            // sigil-stitch has no floating singleton. Only the JSON number
+            // token is opaque; union structure and precedence remain typed.
+            Value::Number(n) => TypeName::primitive(&n.to_string()),
+            Value::Bool(b) => TypeName::primitive(if *b { "true" } else { "false" }),
+            Value::Null => TypeName::primitive("null"),
+            Value::Array(_) | Value::Object(_) => return Ok(None),
+        };
+        if flags.emit_enum_constants {
+            let key = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            // JS object keys stringify their inputs, so 1 and "1" collide.
+            let key = enum_entry_key(key, &mut keys);
+            let key = json_object_literal_key(&key)?;
+            let value = match value {
+                Value::String(s) => sigil_quote!(TypeScript { $S(s.as_str()) as const })?,
+                Value::Null => sigil_quote!(TypeScript { null })?,
+                _ => sigil_quote!(TypeScript { $L(value.to_string()) as const })?,
+            };
+            entries.push(sigil_quote!(TypeScript { $C(key): $C(value) })?);
+        }
+        members.push(literal);
     }
-    fb = fb.add_code(type_alias);
-
+    if members.is_empty() {
+        return Ok(None);
+    }
+    let alias = build_type_alias(
+        &name,
+        union_typename(members),
+        schema.description.as_deref(),
+    )?;
+    let mut file = FileSpec::builder_with(&format!("{name}.ts"), ts.clone()).add_type(alias);
     if flags.emit_enum_constants {
-        fb = fb.add_code(build_enum_const_object(&name, en)?);
+        let object = super::layout::block_object(&entries)?;
+        file = file.add_code(sigil_quote!(TypeScript {
+            export const $N(name.as_str()) = $C(object);
+        })?);
     }
-
-    fb.build().ok()
+    file.build().map(Some)
 }
 
-/// Build a const object companion for an enum: `export const Name = { KEY: 'val' as const, ... };`
-fn build_enum_const_object(name: &str, en: &IrEnum) -> Option<CodeBlock> {
-    let entries: Vec<CodeBlock> = en
-        .values
-        .iter()
-        .filter_map(|v| {
-            let (key, val_literal) = match en.value_type {
-                IrEnumValueType::String => {
-                    let s = v.value.as_str()?;
-                    (s.to_string(), format!("'{s}' as const"))
-                }
-                IrEnumValueType::Integer | IrEnumValueType::Number => {
-                    let n = v.value.as_number()?;
-                    (n.to_string(), format!("{n} as const"))
-                }
-                IrEnumValueType::Mixed => {
-                    let (key, val_literal) = match &v.value {
-                        serde_json::Value::String(s) => (s.clone(), format!("'{s}' as const")),
-                        serde_json::Value::Number(n) => (n.to_string(), format!("{n} as const")),
-                        _ => return None,
-                    };
-                    (key, val_literal)
-                }
-            };
-            // Quote keys that aren't valid JS identifiers (e.g. dotted resource types).
-            // The TypeScript renderer does not re-indent nested object entries;
-            // retain this minimal static prefix to preserve the existing output.
-            let key_lit = if is_valid_ts_identifier(&key) {
-                format!("  {key}")
-            } else {
-                format!("  '{key}'")
-            };
-            sigil_quote!(TypeScript {
-                $L(key_lit.as_str()): $L(val_literal.as_str()),
-            })
-            .ok()
-        })
-        .collect();
-
-    sigil_quote!(TypeScript {
-        export const $N(name) = {
-            $C_each(entries);
+fn enum_entry_key(key: String, keys: &mut HashSet<String>) -> String {
+    if keys.insert(key.clone()) {
+        return key;
+    }
+    for suffix in 2.. {
+        let candidate = format!("{key}_{suffix}");
+        if keys.insert(candidate.clone()) {
+            return candidate;
         }
-    })
-    .ok()
+    }
+    unreachable!()
 }
 
 /// Return true if `s` is a valid bare TypeScript identifier (no quoting needed).
@@ -1587,34 +1580,6 @@ pub(super) fn is_unspecified_variant(
 
 /// Build the pipe-joined literal body for an enum: `'a' | 1 | true | null`.
 /// Returns `None` if any value can't be represented as a TS literal.
-fn enum_union_body(en: &IrEnum) -> Option<String> {
-    let parts: Option<Vec<String>> = en
-        .values
-        .iter()
-        .map(|v| match en.value_type {
-            IrEnumValueType::String => v.value.as_str().map(|s| format!("'{s}'")),
-            IrEnumValueType::Integer | IrEnumValueType::Number => {
-                v.value.as_number().map(|n| n.to_string())
-            }
-            IrEnumValueType::Mixed => json_value_to_ts_literal(&v.value),
-        })
-        .collect();
-    let parts = parts?;
-    Some(simplify_union_strings(parts))
-}
-
-/// Render a JSON value as a TS literal. Used for mixed-type enums.
-fn json_value_to_ts_literal(v: &serde_json::Value) -> Option<String> {
-    use serde_json::Value;
-    match v {
-        Value::Null => Some("null".to_string()),
-        Value::Bool(b) => Some(b.to_string()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::String(s) => Some(format!("'{s}'")),
-        Value::Array(_) | Value::Object(_) => None,
-    }
-}
-
 fn build_field(
     prop: &IrProperty,
     current_schema: &str,
@@ -1733,6 +1698,26 @@ fn primitive_to_ts(p: &IrPrimitive) -> &'static str {
 mod render_tests {
     use super::*;
     use sigil_stitch::assert_rendered;
+
+    #[test]
+    fn named_enum_aliases_do_not_depend_on_a_runtime_object() {
+        let source = r#"openapi: 3.1.0
+info: {title: Scalar enum, version: '1'}
+paths: {}
+components:
+  schemas:
+    Choice: {enum: ["O'Reilly", 'part\number', 'part\number', 1.5, -2, true, null]}
+"#;
+        let ir =
+            crate::ir::lower::lower(crate::parser::parse_content_yaml(source).unwrap()).unwrap();
+        let files = generate_model_files(&ir, EmitFlags::default(), &TypeScript::new()).unwrap();
+        let choice = files.iter().find(|f| f.filename == "Choice.ts").unwrap();
+        assert_eq!(
+            choice.content.lines().last().unwrap(),
+            r#"export type Choice = "O'Reilly" | 'part\\number' | 1.5 | -2 | true | null;"#
+        );
+        assert!(!choice.content.contains("export const"));
+    }
 
     #[test]
     fn inline_union_conversion_has_a_typed_lexical_boundary() {

@@ -36,6 +36,16 @@ import type { DictionaryAlias as StrictDictionaryAlias } from './generated/union
 import type { ExchangeMultipartMultipartRequestBody as RawMultipartInput } from './generated/union-raw/dist/index.mjs';
 import type { NestedDetailLists } from './generated/union-default/dist/index.mjs';
 
+import { Escaped, MixedScalars } from './generated/enum-constants/dist/index.mjs';
+
+const quoted: "O'Reilly" = Escaped["O'Reilly"];
+const prototypeValue: Escaped = Escaped.__proto__;
+const numericChoice: 1 = MixedScalars['1_2'];
+const stringChoice: '1' = MixedScalars['1'];
+const nullableChoice: MixedScalars = MixedScalars.null;
+// @ts-expect-error A named enum is a finite union, not any string.
+const notAChoice: Escaped = 'absent';
+
 const unionChoice: Choice = { label: 'weather', payloadSchema: { type: 'object' } };
 const unionWire: Choice$Wire = { label: 'weather', payload_schema: { type: 'object' } };
 const unionRequest: ChoiceRequest = { choices: [unionChoice] };

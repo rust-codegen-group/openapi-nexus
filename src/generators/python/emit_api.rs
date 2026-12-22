@@ -8,20 +8,24 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::codegen::traits::file_writer::FileInfo;
 use crate::generators::multipart::{MultipartValueEncoding, multipart_parts_for_request_body};
+use crate::generators::parameter_names::snake_stem;
 use crate::generators::request_inputs::{RequestInputPlan, request_input_for_operation};
 use crate::generators::response_headers::{
     ResponseHeaderPlan, ResponseHeaderValueKind, collect_response_headers,
 };
 use crate::generators::response_names::response_entry_name as response_variant_name;
+use crate::generators::{ArtifactKind, GeneratorError};
 use crate::ir::types::{
     IrOperation, IrParameter, IrPrimitive, IrRequestBody, IrResponse, IrSpec, IrTypeExpr,
     ParameterLocation,
 };
 use heck::{ToPascalCase, ToSnakeCase};
 use sigil_stitch::code_block::CodeBlock;
+use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::lang::python::{Python, keyword_argument};
 use sigil_stitch::prelude::*;
 use sigil_stitch::spec::fun_spec::FunSpecBuilder;
+use unicode_normalization::UnicodeNormalization;
 
 use super::emit_models::{
     api_type_name, future_annotations_header, is_object_schema, python_field_name,
@@ -66,7 +70,10 @@ pub(super) fn generate_api_files_with_strategy(
     transport: Transport,
 ) -> Vec<FileInfo> {
     let values = ValuePlan::new(ir, strategy);
+    // Retain the standalone emitters' infallible interface. The registered
+    // generators use the fallible plan path directly.
     generate_api_files_with_plan(ir, header, request_inputs, &values, transport)
+        .expect("Python API files build")
 }
 
 pub(super) fn generate_api_files_with_plan(
@@ -75,16 +82,17 @@ pub(super) fn generate_api_files_with_plan(
     request_inputs: &RequestInputPlan,
     values: &ValuePlan<'_>,
     transport: Transport,
-) -> Vec<FileInfo> {
+) -> Result<Vec<FileInfo>, GeneratorError> {
     let by_tag = group_by_tag(&ir.operations);
     let mut files = Vec::with_capacity(by_tag.len());
     for (tag, ops) in &by_tag {
         let stem = tag.to_snake_case();
         let filename = format!("{stem}_api.py");
-        let body = emit_api_file(tag, ops, ir, header, request_inputs, values, transport);
+        let body = emit_api_file(tag, ops, ir, header, request_inputs, values, transport)
+            .map_err(|source| GeneratorError::emission(ArtifactKind::Api, &filename, source))?;
         files.push(FileInfo::api(filename, body));
     }
-    files
+    Ok(files)
 }
 
 fn group_by_tag(operations: &[IrOperation]) -> BTreeMap<String, Vec<&IrOperation>> {
@@ -110,11 +118,11 @@ fn emit_api_file(
     request_inputs: &RequestInputPlan,
     values: &ValuePlan<'_>,
     transport: Transport,
-) -> String {
+) -> Result<String, SigilStitchError> {
     let class_name = format!("{}Api", tag.to_pascal_case());
     let mut plans: Vec<OpPlan> = ops
         .iter()
-        .map(|op| plan_operation(op, ir, request_inputs))
+        .map(|op| plan_operation(op, ir, request_inputs, values))
         .collect();
     let operation_names =
         plan_python_operation_names(plans.iter().map(|plan| plan.method_name.clone()));
@@ -126,20 +134,20 @@ fn emit_api_file(
     let client_type = TypeName::importable("..runtime.client", "Client");
 
     // __init__ method via FunSpec
-    let init_body = sigil_quote!(Python { self._client = client })
-        .expect("Python client initializer body builds");
+    let init_body = sigil_quote!(Python { self._client = client })?;
     let init = FunSpec::builder("__init__")
         .add_param(ParameterSpec::of("self", TypeName::primitive("")))
         .add_param(ParameterSpec::of("client", client_type))
         .returns(vec![TypeName::primitive("None")])
         .body(init_body)
-        .build()
-        .expect("__init__ FunSpec builds");
+        .build()?;
 
     let mut cls = TypeSpec::builder(&class_name, TypeKind::Class).add_method(init);
 
     for plan in &plans {
-        cls = cls.add_method(build_api_method_with_http_info(plan, ir, values, transport));
+        cls = cls.add_method(build_api_method_with_http_info(
+            plan, ir, values, transport,
+        )?);
         cls = cls.add_method(build_api_method(plan, values));
     }
 
@@ -153,7 +161,7 @@ fn emit_api_file(
     for error_class in build_error_classes(&plans, ir, values) {
         fb = fb.add_type(error_class);
     }
-    fb = fb.add_type(cls.build().expect("API TypeSpec builds"));
+    fb = fb.add_type(cls.build()?);
     if plans
         .iter()
         .flat_map(|plan| &plan.error_responses)
@@ -215,15 +223,11 @@ fn emit_api_file(
     }) {
         fb = fb.add_import(ImportSpec::side_effect("math"));
     }
-    let file = fb.build().expect("API FileSpec builds");
-
-    let body = file
-        .render(super::PYTHON_LINE_LENGTH)
-        .expect("Python API FileSpec renders");
+    let body = fb.build()?.render(super::PYTHON_LINE_LENGTH)?;
     let mut content = String::with_capacity(header.len() + body.len());
     content.push_str(header);
     content.push_str(&body);
-    content
+    Ok(content)
 }
 
 fn build_api_method(plan: &OpPlan<'_>, values: &ValuePlan<'_>) -> FunSpec {
@@ -268,7 +272,7 @@ fn build_api_method_with_http_info(
     ir: &IrSpec,
     values: &ValuePlan<'_>,
     transport: Transport,
-) -> FunSpec {
+) -> Result<FunSpec, SigilStitchError> {
     let mut fun = FunSpec::builder(&plan.with_http_info_method_name);
     fun = add_api_method_params(fun, plan, values);
     fun = fun.returns(vec![response_metadata_type(plan, values)]);
@@ -277,9 +281,8 @@ fn build_api_method_with_http_info(
         fun = fun.doc(&format!("{summary}, including HTTP response metadata."));
     }
 
-    fun = fun.body(build_method_body(plan, ir, values, transport));
-    fun.build()
-        .expect("API with-http-info method FunSpec builds")
+    fun.body(build_method_body(plan, ir, values, transport)?)
+        .build()
 }
 
 fn add_api_method_params(
@@ -373,19 +376,14 @@ fn build_method_body(
     ir: &IrSpec,
     values: &ValuePlan<'_>,
     transport: Transport,
-) -> CodeBlock {
+) -> Result<CodeBlock, SigilStitchError> {
     let mut cb = CodeBlock::builder();
 
     // Path interpolation
     let path = if plan.path_params.is_empty() {
         sigil_quote!(Python { path = $S(plan.op.path.as_str()) })
     } else {
-        let mut path_template = plan.op.path.clone();
-        for p in &plan.path_params {
-            let placeholder = format!("{{{}}}", p.param.name);
-            let replacement = format!("{{{}}}", p.var_name);
-            path_template = path_template.replace(&placeholder, &replacement);
-        }
+        let path_template = request_path_template(&plan.op.path, &plan.path_params);
         sigil_quote!(Python { path = $V(path_template) })
     };
     cb.add_code(path.expect("Python request path builds"));
@@ -518,12 +516,11 @@ fn build_method_body(
 
     let request_call = sigil_quote!(Python {
         response = self._client.request($for(arg in request_args; separator = ", ") { $C(arg) })
-    })
-    .expect("Python HTTP request call builds");
+    })?;
     cb.add_code(request_call);
 
     // Error handling
-    cb.add_code(emit_error_raise(plan, transport.response_reason()));
+    cb.add_code(emit_error_raise(plan, transport.response_reason())?);
 
     let data = match plan.typed_responses.first() {
         Some(response)
@@ -559,7 +556,29 @@ fn build_method_body(
         .expect("metadata response result builds"),
     );
 
-    cb.build().expect("API method body builds")
+    cb.build()
+}
+
+// Substitute only original placeholders: an allocated identifier can also be
+// the wire spelling of a different parameter later in the path.
+fn request_path_template(path: &str, bindings: &[ParamBinding<'_>]) -> String {
+    let mut template = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some((prefix, tail)) = rest.split_once('{')
+        && let Some((key, suffix)) = tail.split_once('}')
+    {
+        let name = bindings
+            .iter()
+            .find(|p| p.param.name == key)
+            .map_or(key, |p| p.var_name.as_str());
+        template.push_str(prefix);
+        template.push('{');
+        template.push_str(name);
+        template.push('}');
+        rest = suffix;
+    }
+    template.push_str(rest);
+    template
 }
 
 fn identifier(name: &str) -> CodeBlock {
@@ -910,18 +929,17 @@ fn error_body_return_type(
     }
 }
 
-fn emit_error_raise(plan: &OpPlan<'_>, reason: CodeBlock) -> CodeBlock {
+fn emit_error_raise(plan: &OpPlan<'_>, reason: CodeBlock) -> Result<CodeBlock, SigilStitchError> {
     let error_type = TypeName::primitive(&plan.error_type);
     sigil_quote!(Python {
         if not (200 <= response.status_code < 300) {
-            $C(error_detail_assignment(plan))
+            $C(error_detail_assignment(plan)?)
             raise $T(error_type)(response.status_code, $C(reason), response.content, detail, headers=response.headers, response=response)
         }
     })
-    .expect("Python error raise builds")
 }
 
-fn error_detail_assignment(plan: &OpPlan<'_>) -> CodeBlock {
+fn error_detail_assignment(plan: &OpPlan<'_>) -> Result<CodeBlock, SigilStitchError> {
     let mut exact: Vec<_> = plan
         .error_responses
         .iter()
@@ -939,53 +957,43 @@ fn error_detail_assignment(plan: &OpPlan<'_>) -> CodeBlock {
         .find(|r| r.status.eq_ignore_ascii_case("default"))
         .map_or(unexpected.as_str(), |r| r.class_name.as_str());
 
-    let cases: Vec<(String, &str)> = exact
-        .into_iter()
-        .map(|(status, r)| {
-            (
-                format!("response.status_code == {status}"),
-                r.class_name.as_str(),
-            )
-        })
-        .chain(wildcards.map(|r| {
-            let (low, high) = wildcard_status_range(&r.status);
-            (
-                format!("{low} <= response.status_code < {high}"),
-                r.class_name.as_str(),
-            )
-        }))
-        .collect();
-    let fallback = detail_ctor_statement(fallback);
-    let Some((first_condition, first_class)) = cases.first() else {
-        return fallback;
+    // The Python emitter needs an initial `if` followed by zero or more
+    // `elif` branches. Keep predicates structural through that split.
+    let cases = exact.into_iter().map(|(status, response)| {
+        let condition = sigil_quote!(Python { response.status_code == $L(status.to_string()) });
+        (condition, response.class_name.as_str())
+    });
+    let ranges = wildcards.map(|response| {
+        let (low, high) = wildcard_status_range(&response.status);
+        let condition = sigil_quote!(Python {
+            $L(low.to_string()) <= response.status_code < $L(high.to_string())
+        });
+        (condition, response.class_name.as_str())
+    });
+    let mut branches = cases.chain(ranges);
+    let fallback = detail_ctor_statement(fallback)?;
+    let Some((first_condition, first)) = branches.next() else {
+        return Ok(fallback);
     };
-    let first = detail_ctor_statement(first_class);
-    let rest = cases
-        .iter()
-        .skip(1)
-        .map(|(condition, class_name)| (condition.clone(), detail_ctor_statement(class_name)))
-        .collect::<Vec<_>>();
     sigil_quote!(Python {
-        if $L(first_condition.as_str()) {
-            $C(first)
+        if $C(first_condition?) {
+            $C(detail_ctor_statement(first)?)
         }
-        $for((condition, body) in &rest) {
-            elif $L(condition.as_str()) {
-                $C(body.clone())
+        $for((condition, class_name) in branches) {
+            elif $C(condition?) {
+                $C(detail_ctor_statement(class_name)?)
             }
         }
         else {
             $C(fallback)
         }
     })
-    .expect("Python error detail assignment builds")
 }
 
-fn detail_ctor_statement(class_name: &str) -> CodeBlock {
+fn detail_ctor_statement(class_name: &str) -> Result<CodeBlock, SigilStitchError> {
     sigil_quote!(Python {
         detail = $N(class_name)(response.status_code, response.headers, response.content)
     })
-    .expect("Python error detail constructor builds")
 }
 
 fn wildcard_status_range(status: &str) -> (u16, u16) {
@@ -1080,19 +1088,68 @@ struct ErrorResponse {
     decoding: Option<ResponseDecoding>,
 }
 
+// Only reserve request bindings while the corresponding arguments are live.
+// Response locals such as data and response are assigned afterwards.
+fn request_bindings(op: &IrOperation, values: &ValuePlan<'_>) -> HashSet<String> {
+    let mut used_names = HashSet::new();
+    if op.parameters.is_empty() {
+        return used_names;
+    }
+    if op
+        .parameters
+        .iter()
+        .any(|p| p.location == ParameterLocation::Query)
+    {
+        used_names.insert("params".to_owned());
+    }
+    if op.parameters.iter().any(|p| {
+        matches!(
+            p.location,
+            ParameterLocation::Header | ParameterLocation::Cookie
+        )
+    }) {
+        used_names.insert("headers".to_owned());
+    }
+    if !used_names.is_empty() {
+        used_names.extend(["path".to_owned(), "str".to_owned()]);
+    }
+    if op.request_body.as_ref().is_some_and(|body| {
+        body.content
+            .keys()
+            .any(|key| media_type_base(key) == "multipart/form-data")
+    }) {
+        used_names.extend(["files", "json", "str"].map(str::to_owned));
+    }
+    // A typed union result can evaluate cast(list[...], ...) at runtime.
+    if op
+        .responses
+        .iter()
+        .filter(|r| is_success_status(&r.status))
+        .flat_map(|r| r.content.values())
+        .any(|expr| values.needs_conversion(expr))
+    {
+        used_names.extend(
+            [
+                "cast", "str", "int", "float", "bool", "bytes", "dict", "list", "object",
+            ]
+            .map(str::to_owned),
+        );
+    }
+    used_names
+}
+
 fn plan_operation<'a>(
     op: &'a IrOperation,
     ir: &IrSpec,
     request_inputs: &RequestInputPlan,
+    values: &ValuePlan<'_>,
 ) -> OpPlan<'a> {
     let op_id = sanitize_operation_id(&op.operation_id, &op.method, &op.path);
     let method_name = op_id.to_snake_case();
     let response_type = format!("{}ApiResponse", op_id.to_pascal_case());
     let error_type = format!("{}Error", op_id.to_pascal_case());
 
-    let mut used_names: HashSet<String> = HashSet::new();
-    used_names.insert("self".to_string());
-
+    let mut used_names = request_bindings(op, values);
     let mut path_params = Vec::new();
     let mut query_params = Vec::new();
     let mut header_params = Vec::new();
@@ -1364,10 +1421,13 @@ fn multipart_parts_for(
 }
 
 fn python_param_name(name: &str) -> String {
-    let snake = name.to_snake_case();
-    if snake.is_empty() {
-        return "param".to_string();
-    }
+    // Python compares identifiers using NFKC, including compatibility letters
+    // such as fullwidth keywords. Wire names are never normalized.
+    let snake = if name.is_ascii() {
+        snake_stem(name)
+    } else {
+        snake_stem(&name.nfkc().collect::<String>())
+    };
     match snake.as_str() {
         "and" | "as" | "assert" | "async" | "await" | "break" | "class" | "continue" | "def"
         | "del" | "elif" | "else" | "except" | "finally" | "for" | "from" | "global" | "if"
@@ -1407,4 +1467,107 @@ fn sanitize_operation_id(op_id: &str, method: &str, path: &str) -> String {
 /// so that the caller can avoid double-wrapping with TypeName::optional.
 fn is_already_optional(expr: &IrTypeExpr) -> bool {
     matches!(expr.representation(), IrTypeExpr::Nullable(_))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_branches_prefer_an_exact_status_over_its_range_and_default() {
+        let source = r#"openapi: 3.1.0
+info: {title: Errors, version: '1'}
+paths:
+  /items:
+    get:
+      operationId: read
+      responses:
+        default: {description: Other}
+        '4XX': {description: Client}
+        '404': {description: Missing}
+        '400': {description: Invalid}
+"#;
+        let ir =
+            crate::ir::lower::lower(crate::parser::parse_content_yaml(source).unwrap()).unwrap();
+        let plan = plan_operation(
+            &ir.operations[0],
+            &ir,
+            &RequestInputPlan::empty(),
+            &ValuePlan::new(&ir, UntaggedUnionStrategy::FirstMatch),
+        );
+        sigil_stitch::assert_rendered!(
+            Python::new(),
+            width = 100,
+            error_detail_assignment(&plan).unwrap(),
+            r#"if response.status_code == 400:
+    detail = ReadBadRequest(response.status_code, response.headers, response.content)
+
+elif response.status_code == 404:
+    detail = ReadNotFound(response.status_code, response.headers, response.content)
+
+elif 400 <= response.status_code < 500:
+    detail = ReadClientError(response.status_code, response.headers, response.content)
+
+else:
+    detail = ReadDefault(response.status_code, response.headers, response.content)
+"#
+        );
+    }
+
+    #[test]
+    fn operation_parameters_keep_wire_keys_and_avoid_request_bindings() {
+        let source = r#"openapi: 3.1.0
+info: {title: Parameters, version: '1'}
+paths:
+  /lookup/{2fa}/{param_2fa}:
+    post:
+      operationId: lookup
+      parameters:
+        - {in: path, name: 2fa, required: true, schema: {type: string}}
+        - {in: path, name: param_2fa, required: true, schema: {type: string}}
+        - {in: query, name: params, schema: {type: string}}
+        - {in: query, name: path, schema: {type: string}}
+        - {in: query, name: class, schema: {type: string}}
+        - {in: query, name: ｃｌａｓｓ, schema: {type: string}}
+        - {in: query, name: str, schema: {type: string}}
+        - {in: query, name: data, schema: {type: string}}
+        - {in: query, name: response, schema: {type: string}}
+        - {in: query, name: body, schema: {type: string}}
+        - {in: header, name: headers, schema: {type: string}}
+      requestBody:
+        content: {application/json: {schema: {type: string}}}
+      responses: {'204': {description: OK}}
+"#;
+        let ir =
+            crate::ir::lower::lower(crate::parser::parse_content_yaml(source).unwrap()).unwrap();
+        for transport in [Transport::Httpx, Transport::Requests] {
+            let files = generate_api_files_with_strategy(
+                &ir,
+                "",
+                &RequestInputPlan::empty(),
+                UntaggedUnionStrategy::FirstMatch,
+                transport,
+            );
+            let api = &files[0].content;
+            for expected in [
+                r#"path = f"/lookup/{param_2fa}/{param_2fa2}""#,
+                r#"params["params"] = str(params2)"#,
+                r#"params["path"] = str(path2)"#,
+                r#"params["class"] = str(class_)"#,
+                r#"params["ｃｌａｓｓ"] = str(class_2)"#,
+                r#"params["str"] = str(str2)"#,
+                r#"params["data"] = str(data)"#,
+                r#"params["response"] = str(response)"#,
+                r#"params["body"] = str(body)"#,
+                r#"headers["headers"] = str(headers2)"#,
+            ] {
+                assert!(
+                    api.lines().any(|line| line.trim() == expected),
+                    "{expected}\n{api}"
+                );
+            }
+            assert!(api.contains("json=body2"), "{api}");
+            assert!(api.contains("params2=params2"), "{api}");
+        }
+    }
 }

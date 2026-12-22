@@ -6,4 +6,3 @@ package models
 
 // Discriminator: type (internal).
 type Event = any
-

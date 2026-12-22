@@ -3,12 +3,13 @@
  *
  * TS Enum Const Object Test — 1.0.0
  */
-/** The kind of item */
-
+/**
+ * The kind of item
+ */
 export type ItemKind = 'BOOK' | 'MOVIE' | 'MUSIC';
 
 export const ItemKind = {
-    BOOK: 'BOOK' as const,
-    MOVIE: 'MOVIE' as const,
-    MUSIC: 'MUSIC' as const,
-}
+  BOOK: 'BOOK' as const,
+  MOVIE: 'MOVIE' as const,
+  MUSIC: 'MUSIC' as const,
+};

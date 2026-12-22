@@ -223,23 +223,12 @@ pub(super) fn generate_model_files_with_messagepack(
         files.push(file);
     }
 
-    // mod.rs that re-exports all model modules
-    let mut mod_content = String::from(header);
     if let Some(runtime_file) = serde_usage.build_file(header, transport_uses_json, config.map_type)
     {
         files.push(runtime_file);
     }
-    if !mod_entries.is_empty() {
-        let exports = sigil_quote!(RustLang {
-            $for(entry in &mod_entries) {
-                mod $N(entry);
-                pub use $N(entry)::*;
-            }
-        })
-        .and_then(|block| block.render_standalone(&Rust::new(), 100))
+    let mod_content = super::project_files::module_index(header, &mod_entries)
         .map_err(|source| GeneratorError::emission(ArtifactKind::Model, "models/mod.rs", source))?;
-        mod_content.push_str(&exports);
-    }
     files.push(FileInfo::model("mod.rs".to_string(), mod_content));
 
     Ok(GeneratedModels {

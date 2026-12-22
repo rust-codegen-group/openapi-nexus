@@ -132,7 +132,9 @@ export function namingConventionTestFromJSON(
   return {
     pascalCaseField: json.PascalCaseField,
     pascalCaseObject:
-      json.PascalCaseObject !== undefined ? namingConventionTestPascalCaseObjectFromJSON(json.PascalCaseObject) : undefined,
+      json.PascalCaseObject !== undefined
+        ? namingConventionTestPascalCaseObjectFromJSON(json.PascalCaseObject)
+        : undefined,
     screamingNumber: json.SCREAMING_NUMBER,
     screamingSnakeCase: json.SCREAMING_SNAKE_CASE,
     camelCaseField: json.camelCaseField,
@@ -142,7 +144,9 @@ export function namingConventionTestFromJSON(
     kebabCaseArray: json['kebab-case-array'],
     kebabCaseField: json['kebab-case-field'],
     nestedObject:
-      json.nested_object !== undefined ? namingConventionTestNestedObjectFromJSON(json.nested_object) : undefined,
+      json.nested_object !== undefined
+        ? namingConventionTestNestedObjectFromJSON(json.nested_object)
+        : undefined,
     singleword: json.singleword,
     snakeCaseField: json.snake_case_field,
     snakeCaseNumber: json.snake_case_number,
@@ -153,7 +157,9 @@ export function namingConventionTestToJSON(value: NamingConventionTest): NamingC
   return {
     PascalCaseField: value.pascalCaseField,
     PascalCaseObject:
-      value.pascalCaseObject !== undefined ? namingConventionTestPascalCaseObjectToJSON(value.pascalCaseObject) : undefined,
+      value.pascalCaseObject !== undefined
+        ? namingConventionTestPascalCaseObjectToJSON(value.pascalCaseObject)
+        : undefined,
     SCREAMING_NUMBER: value.screamingNumber,
     SCREAMING_SNAKE_CASE: value.screamingSnakeCase,
     camelCaseField: value.camelCaseField,
@@ -163,7 +169,9 @@ export function namingConventionTestToJSON(value: NamingConventionTest): NamingC
     'kebab-case-array': value.kebabCaseArray,
     'kebab-case-field': value.kebabCaseField,
     nested_object:
-      value.nestedObject !== undefined ? namingConventionTestNestedObjectToJSON(value.nestedObject) : undefined,
+      value.nestedObject !== undefined
+        ? namingConventionTestNestedObjectToJSON(value.nestedObject)
+        : undefined,
     singleword: value.singleword,
     snake_case_field: value.snakeCaseField,
     snake_case_number: value.snakeCaseNumber,

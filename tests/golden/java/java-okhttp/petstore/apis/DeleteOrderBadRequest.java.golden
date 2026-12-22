@@ -24,9 +24,18 @@ public final class DeleteOrderBadRequest implements DeleteOrderExceptionDetail {
         this.rawBody = rawBody.clone();
     }
 
-    public int statusCode() { return this.statusCode; }
-    public okhttp3.Headers headers() { return this.headers; }
-    public byte[] rawBody() { return this.rawBody.clone(); }
+    public int statusCode() {
+        return this.statusCode;
+    }
+
+    public okhttp3.Headers headers() {
+        return this.headers;
+    }
+
+    public byte[] rawBody() {
+        return this.rawBody.clone();
+    }
+
     public byte[] body() {
         return this.rawBody.clone();
     }

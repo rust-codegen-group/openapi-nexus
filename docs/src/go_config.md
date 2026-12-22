@@ -7,6 +7,11 @@ all_of_strategy = "composed"
 tagged_union_strategy = "firstMatch"
 ```
 
+API methods qualify schema types with the generated `models` package even
+when a schema is used only as a request parameter. Names such as `Client`,
+`Context` and `Response` remain distinct from their runtime and standard
+library counterparts.
+
 ## Object and map composition
 
 The default `composed` policy retains named object members as embedded Go fields

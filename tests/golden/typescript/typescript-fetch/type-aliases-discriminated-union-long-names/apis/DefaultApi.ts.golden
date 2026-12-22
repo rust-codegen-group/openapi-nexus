@@ -118,7 +118,9 @@ export class DefaultApi extends BaseAPI implements DefaultApiInterface {
       }
     }
     if (response.status === 200) {
-      return new JSONApiResponse(response) as JSONApiResponse<VeryLongDiscriminatedUnionTypeNameForTesting20260630> & {
+      return new JSONApiResponse(
+        response,
+      ) as JSONApiResponse<VeryLongDiscriminatedUnionTypeNameForTesting20260630> & {
         status: 200;
       };
     } else {

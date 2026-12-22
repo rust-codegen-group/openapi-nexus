@@ -92,7 +92,7 @@ fn request_input_model_file(
             RequestInputFieldKind::UploadFile { .. } => {
                 TypeName::importable(&runtime_package, "UploadFile")
             }
-            RequestInputFieldKind::SchemaValue => multipart_value_type(&field.type_expr),
+            RequestInputFieldKind::SchemaValue => api_value_type(&field.type_expr),
         };
         members.add_code(
             FieldSpec::builder(&name, ty.clone())
@@ -143,17 +143,23 @@ fn request_input_model_file(
     Ok(FileInfo::model(filename, content))
 }
 
-fn multipart_value_type(expr: &IrTypeExpr) -> TypeName {
+pub(super) fn byte_array_type() -> TypeName {
+    // Java lowers TypeName::array to List, not a JVM primitive array.
+    TypeName::raw("byte[]")
+}
+
+/// Multipart values, nullable response slots and Gson type arguments need
+/// reference types. Keep unconstrained HTTP payloads as Object, not JsonElement.
+pub(super) fn api_value_type(expr: &IrTypeExpr) -> TypeName {
     match expr.representation() {
         IrTypeExpr::Named(name) => TypeName::primitive(&name.to_pascal_case()),
-        // Java lowers TypeName::array to List, not a JVM primitive array.
-        IrTypeExpr::Primitive(IrPrimitive::Binary) => TypeName::raw("byte[]"),
+        IrTypeExpr::Primitive(IrPrimitive::Binary) => byte_array_type(),
         IrTypeExpr::Primitive(primitive) => TypeName::primitive(java_primitive_boxed(primitive)),
-        IrTypeExpr::Array(inner) => TypeName::array(multipart_value_type(inner)),
+        IrTypeExpr::Array(inner) => TypeName::array(api_value_type(inner)),
         IrTypeExpr::Map(inner) => {
-            TypeName::map(TypeName::primitive("String"), multipart_value_type(inner))
+            TypeName::map(TypeName::primitive("String"), api_value_type(inner))
         }
-        IrTypeExpr::Nullable(inner) => multipart_value_type(inner),
+        IrTypeExpr::Nullable(inner) => api_value_type(inner),
         IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => TypeName::primitive("String"),
         IrTypeExpr::Union(_) | IrTypeExpr::Any => TypeName::primitive("Object"),
         IrTypeExpr::ScalarEnum { .. } => unreachable!("representation unwraps scalar enums"),

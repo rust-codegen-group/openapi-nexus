@@ -57,7 +57,10 @@ public class StoreApi {
         String responseText = new String(responseBytes, StandardCharsets.UTF_8);
         Map<String, Integer> status200 = null;
         if (response.code() == 200) {
-            status200 = gson.fromJson(responseText.isEmpty() ? "null" : responseText, new TypeToken<Map<String, Integer>>() {}.getType());
+            status200 = gson.fromJson(
+                responseText.isEmpty() ? "null" : responseText,
+                new TypeToken<Map<String, Integer>>() {}.getType()
+            );
         }
         return new GetInventoryResponse(response.code(), response, status200);
     }

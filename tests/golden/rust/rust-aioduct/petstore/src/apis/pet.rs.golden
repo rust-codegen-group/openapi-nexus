@@ -125,7 +125,7 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> PetApi<'a, R, C> {
             let mut query_parts: Vec<(&str, String)> = Vec::new();
             query_parts.push(("status", status.to_string()));
             if !query_parts.is_empty() {
-                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts.iter().map(|(k, v)| (*k, v.as_str()))).finish();
+                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts).finish();
                 path = format!("{}?{}", path, qs);
             }
             let req = self.client.get(&path)?;
@@ -176,7 +176,7 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> PetApi<'a, R, C> {
             let mut query_parts: Vec<(&str, String)> = Vec::new();
             query_parts.push(("tags", tags.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")));
             if !query_parts.is_empty() {
-                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts.iter().map(|(k, v)| (*k, v.as_str()))).finish();
+                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts).finish();
                 path = format!("{}?{}", path, qs);
             }
             let req = self.client.get(&path)?;
@@ -282,7 +282,7 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> PetApi<'a, R, C> {
                 query_parts.push(("status", v.to_string()));
             }
             if !query_parts.is_empty() {
-                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts.iter().map(|(k, v)| (*k, v.as_str()))).finish();
+                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts).finish();
                 path = format!("{}?{}", path, qs);
             }
             let req = self.client.post(&path)?;
@@ -375,7 +375,7 @@ impl<'a, R: aioduct::RuntimePoll, C: aioduct::ConnectorSend> PetApi<'a, R, C> {
                 query_parts.push(("additionalMetadata", v.to_string()));
             }
             if !query_parts.is_empty() {
-                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts.iter().map(|(k, v)| (*k, v.as_str()))).finish();
+                let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(query_parts).finish();
                 path = format!("{}?{}", path, qs);
             }
             let req = self.client.post(&path)?;

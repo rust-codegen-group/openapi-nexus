@@ -13,6 +13,74 @@ import com.google.gson.reflect.TypeToken
 import okhttp3.Response
 
 /**
+ * LookupResponse carries the response from lookup.
+ */
+data class LookupResponse(val statusCode: Int, val raw: Response) {
+}
+
+sealed interface LookupExceptionDetail {
+    val statusCode: Int
+    val headers: okhttp3.Headers
+    fun rawBody(): ByteArray
+}
+
+class LookupException(
+    val detail: LookupExceptionDetail,
+    statusCode: Int,
+    status: String,
+    body: String,
+    val headers: okhttp3.Headers,
+    rawBodyBytes: ByteArray,
+) : ApiException(statusCode, status, body) {
+    private val rawBodyBytes: ByteArray = rawBodyBytes.copyOf()
+    fun rawBody(): ByteArray = this.rawBodyBytes.copyOf()
+}
+
+class LookupUnexpected(
+    override val statusCode: Int,
+    override val headers: okhttp3.Headers,
+    rawBodyBytes: ByteArray,
+) : LookupExceptionDetail {
+    private val rawBodyBytes: ByteArray = rawBodyBytes.copyOf()
+    override fun rawBody(): ByteArray = this.rawBodyBytes.copyOf()
+    fun body(): ByteArray = rawBody()
+}
+
+/**
+ * ReservedNamesResponse carries the response from reservedNames.
+ */
+data class ReservedNamesResponse(val statusCode: Int, val raw: Response) {
+}
+
+sealed interface ReservedNamesExceptionDetail {
+    val statusCode: Int
+    val headers: okhttp3.Headers
+    fun rawBody(): ByteArray
+}
+
+class ReservedNamesException(
+    val detail: ReservedNamesExceptionDetail,
+    statusCode: Int,
+    status: String,
+    body: String,
+    val headers: okhttp3.Headers,
+    rawBodyBytes: ByteArray,
+) : ApiException(statusCode, status, body) {
+    private val rawBodyBytes: ByteArray = rawBodyBytes.copyOf()
+    fun rawBody(): ByteArray = this.rawBodyBytes.copyOf()
+}
+
+class ReservedNamesUnexpected(
+    override val statusCode: Int,
+    override val headers: okhttp3.Headers,
+    rawBodyBytes: ByteArray,
+) : ReservedNamesExceptionDetail {
+    private val rawBodyBytes: ByteArray = rawBodyBytes.copyOf()
+    override fun rawBody(): ByteArray = this.rawBodyBytes.copyOf()
+    fun body(): ByteArray = rawBody()
+}
+
+/**
  * GetUserByIdDuplicateResponse carries the response from getUserByIdDuplicate.
  */
 data class GetUserByIdDuplicateResponse(val statusCode: Int, val raw: Response,
@@ -72,6 +140,111 @@ class GetUserByIdDuplicateUnexpected(
  */
 class UsersApi(private val client: ApiClient) {
     private val gson: Gson = Gson()
+
+    /**
+     * lookup GET /lookup/{2fa}.
+     */
+    fun lookup(arg2fa: String, arg2fa2: String?, arg2fa3: String?, param2fa: String?,
+        query2fa: String?, xItem: String?, xItem2: String?, queryXItem: String?,
+        xItem3: String?): LookupResponse {
+        val path = "/lookup/{2fa}".replace("{2fa}", arg2fa)
+        val query = mutableMapOf<String, String>()
+        if (arg2fa2 != null) {
+            query["2fa"] = arg2fa2
+        }
+        if (arg2fa3 != null) {
+            query["arg2fa"] = arg2fa3
+        }
+        if (param2fa != null) {
+            query["param_2fa"] = param2fa
+        }
+        if (query2fa != null) {
+            query["query2fa"] = query2fa
+        }
+        if (xItem != null) {
+            query["x-item"] = xItem
+        }
+        if (xItem2 != null) {
+            query["x_item"] = xItem2
+        }
+        if (queryXItem != null) {
+            query["queryXItem"] = queryXItem
+        }
+        val request = client.newRequest("GET", path, query, null)
+        var finalRequest = request
+        if (xItem3 != null) {
+            finalRequest = finalRequest.newBuilder().header("x-item", xItem3).build()
+        }
+        val response = client.execute(finalRequest)
+
+        if (!response.isSuccessful) {
+            val responseBody = response.body
+            val responseCharset = responseBody?.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+            val responseBytes = responseBody?.bytes() ?: ByteArray(0)
+            val responseText = responseBytes.toString(responseCharset)
+            val detail: LookupExceptionDetail = when (response.code)  {
+                else ->  {
+                    LookupUnexpected(statusCode = response.code, headers = response.headers, rawBodyBytes = responseBytes)
+                }
+            }
+            throw LookupException(detail = detail, statusCode = response.code, status = response.message, body = responseText, headers = response.headers, rawBodyBytes = responseBytes)
+        }
+        return LookupResponse(statusCode = response.code, raw = response)
+    }
+
+    /**
+     * reservedNames GET /reserved.
+     */
+    fun reservedNames(type: String?, arg: String?, `class`: String?, path2: String?,
+        query2: String?, req: String?, queryParts: String?, params: String?,
+        headers: String?): ReservedNamesResponse {
+        val path = "/reserved"
+        val query = mutableMapOf<String, String>()
+        if (type != null) {
+            query["type"] = type
+        }
+        if (arg != null) {
+            query["!!!"] = arg
+        }
+        if (`class` != null) {
+            query["class"] = `class`
+        }
+        if (path2 != null) {
+            query["path"] = path2
+        }
+        if (query2 != null) {
+            query["query"] = query2
+        }
+        if (req != null) {
+            query["req"] = req
+        }
+        if (queryParts != null) {
+            query["query-parts"] = queryParts
+        }
+        if (params != null) {
+            query["params"] = params
+        }
+        val request = client.newRequest("GET", path, query, null)
+        var finalRequest = request
+        if (headers != null) {
+            finalRequest = finalRequest.newBuilder().header("headers", headers).build()
+        }
+        val response = client.execute(finalRequest)
+
+        if (!response.isSuccessful) {
+            val responseBody = response.body
+            val responseCharset = responseBody?.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+            val responseBytes = responseBody?.bytes() ?: ByteArray(0)
+            val responseText = responseBytes.toString(responseCharset)
+            val detail: ReservedNamesExceptionDetail = when (response.code)  {
+                else ->  {
+                    ReservedNamesUnexpected(statusCode = response.code, headers = response.headers, rawBodyBytes = responseBytes)
+                }
+            }
+            throw ReservedNamesException(detail = detail, statusCode = response.code, status = response.message, body = responseText, headers = response.headers, rawBodyBytes = responseBytes)
+        }
+        return ReservedNamesResponse(statusCode = response.code, raw = response)
+    }
 
     /**
      * Get user by ID with duplicate parameter names

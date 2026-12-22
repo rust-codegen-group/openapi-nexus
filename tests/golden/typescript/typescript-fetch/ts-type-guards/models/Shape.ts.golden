@@ -9,7 +9,7 @@ import type { Rectangle } from './Rectangle';
 /**
  * A geometric shape
  */
-export type Shape = Record<'kind', 'circle'> & Circle | Record<'kind', 'rectangle'> & Rectangle;
+export type Shape = (Record<'kind', 'circle'> & Circle) | (Record<'kind', 'rectangle'> & Rectangle);
 
 export function isCircle(value: Shape): value is Record<'kind', 'circle'> & Circle {
   return value['kind'] === 'circle';

@@ -196,11 +196,10 @@ fn emit_object<'ir>(
         .add_type(tb.build()?);
 
     if let Some(ap_type) = obj.additional_properties.as_ref() {
-        let value_type = go_type_str(ap_type);
         fb = fb
             .add_import(ImportSpec::named("encoding/json", "json"))
-            .add_raw(&emit_marshal_json(&name)?)
-            .add_raw(&emit_unmarshal_json(&name, obj, &value_type)?);
+            .add_code(emit_marshal_json(&name)?)
+            .add_code(emit_unmarshal_json(&name, obj, go_type_name(ap_type))?);
     }
 
     let file = fb.build()?;
@@ -238,10 +237,12 @@ fn json_tag(json_name: &str, required: bool, nullable: bool) -> String {
     }
 }
 
-fn emit_marshal_json(struct_name: &str) -> Result<String, sigil_stitch::error::SigilStitchError> {
-    let cb = sigil_quote!(Go {
-        func (o $L(struct_name)) MarshalJSON() ([]byte, error) {
-            type Plain $L(struct_name)
+fn emit_marshal_json(
+    struct_name: &str,
+) -> Result<CodeBlock, sigil_stitch::error::SigilStitchError> {
+    sigil_quote!(Go {
+        func (o $N(struct_name)) MarshalJSON() ([]byte, error) {
+            type Plain $N(struct_name)
             data, err := json.Marshal(Plain(o))
             if err != nil {
                 return nil, err
@@ -262,27 +263,18 @@ fn emit_marshal_json(struct_name: &str) -> Result<String, sigil_stitch::error::S
             }
             return json.Marshal(base)
         }
-    })?;
-    cb.render_standalone(&Go::new(), RENDER_WIDTH)
+    })
 }
 
 fn emit_unmarshal_json(
     struct_name: &str,
     obj: &IrObject,
-    value_type: &str,
-) -> Result<String, sigil_stitch::error::SigilStitchError> {
-    let known_map = obj
-        .properties
-        .keys()
-        .map(|k| format!("\"{k}\": true"))
-        .collect::<Vec<_>>()
-        .join(", ");
-
-    let known_decl = format!("known := map[string]bool{{{known_map}}}");
-    let make_map = format!("o.AdditionalProperties = make(map[string]{value_type})");
-    let cb = sigil_quote!(Go {
-        func (o *$L(struct_name)) UnmarshalJSON(data []byte) error {
-            type Plain $L(struct_name)
+    value_type: TypeName,
+) -> Result<CodeBlock, sigil_stitch::error::SigilStitchError> {
+    let extras = TypeName::map(TypeName::primitive("string"), value_type.clone());
+    sigil_quote!(Go {
+        func (o *$N(struct_name)) UnmarshalJSON(data []byte) error {
+            type Plain $N(struct_name)
             if err := json.Unmarshal(data, (*Plain)(o)); err != nil {
                 return err
             }
@@ -290,13 +282,12 @@ fn emit_unmarshal_json(
             if err := json.Unmarshal(data, &raw); err != nil {
                 return err
             }
-            $L(known_decl)
-            $L(make_map)
+            $for(key in obj.properties.keys()) {
+                delete(raw, $S(key))
+            }
+            o.AdditionalProperties = make($T(extras))
             for k, v := range raw {
-                if known[k] {
-                    continue
-                }
-                var parsed $L(value_type)
+                var parsed $T(value_type)
                 if err := json.Unmarshal(v, &parsed); err != nil {
                     continue
                 }
@@ -304,8 +295,7 @@ fn emit_unmarshal_json(
             }
             return nil
         }
-    })?;
-    cb.render_standalone(&Go::new(), RENDER_WIDTH)
+    })
 }
 // ---------------------------------------------------------------------------
 
@@ -319,13 +309,18 @@ fn emit_enum(
         IrEnumValueType::Integer => "int",
         IrEnumValueType::Number => "float64",
         IrEnumValueType::Mixed => {
-            return render_alias_file(&name, "any", schema.description.as_deref());
+            return render_alias_file(
+                &name,
+                TypeName::primitive("any"),
+                schema.description.as_deref(),
+            );
         }
     };
 
-    let mut const_lines = Vec::with_capacity(en.values.len());
+    let ty = TypeName::primitive(&name);
+    let mut constants = Vec::with_capacity(en.values.len());
     for value in &en.values {
-        let line = match en.value_type {
+        let constant = match en.value_type {
             IrEnumValueType::String => {
                 let value = value.value.as_str().ok_or_else(|| {
                     sigil_stitch::error::SigilStitchError::Render {
@@ -333,12 +328,8 @@ fn emit_enum(
                         message: "expected a string enum value".into(),
                     }
                 })?;
-                format!(
-                    "{}{} {name} = \"{}\"",
-                    name,
-                    value.to_pascal_case(),
-                    escape_go_string(value)
-                )
+                let ident = format!("{name}{}", value.to_pascal_case());
+                sigil_quote!(Go { $N(ident) $T(ty.clone()) = $S(value) })?
             }
             IrEnumValueType::Integer | IrEnumValueType::Number => {
                 let value = value.value.as_number().ok_or_else(|| {
@@ -347,27 +338,28 @@ fn emit_enum(
                         message: "expected a numeric enum value".into(),
                     }
                 })?;
-                let pretty = value.to_string().replace(['-', '.'], "_");
-                format!("{name}N{pretty} {name} = {value}")
+                let literal = value.to_string();
+                let ident = format!("{name}N{}", literal.replace(['-', '.'], "_"));
+                sigil_quote!(Go { $N(ident) $T(ty.clone()) = $L(literal) })?
             }
             IrEnumValueType::Mixed => unreachable!(),
         };
-        const_lines.push(line);
+        constants.push(constant);
     }
 
     let description = schema.description.as_deref().unwrap_or("");
     let has_description = schema.description.is_some();
     let cb = sigil_quote!(Go {
-        package $L(MODELS_PACKAGE)
+        package $N(MODELS_PACKAGE)
 
         $if(has_description) {
             $comment(description)
         }
-        type $L(name) $L(go_base)
+        type $N(name) $T(TypeName::primitive(go_base))
 
         const (
-        $for(line in const_lines.iter()) {
-            $L(line.as_str())
+        $for(constant in constants) {
+            $C(constant)
         }
         )
 
@@ -384,8 +376,7 @@ fn emit_alias(
     expr: &IrTypeExpr,
 ) -> Result<String, sigil_stitch::error::SigilStitchError> {
     let name = schema.name.to_pascal_case();
-    let rhs = go_type_str(expr);
-    render_alias_file(&name, &rhs, schema.description.as_deref())
+    render_alias_file(&name, go_type_name(expr), schema.description.as_deref())
 }
 
 // ---------------------------------------------------------------------------
@@ -399,7 +390,11 @@ fn emit_union(
     // Untagged unions in Go don't have a clean representation without a
     // discriminator. Use `interface{}` (any) and let callers type-assert.
     let name = schema.name.to_pascal_case();
-    render_alias_file(&name, "any", schema.description.as_deref())
+    render_alias_file(
+        &name,
+        TypeName::primitive("any"),
+        schema.description.as_deref(),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -412,12 +407,15 @@ fn emit_tagged_union(
 ) -> Result<String, sigil_stitch::error::SigilStitchError> {
     let name = schema.name.to_pascal_case();
     if tu.variants.is_empty() {
-        return render_alias_file(&name, "any", schema.description.as_deref());
+        return render_alias_file(
+            &name,
+            TypeName::primitive("any"),
+            schema.description.as_deref(),
+        );
     }
     // Start with an `interface{}` alias — the full sealed-interface pattern
     // can come later. Record the discriminator field in a doc comment so the
     // caller knows how to dispatch.
-    let name = schema.name.to_pascal_case();
     let hint = match &tu.tagging {
         TaggingStyle::Internal => {
             format!("Discriminator: {} (internal).", tu.discriminator_field)
@@ -432,7 +430,7 @@ fn emit_tagged_union(
         Some(desc) => format!("{desc}\n\n{hint}"),
         None => hint,
     };
-    render_alias_file(&name, "any", Some(&combined_doc))
+    render_alias_file(&name, TypeName::primitive("any"), Some(&combined_doc))
 }
 
 // ---------------------------------------------------------------------------
@@ -442,7 +440,7 @@ fn emit_tagged_union(
 /// Build a `package models` header block.
 pub(super) fn package_header() -> Result<CodeBlock, sigil_stitch::error::SigilStitchError> {
     sigil_quote!(Go {
-        package $L(MODELS_PACKAGE)
+        package $N(MODELS_PACKAGE)
     })
 }
 
@@ -452,53 +450,61 @@ pub(super) fn package_header() -> Result<CodeBlock, sigil_stitch::error::SigilSt
 /// type alias in this pass).
 fn render_alias_file(
     name: &str,
-    rhs: &str,
+    rhs: TypeName,
     doc: Option<&str>,
 ) -> Result<String, sigil_stitch::error::SigilStitchError> {
-    let description = doc.unwrap_or("");
-    let has_doc = doc.is_some();
-    let cb = sigil_quote!(Go {
-        package $L(MODELS_PACKAGE)
-
-        $if(has_doc) {
-            $comment(description)
+    let mut alias = TypeSpec::builder(name, TypeKind::TypeAlias).extends(rhs);
+    if let Some(doc) = doc {
+        for line in doc.lines() {
+            alias = alias.doc(line.trim_end());
         }
-        type $L(name) = $L(rhs)
-    })?;
-    Ok(cb.render_standalone(&Go::new(), RENDER_WIDTH)? + "\n")
-}
-
-/// Map an IR type expression to a sigil `TypeName`.
-///
-/// All same-package references (named schemas, primitives) resolve to a plain
-/// `TypeName::primitive` with the Go identifier. Cross-package imports aren't
-/// needed within the `models/` tree.
-pub(super) fn go_type_name(expr: &IrTypeExpr) -> TypeName {
-    match expr {
-        IrTypeExpr::ScalarEnum { representation, .. } => go_type_name(representation),
-        IrTypeExpr::Named(name) => TypeName::primitive(&name.to_pascal_case()),
-        IrTypeExpr::Primitive(p) => TypeName::primitive(go_primitive(p)),
-        IrTypeExpr::Array(inner) => TypeName::slice(go_type_name(inner)),
-        IrTypeExpr::Map(inner) => TypeName::map(TypeName::primitive("string"), go_type_name(inner)),
-        IrTypeExpr::Nullable(inner) => TypeName::pointer(go_type_name(inner)),
-        IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => TypeName::primitive("string"),
-        IrTypeExpr::Union(_) | IrTypeExpr::Any => TypeName::primitive("any"),
     }
+    FileSpec::builder_with("alias.go", Go::new())
+        .header(package_header()?)
+        .add_type(alias.build()?)
+        .build()?
+        .render(RENDER_WIDTH)
 }
 
-/// Map an IR type expression to a Go type as a bare string.
-fn go_type_str(expr: &IrTypeExpr) -> String {
-    match expr {
-        IrTypeExpr::ScalarEnum { representation, .. } => go_type_str(representation),
-        IrTypeExpr::Named(name) => name.to_pascal_case(),
-        IrTypeExpr::Primitive(p) => go_primitive(p).to_string(),
-        IrTypeExpr::Array(inner) => format!("[]{}", go_type_str(inner)),
-        IrTypeExpr::Map(inner) => format!("map[string]{}", go_type_str(inner)),
-        IrTypeExpr::Nullable(inner) => format!("*{}", go_type_str(inner)),
-        IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => "string".to_string(),
-        // Inline unions fall back to `any` — same reasoning as `IrSchemaKind::Union`.
-        IrTypeExpr::Union(_) => "any".to_string(),
-        IrTypeExpr::Any => "any".to_string(),
+/// Model declarations refer to other types in their own package.
+pub(super) fn go_type_name(expr: &IrTypeExpr) -> TypeName {
+    ModelTypes::Local.resolve(expr)
+}
+
+/// Only the binding of a named schema differs between model and API files.
+#[derive(Clone, Copy)]
+pub(super) enum ModelTypes<'a> {
+    Local,
+    Imported(&'a str),
+}
+
+impl ModelTypes<'_> {
+    pub(super) fn named(self, name: &str) -> TypeName {
+        let name = name.to_pascal_case();
+        match self {
+            Self::Local => TypeName::primitive(&name),
+            Self::Imported(package) => TypeName::importable(package, &name),
+        }
+    }
+
+    pub(super) fn resolve(self, expr: &IrTypeExpr) -> TypeName {
+        match expr {
+            IrTypeExpr::ScalarEnum { representation, .. } => self.resolve(representation),
+            IrTypeExpr::Named(name) => self.named(name),
+            IrTypeExpr::Primitive(IrPrimitive::Binary) => {
+                TypeName::slice(TypeName::primitive("byte"))
+            }
+            IrTypeExpr::Primitive(p) => TypeName::primitive(go_primitive(p)),
+            IrTypeExpr::Array(inner) => TypeName::slice(self.resolve(inner)),
+            IrTypeExpr::Map(inner) => {
+                TypeName::map(TypeName::primitive("string"), self.resolve(inner))
+            }
+            IrTypeExpr::Nullable(inner) => TypeName::pointer(self.resolve(inner)),
+            IrTypeExpr::StringLiteral(_) | IrTypeExpr::StringEnum(_) => {
+                TypeName::primitive("string")
+            }
+            IrTypeExpr::Union(_) | IrTypeExpr::Any => TypeName::primitive("any"),
+        }
     }
 }
 
@@ -528,8 +534,4 @@ fn go_primitive(p: &IrPrimitive) -> &'static str {
 /// Convert an IR property name to an exported Go field name.
 fn go_field_name(name: &str) -> String {
     name.to_pascal_case()
-}
-
-fn escape_go_string(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
 }

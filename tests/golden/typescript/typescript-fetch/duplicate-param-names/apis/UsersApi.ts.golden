@@ -20,6 +20,30 @@ import {
   VoidApiResponse,
 } from '../runtime/runtime';
 
+export interface ApiLookupRequest {
+  path2fa: string;
+  query2fa2?: string;
+  arg2fa?: string;
+  param2fa?: string;
+  query2fa?: string;
+  queryXItem2?: string;
+  queryXItem3?: string;
+  queryXItem?: string;
+  headerXItem?: string;
+}
+
+export interface ApiReservedNamesRequest {
+  type?: string;
+  arg?: string;
+  class?: string;
+  path?: string;
+  query?: string;
+  req?: string;
+  queryParts?: string;
+  params?: string;
+  headers?: string;
+}
+
 export interface ApiGetUserByIdDuplicateRequest {
   /**
    * User ID in path
@@ -35,9 +59,55 @@ export interface ApiGetUserByIdDuplicateRequest {
   headerId?: string;
 }
 
+export type LookupRawResponse =
+  | (VoidApiResponse & { status: 204 })
+  | (VoidApiResponse & HttpSuccessResponse);
+export type ReservedNamesRawResponse =
+  | (VoidApiResponse & { status: 204 })
+  | (VoidApiResponse & HttpSuccessResponse);
 export type GetUserByIdDuplicateRawResponse =
   | (JSONApiResponse<GetUserByIdDuplicateResponse200> & { status: 200 })
   | (JSONApiResponse<unknown> & HttpSuccessResponse);
+
+export type LookupErrorDetail = {
+  kind: 'unexpected';
+  status: number;
+  raw: Response;
+  value(): Promise<Blob>;
+};
+
+export class LookupError extends ResponseError {
+  readonly detail: LookupErrorDetail;
+
+  constructor(
+    response: Response,
+    detail: LookupErrorDetail,
+    msg = 'Response returned an error code',
+  ) {
+    super(response, msg);
+    this.detail = detail;
+  }
+}
+
+export type ReservedNamesErrorDetail = {
+  kind: 'unexpected';
+  status: number;
+  raw: Response;
+  value(): Promise<Blob>;
+};
+
+export class ReservedNamesError extends ResponseError {
+  readonly detail: ReservedNamesErrorDetail;
+
+  constructor(
+    response: Response,
+    detail: ReservedNamesErrorDetail,
+    msg = 'Response returned an error code',
+  ) {
+    super(response, msg);
+    this.detail = detail;
+  }
+}
 
 export type GetUserByIdDuplicateErrorDetail =
   | {
@@ -73,6 +143,22 @@ export class GetUserByIdDuplicateError extends ResponseError {
 }
 
 export interface UsersApiInterface {
+  lookupRaw: (
+    requestParameters: ApiLookupRequest,
+    initOverrides?: RequestInit | InitOverrideFunction,
+  ) => Promise<LookupRawResponse>;
+  lookup: (
+    requestParameters: ApiLookupRequest,
+    initOverrides?: RequestInit | InitOverrideFunction,
+  ) => Promise<void>;
+  reservedNamesRaw: (
+    requestParameters: ApiReservedNamesRequest,
+    initOverrides?: RequestInit | InitOverrideFunction,
+  ) => Promise<ReservedNamesRawResponse>;
+  reservedNames: (
+    requestParameters: ApiReservedNamesRequest,
+    initOverrides?: RequestInit | InitOverrideFunction,
+  ) => Promise<void>;
   getUserByIdDuplicateRaw: (
     requestParameters: ApiGetUserByIdDuplicateRequest,
     initOverrides?: RequestInit | InitOverrideFunction,
@@ -89,6 +175,172 @@ export class UsersApi extends BaseAPI implements UsersApiInterface {
    */
   constructor(configuration?: Configuration) {
     super(configuration ?? DefaultConfig);
+  }
+
+  async lookupRaw(
+    requestParameters: ApiLookupRequest,
+    initOverrides?: RequestInit | InitOverrideFunction,
+  ): Promise<LookupRawResponse> {
+    if (requestParameters['path2fa'] === undefined || requestParameters['path2fa'] === null) {
+      throw new RequiredError(
+        'path2fa',
+        'Required parameter "path2fa" was null or undefined when calling lookupRaw().',
+      );
+    }
+    // Build path with path parameters
+    let urlPath = `/lookup/{2fa}`;
+    urlPath = urlPath.replace(`{2fa}`, encodeURIComponent(String(requestParameters.path2fa)));
+    // Build query parameters
+    const queryParameters: HTTPQuery = {};
+    if (requestParameters.query2fa2 !== undefined) {
+      queryParameters['2fa'] = requestParameters.query2fa2;
+    }
+    if (requestParameters.arg2fa !== undefined) {
+      queryParameters['arg2fa'] = requestParameters.arg2fa;
+    }
+    if (requestParameters.param2fa !== undefined) {
+      queryParameters['param_2fa'] = requestParameters.param2fa;
+    }
+    if (requestParameters.query2fa !== undefined) {
+      queryParameters['query2fa'] = requestParameters.query2fa;
+    }
+    if (requestParameters.queryXItem2 !== undefined) {
+      queryParameters['x-item'] = requestParameters.queryXItem2;
+    }
+    if (requestParameters.queryXItem3 !== undefined) {
+      queryParameters['x_item'] = requestParameters.queryXItem3;
+    }
+    if (requestParameters.queryXItem !== undefined) {
+      queryParameters['queryXItem'] = requestParameters.queryXItem;
+    }
+    // Build headers
+    const headerParameters: Record<string, string> = {};
+
+    if (requestParameters.headerXItem !== undefined) {
+      headerParameters['x-item'] = String(requestParameters.headerXItem);
+    }
+    // Make request
+    const response = await this.request(
+      {
+        path: urlPath,
+        method: 'GET',
+        headers: headerParameters,
+        query: queryParameters,
+        body: undefined,
+      },
+      initOverrides,
+    );
+
+    // Handle responses
+    if (!(response.status >= 200 && response.status < 300)) {
+      const errorRaw = response.clone();
+      {
+        let errorValue: Promise<Blob> | undefined;
+        throw new LookupError(response, {
+          kind: 'unexpected',
+          status: response.status,
+          raw: response,
+          value: () => {
+            errorValue ??= errorRaw.clone().blob();
+            return errorValue;
+          },
+        });
+      }
+    }
+    if (response.status === 204) {
+      return new VoidApiResponse(response) as VoidApiResponse & { status: 204 };
+    } else {
+      return new VoidApiResponse(response) as VoidApiResponse & HttpSuccessResponse;
+    }
+  }
+
+  async lookup(
+    requestParameters: ApiLookupRequest,
+    initOverrides?: RequestInit | InitOverrideFunction,
+  ): Promise<void> {
+    const response = await this.lookupRaw(requestParameters, initOverrides);
+    return await response.value();
+  }
+
+  async reservedNamesRaw(
+    requestParameters: ApiReservedNamesRequest,
+    initOverrides?: RequestInit | InitOverrideFunction,
+  ): Promise<ReservedNamesRawResponse> {
+    // Build path with path parameters
+    const urlPath = `/reserved`;
+    // Build query parameters
+    const queryParameters: HTTPQuery = {};
+    if (requestParameters['type'] !== undefined) {
+      queryParameters['type'] = requestParameters['type'];
+    }
+    if (requestParameters.arg !== undefined) {
+      queryParameters['!!!'] = requestParameters.arg;
+    }
+    if (requestParameters['class'] !== undefined) {
+      queryParameters['class'] = requestParameters['class'];
+    }
+    if (requestParameters.path !== undefined) {
+      queryParameters['path'] = requestParameters.path;
+    }
+    if (requestParameters.query !== undefined) {
+      queryParameters['query'] = requestParameters.query;
+    }
+    if (requestParameters.req !== undefined) {
+      queryParameters['req'] = requestParameters.req;
+    }
+    if (requestParameters.queryParts !== undefined) {
+      queryParameters['query-parts'] = requestParameters.queryParts;
+    }
+    if (requestParameters.params !== undefined) {
+      queryParameters['params'] = requestParameters.params;
+    }
+    // Build headers
+    const headerParameters: Record<string, string> = {};
+
+    if (requestParameters.headers !== undefined) {
+      headerParameters['headers'] = String(requestParameters.headers);
+    }
+    // Make request
+    const response = await this.request(
+      {
+        path: urlPath,
+        method: 'GET',
+        headers: headerParameters,
+        query: queryParameters,
+        body: undefined,
+      },
+      initOverrides,
+    );
+
+    // Handle responses
+    if (!(response.status >= 200 && response.status < 300)) {
+      const errorRaw = response.clone();
+      {
+        let errorValue: Promise<Blob> | undefined;
+        throw new ReservedNamesError(response, {
+          kind: 'unexpected',
+          status: response.status,
+          raw: response,
+          value: () => {
+            errorValue ??= errorRaw.clone().blob();
+            return errorValue;
+          },
+        });
+      }
+    }
+    if (response.status === 204) {
+      return new VoidApiResponse(response) as VoidApiResponse & { status: 204 };
+    } else {
+      return new VoidApiResponse(response) as VoidApiResponse & HttpSuccessResponse;
+    }
+  }
+
+  async reservedNames(
+    requestParameters: ApiReservedNamesRequest,
+    initOverrides?: RequestInit | InitOverrideFunction,
+  ): Promise<void> {
+    const response = await this.reservedNamesRaw(requestParameters, initOverrides);
+    return await response.value();
   }
 
   async getUserByIdDuplicateRaw(

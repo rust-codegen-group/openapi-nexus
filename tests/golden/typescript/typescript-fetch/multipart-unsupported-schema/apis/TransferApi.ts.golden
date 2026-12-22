@@ -83,7 +83,9 @@ export class TransferApi extends BaseAPI implements TransferApiInterface {
     const headerParameters: Record<string, string> = {};
 
     // Prepare request body
-    const requestBody = (() => {throw new Error('unsupported multipart request body: schema must be object-shaped');})();
+    const requestBody = (() => {
+      throw new Error('unsupported multipart request body: schema must be object-shaped');
+    })();
     // Make request
     const response = await this.request(
       {

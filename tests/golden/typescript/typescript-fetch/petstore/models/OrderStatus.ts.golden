@@ -4,6 +4,7 @@
  * Petstore API — 1.0.0
  * This is a sample Pet Store Server based on the OpenAPI 3.1 specification
  */
-/** Order status enum */
-
+/**
+ * Order status enum
+ */
 export type OrderStatus = 'placed' | 'approved' | 'delivered';

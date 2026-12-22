@@ -4,6 +4,7 @@
  * Query Parameter Enum Test — 1.0.0
  * Test case for query parameters that reference enum schemas
  */
-/** Foo status enum */
-
+/**
+ * Foo status enum
+ */
 export type FooStatus = 'foo' | 'bar' | 'baz';

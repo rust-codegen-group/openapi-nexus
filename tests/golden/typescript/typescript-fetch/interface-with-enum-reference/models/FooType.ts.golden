@@ -4,6 +4,7 @@
  * Interface with Enum Reference Test — 1.0.0
  * Test case for interfaces that reference enum types
  */
-/** Foo type enum */
-
+/**
+ * Foo type enum
+ */
 export type FooType = 'foo' | 'bar' | 'baz';

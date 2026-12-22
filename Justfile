@@ -159,7 +159,7 @@ check-ts OUTPUT_DIR:
 
 # ---------- Golden (top-level convenience) ----------
 
-# Compare generated output against registered golden snapshots (no native builds)
+# Check Rust, Go and JVM source layout and compare all snapshots (no native builds)
 golden-check:
     cargo test --workspace --test snapshots
 
@@ -182,4 +182,4 @@ publish:
 # ---------- CI (run everything locally) ----------
 
 # Run the full CI pipeline locally
-ci: fmt-check clippy doc-check book msrv script-check test-all coverage-lcov golden-build-all golden-typescript-clients::test golden-rust::test golden-jvm::test messagepack::test
+ci: fmt-check golden-python::ruff-check clippy doc-check book msrv script-check test-all coverage-lcov golden-build-all golden-typescript-clients::test golden-rust::test golden-jvm::test messagepack::test

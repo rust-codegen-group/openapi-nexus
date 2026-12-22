@@ -58,8 +58,13 @@ pub fn render_file_header(info: &IrInfo) -> String {
     if let Some(desc) = info.description.as_deref()
         && !desc.is_empty()
     {
-        for line in desc.lines() {
-            out.push_str(&format!(" * {line}\n"));
+        for line in desc.lines().map(str::trim_end) {
+            out.push_str(" *");
+            if !line.is_empty() {
+                out.push(' ');
+                out.push_str(line);
+            }
+            out.push('\n');
         }
     }
     out.push_str(" */\n");

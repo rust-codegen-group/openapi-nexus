@@ -34,6 +34,13 @@ components:
         - priority
 
     # String enum
+    Escaped:
+      type: string
+      enum: ["O'Reilly", 'part\number', "line\nbreak", '__proto__', 'class', '50%L']
+
+    MixedScalars:
+      enum: [false, true, null, -4, -0.25, '1', 1]
+
     ItemKind:
       type: string
       description: The kind of item

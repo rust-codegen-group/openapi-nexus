@@ -543,7 +543,10 @@ export class ResourcesApi extends BaseAPI implements ResourcesApiInterface {
     requestParameters: ApiCreateResourceWithWildcardSuccessRequest,
     initOverrides?: RequestInit | InitOverrideFunction,
   ): Promise<CreatedResource> {
-    const response = await this.createResourceWithWildcardSuccessRaw(requestParameters, initOverrides);
+    const response = await this.createResourceWithWildcardSuccessRaw(
+      requestParameters,
+      initOverrides,
+    );
     return (await response.value()) as CreatedResource;
   }
 }

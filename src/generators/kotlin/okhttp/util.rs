@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::generators::parameter_names::camel_stem;
 use crate::ir::types::{IrIntersection, IrPrimitive, IrTypeExpr};
 use heck::{ToLowerCamelCase, ToPascalCase};
 use sigil_stitch::lang::kotlin::Kotlin;
@@ -53,12 +54,7 @@ pub fn kt_decl_name(name: &str) -> String {
 
 /// Raw lower-camel-case identifier for an operation parameter.
 pub fn kt_param_name(name: &str) -> String {
-    let camel = name.to_lower_camel_case();
-    if camel.is_empty() {
-        "arg".to_string()
-    } else {
-        camel
-    }
+    camel_stem(name)
 }
 
 /// Kotlin source spelling of an identifier for raw-string emission and

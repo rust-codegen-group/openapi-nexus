@@ -154,7 +154,9 @@ export class ItemsApi extends BaseAPI implements ItemsApiInterface {
       }
     }
     if (response.status === 200) {
-      return new JSONApiResponse(response) as JSONApiResponse<CreateItemWithBodyConflictResponse200> & {
+      return new JSONApiResponse(
+        response,
+      ) as JSONApiResponse<CreateItemWithBodyConflictResponse200> & {
         status: 200;
       };
     } else {

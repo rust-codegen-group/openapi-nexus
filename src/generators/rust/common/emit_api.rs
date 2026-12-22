@@ -15,6 +15,7 @@ use crate::generators::messagepack::{
 };
 use crate::generators::multipart::multipart_parts_for_request_body;
 pub use crate::generators::multipart::{MultipartPart, MultipartValueEncoding};
+use crate::generators::parameter_names::snake_stem;
 use crate::generators::request_inputs::{RequestInputPlan, request_input_for_operation};
 use crate::generators::response_headers::{
     ResponseHeaderPlan, ResponseHeaderValueKind, collect_response_headers,
@@ -46,6 +47,8 @@ use super::emit_models::nullable_type;
 use super::field_names::FieldNames;
 use super::messagepack;
 use super::transport::{AdapterNames, TransportPlan};
+
+pub(in crate::generators::rust) mod parameters;
 
 // ---------------------------------------------------------------------------
 // Backend configuration
@@ -220,11 +223,14 @@ impl<'a> HttpApi<'a> {
             files.push(FileInfo::api(filename, content));
         }
 
-        // mod.rs
-        let mut mod_content = String::from(header);
-        for entry in &mod_entries {
-            mod_content.push_str(&format!("mod {entry};\npub use {entry}::*;\n"));
-        }
+        let mod_content =
+            super::project_files::module_index(header, &mod_entries).map_err(|source| {
+                crate::generators::GeneratorError::emission(
+                    crate::generators::ArtifactKind::Api,
+                    "apis/mod.rs",
+                    source,
+                )
+            })?;
         files.push(FileInfo::api("mod.rs".to_string(), mod_content));
 
         Ok(files)
@@ -548,14 +554,18 @@ fn plan_operation_with_format<'a>(
     let prefix = op_id.to_pascal_case();
     let response_type = format!("{prefix}Response");
 
-    let mut used_names: HashSet<String> = HashSet::new();
-    used_names.insert("self".to_string());
+    // The first three names cannot be raw identifiers. The remaining bindings
+    // are live while request arguments are still read in at least one backend.
+    let mut used_names = ["self", "super", "crate", "path", "query_parts", "req"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
 
     let mut path_params = Vec::new();
     let mut query_params = Vec::new();
     let mut header_params = Vec::new();
     for p in &op.parameters {
-        let var_name = unique_name(&p.name.to_snake_case(), &mut used_names);
+        let var_name = unique_name(&snake_stem(&p.name), &mut used_names);
         let (rust_type, is_optional) = plan_parameter(p, types);
         let binding = ParamBinding {
             param: p,
@@ -1591,6 +1601,8 @@ pub fn response_needs_bytes(typed_responses: &[TypedResponse]) -> bool {
         .any(|tr| matches!(tr.decoding, ResponseDecoding::OctetStream))
 }
 
+/// Compatibility helper for custom backends that supply their own Rust expression.
+/// Built-in clients keep identifiers structured through parameter emission.
 pub fn render_to_string(var: &str, type_expr: &IrTypeExpr, _is_optional: bool) -> String {
     match type_expr {
         IrTypeExpr::Array(_) => {
@@ -1623,7 +1635,7 @@ pub(in crate::generators::rust) fn emit_request_path(
     wire_path: &str,
     path_params: &[ParamBinding<'_>],
     appends_query: bool,
-) -> CodeBlock {
+) -> Result<CodeBlock, SigilStitchError> {
     sigil_quote!(RustLang {
         $if(appends_query || !path_params.is_empty()) {
             let mut path = $S(wire_path).to_string();
@@ -1632,23 +1644,10 @@ pub(in crate::generators::rust) fn emit_request_path(
         }
         $for(binding in path_params) {
             $let(placeholder = format!("{{{}}}", binding.param.name));
-            $let(value = path_parameter_value(binding));
+            $let(value = binding.text(&binding.var_name)?);
             path = path.replace($S(placeholder), &$C(value));
         }
     })
-    .expect("request path initializer and replacements build")
-}
-
-fn path_parameter_value(binding: &ParamBinding<'_>) -> CodeBlock {
-    let name = binding.var_name.as_str();
-    if matches!(&binding.param.type_expr, IrTypeExpr::Array(_)) {
-        sigil_quote!(RustLang {
-            $N(name).iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
-        })
-    } else {
-        sigil_quote!(RustLang { $N(name).to_string() })
-    }
-    .expect("request path parameter value builds")
 }
 
 /// Whether the generated `result` binding in an API method needs `mut`.

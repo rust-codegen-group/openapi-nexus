@@ -1,6 +1,7 @@
 # kind   output                              fixture (under tests/fixtures/valid)       generator options
 pack     camel-case                          typescript-additional-properties.yaml      property_naming=camelCase
 pack     preserve                            typescript-additional-properties.yaml
+pack     enum-constants                      ts-enum-const.yaml                         emit_enum_constants=true
 pack     union-default                       typescript-untagged-union.yaml             property_naming=camelCase emit_type_guards=true
 pack     union-strict                        typescript-untagged-union.yaml             property_naming=camelCase emit_type_guards=true untagged_union_strategy=strict
 pack     union-raw                           typescript-untagged-union.yaml             property_naming=camelCase emit_type_guards=true untagged_union_strategy=raw

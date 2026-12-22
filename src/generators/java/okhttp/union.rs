@@ -77,6 +77,9 @@ pub(super) fn adapter(
             })
             .collect::<Result<Vec<_>, _>>()?
     };
+    // Raw trees retain null-valued object entries even when Gson's ordinary
+    // model serializer omits null fields. Use the native tree adapter with
+    // both stream writers and JsonTreeWriter.
     let write = FunSpec::builder("write")
         .visibility(Visibility::Public)
         .annotate(AnnotationSpec::new("Override"))
@@ -95,9 +98,6 @@ pub(super) fn adapter(
             $if(raw) {
                 JsonElement element = (($N(&plan.name).$N(raw_case)) value).value0();
                 if (element == null) { element = JsonNull.INSTANCE; }
-                // Raw trees retain null-valued object entries even when Gson's
-                // ordinary model serializer omits null fields. Use the native
-                // tree adapter with both stream writers and JsonTreeWriter.
                 boolean serializeNulls = writer.getSerializeNulls();
                 writer.setSerializeNulls(true);
                 try {

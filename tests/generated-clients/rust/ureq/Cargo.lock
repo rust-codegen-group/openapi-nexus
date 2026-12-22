@@ -665,6 +665,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-request-parameters"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde-xml-rs",
+ "serde_json",
+ "serde_repr",
+ "ureq",
+]
+
+[[package]]
 name = "rust-tagged-first-match"
 version = "0.1.0"
 dependencies = [
@@ -1098,6 +1109,7 @@ dependencies = [
  "rust-error-payload-shapes-api",
  "rust-model-fields",
  "rust-ordered-maps",
+ "rust-request-parameters",
  "rust-tagged-first-match",
  "rust-tagged-raw",
  "rust-tagged-strict",

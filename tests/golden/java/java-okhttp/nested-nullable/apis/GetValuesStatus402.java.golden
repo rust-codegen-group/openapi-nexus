@@ -23,9 +23,17 @@ public final class GetValuesStatus402 implements GetValuesExceptionDetail {
         this.rawBody = rawBody.clone();
     }
 
-    public int statusCode() { return this.statusCode; }
-    public okhttp3.Headers headers() { return this.headers; }
-    public byte[] rawBody() { return this.rawBody.clone(); }
+    public int statusCode() {
+        return this.statusCode;
+    }
+
+    public okhttp3.Headers headers() {
+        return this.headers;
+    }
+
+    public byte[] rawBody() {
+        return this.rawBody.clone();
+    }
 
     private String textBody() {
         String contentTypeHeader = this.headers.get("Content-Type");
@@ -33,6 +41,7 @@ public final class GetValuesStatus402 implements GetValuesExceptionDetail {
         java.nio.charset.Charset charset = contentType != null ? contentType.charset(StandardCharsets.UTF_8) : StandardCharsets.UTF_8;
         return new String(this.rawBody, charset);
     }
+
     public List<String> body() {
         String text = textBody();
         return new Gson().fromJson(text.isEmpty() ? "null" : text, new TypeToken<List<String>>() {}.getType());

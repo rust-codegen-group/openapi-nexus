@@ -7,4 +7,3 @@ package models
 
 // Nullable string type (OpenAPI 3.1.2 style)
 type NullableString = *string
-

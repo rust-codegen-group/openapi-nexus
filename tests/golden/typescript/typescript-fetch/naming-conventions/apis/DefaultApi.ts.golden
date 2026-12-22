@@ -117,7 +117,10 @@ export class DefaultApi extends BaseAPI implements DefaultApiInterface {
     requestParameters: ApiGetWithQueryParamsRequest,
     initOverrides?: RequestInit | InitOverrideFunction,
   ): Promise<GetWithQueryParamsRawResponse> {
-    if (requestParameters['snakeCaseParam'] === undefined || requestParameters['snakeCaseParam'] === null) {
+    if (
+      requestParameters['snakeCaseParam'] === undefined ||
+      requestParameters['snakeCaseParam'] === null
+    ) {
       throw new RequiredError(
         'snakeCaseParam',
         'Required parameter "snakeCaseParam" was null or undefined when calling getWithQueryParamsRaw().',

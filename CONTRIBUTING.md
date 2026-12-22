@@ -31,13 +31,15 @@ For Rust changes, run `just fmt-check`, `just clippy` and `just test-all`
 (nextest plus doctests). Workspace tests do not run the standalone clients.
 For changes to generated output, run `just golden-check` and both checks in
 each affected row. Follow the language links for setup and fixture registration.
+The snapshot suite checks [Rust, Go and JVM source layout](docs/src/golden_testing.md#rust-go-java-and-kotlin-source-layout)
+even in update mode. `just fmt-check` checks the generator sources, not the SDKs.
 
 | Consumer guide | Build or type-check snapshots | Test fresh clients |
 | --- | --- | --- |
 | [Rust](tests/generated-clients/rust/README.md) | `just golden-rust::build` | `just golden-rust::test` |
 | [TypeScript](tests/generated-clients/typescript/README.md) | `just golden-typescript::build` | `just golden-typescript-clients::test` |
 | [Go](tests/generated-clients/go/README.md) | `just golden-go::compile` | `just golden-go::test` |
-| [Python](tests/generated-clients/python/README.md) | `just golden-python::compile` | `just golden-python-clients::test httpx` and `just golden-python-clients::test requests` |
+| [Python](tests/generated-clients/python/README.md) | `just golden-python::ruff-check` and `just golden-python::compile` | `just golden-python-clients::test httpx` and `just golden-python-clients::test requests` |
 | [Java](tests/generated-clients/jvm/README.md) | `just golden-java::build` | `just golden-jvm::test-java` |
 | [Kotlin](tests/generated-clients/jvm/README.md) | `just golden-kotlin::build` | `just golden-jvm::test-kotlin` |
 

@@ -168,7 +168,9 @@ impl SerdeSupportUsage {
             content.push_str(BUF_MERGE);
         }
         if self.union_fields || self.union_map || self.ordered_union_value {
-            content.push('\n');
+            if self.buf_value {
+                content.push('\n');
+            }
             content.push_str(UNION_FIRST_KEY);
             content.push('\n');
             content.push_str(match map_type {
@@ -187,5 +189,25 @@ impl SerdeSupportUsage {
             content.push_str(UNION_MAP);
         }
         Some(FileInfo::project(SERDE_RUNTIME_PATH.to_owned(), content))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn union_only_runtime_starts_directly_after_the_header() {
+        let usage = SerdeSupportUsage {
+            union_fields: true,
+            ..Default::default()
+        };
+        for header in ["", "// SDK\n\n"] {
+            let file = usage
+                .build_file(header, true, RustMapType::HashMap)
+                .unwrap();
+            let (prefix, _) = file.content.split_once(UNION_FIRST_KEY).unwrap();
+            assert_eq!(prefix, header);
+        }
     }
 }
